@@ -835,7 +835,7 @@ static void tracking_key_vcontact(const char *group_name, const uint8_t *key)
 
 	if (join_token_encode(group_name, key, token, sizeof(token)) > 0) {
 		snprintf(text, sizeof(text),
-			 "🔑 Присоединиться к трекинг-группе \"%s\"\n"
+			 "🔑 Трекинг-группа \"%s\"\n"
 			 "tracking join %s", group_name, token);
 		companion_mesh.vcontactNotify(text);
 	}
