@@ -831,10 +831,12 @@ static int companion_find_channel(const char *channel_name,
  * form, whose key derives from the name anyway. */
 static void tracking_key_vcontact(const char *group_name, const uint8_t *key)
 {
-	char text[160], token[96];
+	char text[256], token[96];
 
 	if (join_token_encode(group_name, key, token, sizeof(token)) > 0) {
-		snprintf(text, sizeof(text), "tracking join %s", token);
+		snprintf(text, sizeof(text),
+			 "🔑 Присоединиться к трекинг-группе \"%s\"\n"
+			 "tracking join %s", group_name, token);
 		companion_mesh.vcontactNotify(text);
 	}
 }
