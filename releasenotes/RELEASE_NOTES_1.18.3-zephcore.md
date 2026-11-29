@@ -47,7 +47,7 @@ the name reads the traffic. A private group carries its own 16-byte key.
   `tracking.group.key: group is public` while there is none.
 - `set tracking.private 0` turns the group back into its public `#name` form.
 
-A freshly generated key reaches the family as a `🔑 Трекинг-группа`vContact note with a paste-ready `tracking join ZJ1…` slip — the key itself never leaves local CLI. Members join with that
+A freshly generated key reaches the family as two vContact notes — `🔑 Трекинг-группа "name"` and, separately, a paste-ready `tracking join ZJ1…` command — the key itself never leaves local CLI. Members join with that
 one command: it previews the group name and a key mask (`0f3c…4f60`) for a voice
 cross-check, and `tracking join y` confirms, creates the group and reboots. A
 bare `tracking join` re-emits the slip for the current group at any time (same

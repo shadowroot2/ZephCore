@@ -833,12 +833,15 @@ static void tracking_key_vcontact(const char *group_name, const uint8_t *key)
 {
 	char text[256], token[96];
 
-	if (join_token_encode(group_name, key, token, sizeof(token)) > 0) {
-		snprintf(text, sizeof(text),
-			 "🔑 Трекинг-группа \"%s\"\n"
-			 "tracking join %s", group_name, token);
-		companion_mesh.vcontactNotify(text);
+	if (join_token_encode(group_name, key, token, sizeof(token)) <= 0) {
+		return;
 	}
+	/* Two notices: the name for the eye, the command alone so a copy
+	 * takes just the command. */
+	snprintf(text, sizeof(text), "🔑 Трекинг-группа \"%s\"", group_name);
+	companion_mesh.vcontactNotify(text);
+	snprintf(text, sizeof(text), "tracking join %s", token);
+	companion_mesh.vcontactNotify(text);
 }
 
 /* The join preview keeps the decoded offer until it is confirmed. */
