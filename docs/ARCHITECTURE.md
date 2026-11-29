@@ -967,7 +967,10 @@ group derives its key from the name — public by construction; a bare name carr
 key (created by the app, or minted by `set tracking.private 1`) and is a private group. The lookup
 (`companion_get_tracking_channel`) fails closed for a private group with no channel: a report is
 dropped rather than sent under a derived key. Key material never leaves local CLI or vContact, and
-re-pointing at a group never rotates a key it already carries.
+re-pointing at a group never rotates a key it already carries. A `ZJ1` join
+token (`helpers/JoinToken.h`, host-tested) packs name+key into one pasteable
+slip for `tracking join`: scrambled with a fixed mask, CRC-16 guarded, base32
+packed — obscured and typo-proof, not encrypted.
 
 **Tracking deferred backlog (companion)**
 

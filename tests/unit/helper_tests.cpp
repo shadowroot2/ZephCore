@@ -30,6 +30,7 @@
 #include <GpsLease.h>
 #include <SendFeedbackIndex.h>
 #include <TrackingMessage.h>
+#include <JoinToken.h>
 #include <GeoFence.h>
 #include <RepeaterCLIHelp.h>
 #undef CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE
@@ -374,6 +375,36 @@ TEST(tracking_summary_format, "UNIT-TRACK-003", "Session summary fits the mesh f
 	CHECK(std::strcmp(dur, "2д4ч") == 0);
 	tracking_duration_str(dur, sizeof(dur), 86400000ULL * 2 + 15 * 60000ULL);
 	CHECK(std::strcmp(dur, "2д15м") == 0);
+}
+TEST(join_token, "UNIT-TRACK-005", "A join token round-trips the group name and key") {
+	char token[128], name[32], long_name[32];
+	uint8_t key[16], key2[16];
+
+	for (int i = 0; i < 16; i++) {
+		key[i] = (uint8_t)(i * 7 + 1);
+	}
+	CHECK(join_token_encode("семья", key, token, sizeof(token)) > 0);
+	CHECK(std::strncmp(token, "ZJ1", 3) == 0);
+	CHECK(join_token_decode(token, name, sizeof(name), key2) == 1);
+	CHECK(std::strcmp(name, "семья") == 0);
+	CHECK(std::memcmp(key, key2, 16) == 0);
+	/* A flipped character fails the CRC instead of joining the wrong
+	 * group with a half-decoded key. */
+	token[10] = (char)((token[10] == 'A') ? 'B' : 'A');
+	CHECK(join_token_decode(token, name, sizeof(name), key2) == 0);
+	CHECK(join_token_decode("hello", name, sizeof(name), key2) == 0);
+	CHECK(join_token_decode("ZJ1", name, sizeof(name), key2) == 0);
+	/* A max-length name and a name with spaces survive. */
+	memset(long_name, 'x', 31);
+	long_name[31] = '\0';
+	CHECK(join_token_encode(long_name, key, token, sizeof(token)) > 0);
+	CHECK(join_token_decode(token, name, sizeof(name), key2) == 1);
+	CHECK(std::strcmp(name, long_name) == 0);
+	CHECK(join_token_encode("моя группа", key, token, sizeof(token)) > 0);
+	CHECK(join_token_decode(token, name, sizeof(name), key2) == 1);
+	CHECK(std::strcmp(name, "моя группа") == 0);
+	/* An empty name is not a token. */
+	CHECK(join_token_encode("", key, token, sizeof(token)) == 0);
 }
 TEST(tracking_tick_plan, "UNIT-TRACK-004", "A walk reports at once, a standstill heartbeats every third interval") {
 	struct tracking_tick_state s = {};

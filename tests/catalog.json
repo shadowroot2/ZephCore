@@ -98,6 +98,11 @@
       "source": "tests/unit/helper_tests.cpp"
     },
     {
+      "id": "UNIT-TRACK-005",
+      "name": "A join token round-trips the group name and key",
+      "source": "tests/unit/helper_tests.cpp"
+    },
+    {
       "id": "UNIT-NAV-001",
       "name": "Distance, bearing and cardinal labels for navigation",
       "source": "tests/unit/helper_tests.cpp"

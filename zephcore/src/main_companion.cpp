@@ -82,6 +82,7 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/GpsLease.h>
 #include <helpers/TrackingMessage.h>
+#include <helpers/JoinToken.h>
 #include <helpers/TrackingBacklog.h>
 #include <helpers/GeoFence.h>
 #include <helpers/pm_sleep_guard.h>
@@ -866,16 +867,16 @@ static bool tracking_key_parse(const char *s, uint8_t key[16])
  * the CLI copy a participant can paste. */
 static void tracking_key_vcontact(const char *group_name, const uint8_t key[16])
 {
-	char text[160], hex[33];
+	char text[160], hex[33], token[96];
 
 	tracking_key_hex(hex, key);
 	snprintf(text, sizeof(text), "🔑 Ключ трекинг-группы \"%s\":\n%s",
 		 group_name, hex);
 	companion_mesh.vcontactNotify(text);
-	snprintf(text, sizeof(text),
-		 "set tracking.group %s\nset tracking.group.key %s",
-		 group_name, hex);
-	companion_mesh.vcontactNotify(text);
+	if (join_token_encode(group_name, key, token, sizeof(token)) > 0) {
+		snprintf(text, sizeof(text), "tracking join %s", token);
+		companion_mesh.vcontactNotify(text);
+	}
 }
 
 /* A custom key is one no name can derive: neither the well-known open
@@ -4100,6 +4101,24 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 		k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
 		snprintf(reply, CLI_REPLY_SIZE, "OK - nav.telemetry.interval %lu min",
 			 minutes);
+		return true;
+	}
+	if (strncmp(line, "tracking join ", 14) == 0) {
+		char name[sizeof(companion_mesh.prefs.tracking_group_name)];
+		uint8_t key[16];
+
+		if (!join_token_decode(line + 14, name, sizeof(name), key)) {
+			strcpy(reply, "ERROR: bad join token");
+			return true;
+		}
+		if (!companion_tracking_group_bind(name, key, true)) {
+			strcpy(reply, "ERROR: unable to join tracking group");
+			return true;
+		}
+		/* The app picks the new group up over BLE after a restart. */
+		snprintf(reply, CLI_REPLY_SIZE,
+			 "OK - tracking joined %s, rebooting", name);
+		companion_cli.scheduleReboot(REBOOT_NORMAL);
 		return true;
 	}
 	if (strcmp(line, "tracking") == 0) {

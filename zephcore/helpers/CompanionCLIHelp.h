@@ -212,7 +212,8 @@ static inline const char *companion_app_cli_help(const char *line)
 		       "get/set nav.interval\nget/set nav.telemetry.interval";
 	}
 	if (strcmp(line, "help tracking") == 0) {
-		return "tracking [on|off]\nget/set tracking.group\n"
+		return "tracking [on|off]\ntracking join <token>\n"
+		       "get/set tracking.group\n"
 		       "get/set tracking.group.key\nget/set tracking.private\n"
 		       "get/set tracking.interval";
 	}
