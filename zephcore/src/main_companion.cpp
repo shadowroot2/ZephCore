@@ -4142,6 +4142,28 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 			companion_cli.scheduleReboot(REBOOT_NORMAL);
 			return true;
 		}
+		if (tok[0] == '\0') {
+			/* No arguments: re-emit the invite for the group we
+			 * already have — same key, no rotation. */
+			ChannelDetails channel;
+			char token[96];
+
+			if (!companion_get_tracking_channel(channel) ||
+			    !tracking_group_has_custom_key(channel)) {
+				strcpy(reply, "tracking.join: group is public");
+				return true;
+			}
+			if (join_token_encode(channel.name,
+					      channel.channel.secret,
+					      token, sizeof(token)) <= 0) {
+				strcpy(reply, "ERROR: unable to build join token");
+				return true;
+			}
+			snprintf(reply, CLI_REPLY_SIZE, "tracking join %s", token);
+			tracking_key_vcontact(channel.name,
+					      channel.channel.secret);
+			return true;
+		}
 		if (!join_token_decode(tok, name, sizeof(name), key)) {
 			strcpy(reply, companion_join.pending
 				? "To confirm use tracking join y"

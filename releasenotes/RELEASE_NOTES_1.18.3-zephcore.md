@@ -49,7 +49,7 @@ the name reads the traffic. A private group carries its own 16-byte key.
 
 A freshly generated key reaches the family as a paste-ready `tracking join ZJ1…`
 slip in vContact — the key itself never leaves local CLI. Members join with that
-one command: it previews the group name and a key mask (`0f3c…4f60`) for a voice
+one command, and a bare `tracking join` re-emits the slip for the current group: it previews the group name and a key mask (`0f3c…4f60`) for a voice
 cross-check, and `tracking join y` confirms, creates the group and reboots, and `get tracking.group` shows the form:
 `tracking.group: #семья (public)` / `tracking.group: семья (private)`.
 
