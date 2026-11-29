@@ -867,16 +867,29 @@ static bool tracking_key_parse(const char *s, uint8_t key[16])
  * the CLI copy a participant can paste. */
 static void tracking_key_vcontact(const char *group_name, const uint8_t key[16])
 {
-	char text[160], hex[33], token[96];
+	char text[160], token[96];
 
-	tracking_key_hex(hex, key);
-	snprintf(text, sizeof(text), "🔑 Ключ трекинг-группы \"%s\":\n%s",
-		 group_name, hex);
-	companion_mesh.vcontactNotify(text);
 	if (join_token_encode(group_name, key, token, sizeof(token)) > 0) {
 		snprintf(text, sizeof(text), "tracking join %s", token);
 		companion_mesh.vcontactNotify(text);
 	}
+}
+
+/* The join preview keeps the decoded offer until it is confirmed. */
+static struct {
+	bool pending;
+	char name[32];
+	uint8_t key[16];
+} companion_join;
+
+/* "0f3c…4f60" — enough for a voice cross-check, never the whole key. */
+static void tracking_key_mask(char *out, const uint8_t key[16])
+{
+	char hex[33];
+
+	tracking_key_hex(hex, key);
+	snprintf(out, 12, "%c%c%c%c…%c%c%c%c", hex[0], hex[1], hex[2], hex[3],
+		 hex[28], hex[29], hex[30], hex[31]);
 }
 
 /* A custom key is one no name can derive: neither the well-known open
@@ -4103,22 +4116,47 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 			 minutes);
 		return true;
 	}
-	if (strncmp(line, "tracking join ", 14) == 0) {
+	if (strncmp(line, "tracking join ", 14) == 0 ||
+	    strcmp(line, "tracking join") == 0) {
+		const char *tok = (strncmp(line, "tracking join ", 14) == 0)
+			? line + 14 : "";
 		char name[sizeof(companion_mesh.prefs.tracking_group_name)];
 		uint8_t key[16];
 
-		if (!join_token_decode(line + 14, name, sizeof(name), key)) {
-			strcpy(reply, "ERROR: bad join token");
+		if (strcmp(tok, "y") == 0) {
+			if (!companion_join.pending) {
+				strcpy(reply, "ERROR: no join pending");
+				return true;
+			}
+			if (!companion_tracking_group_bind(companion_join.name,
+							   companion_join.key,
+							   true)) {
+				strcpy(reply, "ERROR: unable to join tracking group");
+				return true;
+			}
+			/* The app picks the new group up over BLE after a restart. */
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "OK - tracking joined %s, rebooting",
+				 companion_join.name);
+			companion_join.pending = false;
+			companion_cli.scheduleReboot(REBOOT_NORMAL);
 			return true;
 		}
-		if (!companion_tracking_group_bind(name, key, true)) {
-			strcpy(reply, "ERROR: unable to join tracking group");
+		if (!join_token_decode(tok, name, sizeof(name), key)) {
+			strcpy(reply, companion_join.pending
+				? "To confirm use tracking join y"
+				: "ERROR: bad join token");
 			return true;
 		}
-		/* The app picks the new group up over BLE after a restart. */
+		companion_join.pending = true;
+		strncpy(companion_join.name, name, sizeof(companion_join.name) - 1);
+		companion_join.name[sizeof(companion_join.name) - 1] = '\0';
+		memcpy(companion_join.key, key, sizeof(companion_join.key));
+		char mask[12];
+		tracking_key_mask(mask, key);
 		snprintf(reply, CLI_REPLY_SIZE,
-			 "OK - tracking joined %s, rebooting", name);
-		companion_cli.scheduleReboot(REBOOT_NORMAL);
+			 "Join \"%s\" (key %s)? To confirm use tracking join y",
+			 name, mask);
 		return true;
 	}
 	if (strcmp(line, "tracking") == 0) {
