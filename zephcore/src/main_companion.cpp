@@ -877,7 +877,7 @@ static void tracking_key_vcontact(const char *group_name, const uint8_t key[16])
 	char text[160], hex[33];
 
 	tracking_key_hex(hex, key);
-	snprintf(text, sizeof(text), "🔑 Ключ приватной группы %s\n%s",
+	snprintf(text, sizeof(text), "🔑 Ключ трекинг-группы \"%s\":\n%s",
 		 group_name, hex);
 	companion_mesh.vcontactNotify(text);
 }
