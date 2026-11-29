@@ -871,13 +871,18 @@ static bool tracking_key_parse(const char *s, uint8_t key[16])
 }
 
 /* The generated key reaches the family by phone: vContact only, never the
- * group — the key must not fly over the air. */
+ * group — the key must not fly over the air. Two notices: the key itself and
+ * the CLI copy a participant can paste. */
 static void tracking_key_vcontact(const char *group_name, const uint8_t key[16])
 {
 	char text[160], hex[33];
 
 	tracking_key_hex(hex, key);
 	snprintf(text, sizeof(text), "🔑 Ключ трекинг-группы \"%s\":\n%s",
+		 group_name, hex);
+	companion_mesh.vcontactNotify(text);
+	snprintf(text, sizeof(text),
+		 "set tracking.group %s\nset tracking.group.key %s",
 		 group_name, hex);
 	companion_mesh.vcontactNotify(text);
 }

@@ -46,8 +46,9 @@ the name reads the traffic. A private group carries its own 16-byte key.
   `tracking.group.key: group is public` while there is none.
 - `set tracking.private 0` turns the group back into its public `#name` form.
 
-A freshly generated key also lands in vContact (`🔑 Ключ трекинг-группы "name":`) so
-it can be forwarded to the members, and `get tracking.group` shows the form:
+A freshly generated key also lands in vContact twice — `🔑 Ключ трекинг-группы
+"name":` with the key, and a paste-ready CLI pair (`set tracking.group …` /
+`set tracking.group.key …`) — so both can be forwarded to the members, and `get tracking.group` shows the form:
 `tracking.group: #семья (public)` / `tracking.group: семья (private)`.
 
 The tracking commands moved into their own `tracking` help group, listed before
