@@ -405,6 +405,14 @@ TEST(join_token, "UNIT-TRACK-005", "A join token round-trips the group name and 
 	CHECK(std::strcmp(name, "моя группа") == 0);
 	/* An empty name is not a token. */
 	CHECK(join_token_encode("", key, token, sizeof(token)) == 0);
+	/* The key text form: 32 hex chars, nothing else parses. */
+	char hex[33];
+	uint8_t key3[16];
+	tracking_key_hex(hex, key);
+	CHECK(std::strlen(hex) == 32);
+	CHECK(tracking_key_parse(hex, key3) == true);
+	CHECK(std::memcmp(key, key3, 16) == 0);
+	CHECK(tracking_key_parse("abcd", key3) == false);
 }
 TEST(tracking_tick_plan, "UNIT-TRACK-004", "A walk reports at once, a standstill heartbeats every third interval") {
 	struct tracking_tick_state s = {};

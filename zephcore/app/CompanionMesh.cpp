@@ -6,6 +6,7 @@
 #include "CompanionMesh.h"
 #include <mesh/Utils.h>
 #include <helpers/TxtDataHelpers.h>
+#include <helpers/TrackingMessage.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -3052,6 +3053,12 @@ bool CompanionMesh::handleCmdSetChannel(const uint8_t *data, size_t len)
 		memcpy(ch.channel.secret, &data[2 + 32], 16);
 		// setChannel computes the hash based on whether upper 16 bytes are zero
 		if (setChannel(data[1], ch)) {
+			/* Keep the prefs backup true to the channel: a lost
+			 * channel is rebuilt from it on the next send. */
+			if (strcmp(ch.name, prefs.tracking_group_name) == 0) {
+				tracking_key_hex(prefs.tracking_group_key_hex,
+						 ch.channel.secret);
+			}
 			markChannelsDirty();
 			writeOKFrame();
 		} else {

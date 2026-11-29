@@ -61,6 +61,43 @@ static inline void tracking_maps_url(char *buf, size_t len,
 		 lat_deg, lon_deg);
 }
 
+/* Channel keys in text: 32 hex chars for the 16 raw bytes. */
+static inline void tracking_key_hex(char *out, const uint8_t key[16])
+{
+	static const char digits[] = "0123456789abcdef";
+
+	for (int i = 0; i < 16; i++) {
+		out[i * 2] = digits[key[i] >> 4];
+		out[i * 2 + 1] = digits[key[i] & 0xf];
+	}
+	out[32] = '\0';
+}
+
+static inline bool tracking_key_parse(const char *s, uint8_t key[16])
+{
+	if (strlen(s) != 32) {
+		return false;
+	}
+	for (int i = 0; i < 16; i++) {
+		unsigned v = 0;
+		for (int h = 0; h < 2; h++) {
+			char c = s[i * 2 + h];
+			v <<= 4;
+			if (c >= '0' && c <= '9') {
+				v |= (unsigned)(c - '0');
+			} else if (c >= 'a' && c <= 'f') {
+				v |= (unsigned)(c - 'a' + 10);
+			} else if (c >= 'A' && c <= 'F') {
+				v |= (unsigned)(c - 'A' + 10);
+			} else {
+				return false;
+			}
+		}
+		key[i] = (uint8_t)v;
+	}
+	return true;
+}
+
 /* "8м", "9ч59м", "1д23ч15м" — minutes only, h+min, or d+h+min, with zero
  * parts dropped: "1ч" and "2д" instead of "1ч00м" and "2д0ч00м". Clamped at
  * 99д23ч59м so the worst case still fits the mesh text frame. */

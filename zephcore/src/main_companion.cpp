@@ -826,45 +826,8 @@ static int companion_find_channel(const char *channel_name,
 	return -1;
 }
 
-static void tracking_key_hex(char *out, const uint8_t key[16])
-{
-	static const char digits[] = "0123456789abcdef";
-
-	for (int i = 0; i < 16; i++) {
-		out[i * 2] = digits[key[i] >> 4];
-		out[i * 2 + 1] = digits[key[i] & 0xf];
-	}
-	out[32] = '\0';
-}
-
-static bool tracking_key_parse(const char *s, uint8_t key[16])
-{
-	if (strlen(s) != 32) {
-		return false;
-	}
-	for (int i = 0; i < 16; i++) {
-		unsigned v = 0;
-		for (int h = 0; h < 2; h++) {
-			char c = s[i * 2 + h];
-			v <<= 4;
-			if (c >= '0' && c <= '9') {
-				v |= (unsigned)(c - '0');
-			} else if (c >= 'a' && c <= 'f') {
-				v |= (unsigned)(c - 'a' + 10);
-			} else if (c >= 'A' && c <= 'F') {
-				v |= (unsigned)(c - 'A' + 10);
-			} else {
-				return false;
-			}
-		}
-		key[i] = (uint8_t)v;
-	}
-	return true;
-}
-
 /* The generated key reaches the family by phone: vContact only, never the
- * group — the key must not fly over the air. Two notices: the key itself and
- * the CLI copy a participant can paste. */
+ * group — the key must not fly over the air. */
 static void tracking_key_vcontact(const char *group_name, const uint8_t key[16])
 {
 	char text[160], token[96];
@@ -888,7 +851,7 @@ static void tracking_key_mask(char *out, const uint8_t key[16])
 	char hex[33];
 
 	tracking_key_hex(hex, key);
-	snprintf(out, 12, "%c%c%c%c…%c%c%c%c", hex[0], hex[1], hex[2], hex[3],
+	snprintf(out, 16, "%c%c%c%c…%c%c%c%c", hex[0], hex[1], hex[2], hex[3],
 		 hex[28], hex[29], hex[30], hex[31]);
 }
 
@@ -4150,7 +4113,9 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 
 			if (!companion_get_tracking_channel(channel) ||
 			    !tracking_group_has_custom_key(channel)) {
-				strcpy(reply, "tracking.join: group is public");
+				strcpy(reply, companion_mesh.prefs.tracking_private
+					? "ERROR: tracking group key is gone"
+					: "tracking.join: group is public");
 				return true;
 			}
 			if (join_token_encode(channel.name,
@@ -4170,11 +4135,20 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 				: "ERROR: bad join token");
 			return true;
 		}
+		/* A private group keeps the bare name; a crafted "#name" slip
+		 * must not leave the "#" in. */
+		if (name[0] == '#') {
+			memmove(name, name + 1, strlen(name + 1) + 1);
+		}
+		if (name[0] == '\0') {
+			strcpy(reply, "ERROR: bad join token");
+			return true;
+		}
 		companion_join.pending = true;
 		strncpy(companion_join.name, name, sizeof(companion_join.name) - 1);
 		companion_join.name[sizeof(companion_join.name) - 1] = '\0';
 		memcpy(companion_join.key, key, sizeof(companion_join.key));
-		char mask[12];
+		char mask[16];
 		tracking_key_mask(mask, key);
 		snprintf(reply, CLI_REPLY_SIZE,
 			 "Join \"%s\" (key %s)? To confirm use tracking join y",
