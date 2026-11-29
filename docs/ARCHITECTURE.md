@@ -960,6 +960,15 @@ lost fix keeps the pre-gap state — standing through it stays a standstill, mov
 walk — and sends one `🛰️` notice per outage. A report no neighbour repeated
 is deferred (below).
 
+**Tracking group (companion)**
+
+Reports go to one group channel (`prefs.tracking_group_name` + `tracking_private`). A `#name`
+group derives its key from the name — public by construction; a bare name carries a custom 16-byte
+key (created by the app, or minted by `set tracking.private 1`) and is a private group. The lookup
+(`companion_get_tracking_channel`) fails closed for a private group with no channel: a report is
+dropped rather than sent under a derived key. Key material never leaves local CLI or vContact, and
+re-pointing at a group never rotates a key it already carries.
+
 **Tracking deferred backlog (companion)**
 
 A tracking report that no neighbour repeated reached nobody. Its point (fix time + coords) waits in a
