@@ -267,14 +267,23 @@ TEST(companion_sos_final_and_fall_off, "UNIT-SOS-002",
 	CHECK(!companion_fall_off_live(false, true, false));
 	CHECK(!companion_fall_off_live(false, false, false));
 }
-TEST(tracking_report_format, "UNIT-TRACK-001", "Tracking report carries speed and course only while moving") {
+TEST(tracking_report_format, "UNIT-TRACK-001", "Tracking report carries speed and course only above the noise floor") {
 	char buf[160];
-	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 3333, 45000);
+	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 3333, 45000, 0);
 	CHECK(std::strcmp(buf, "🏃 12 км/ч ↗️ СВ\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
-	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 0, 0);
-	CHECK(std::strcmp(buf, "🅿️\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
-	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 555, 180000);
-	CHECK(std::strcmp(buf, "🅿️\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
+	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 0, 0, 0);
+	CHECK(std::strcmp(buf, "🏃\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
+	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 555, 180000, 0);
+	CHECK(std::strcmp(buf, "🏃\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
+	/* A walk out of a standstill opens with how long it lasted. */
+	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 3333, 45000, 900000);
+	CHECK(std::strcmp(buf, "🅿️ 15м\n🏃 12 км/ч ↗️ СВ\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
+	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 0, 0, 35700000);
+	CHECK(std::strcmp(buf, "🅿️ 9ч55м\n🏃\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
+	/* A standstill heartbeat: here is the node, the link and how long it
+	 * has not been moving. */
+	tracking_format_still(buf, sizeof(buf), 55.75580, 37.61730, 1800000);
+	CHECK(std::strcmp(buf, "🅿️ 30м\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
 	CHECK(std::strcmp(tracking_report_arrow(0), "⬆️") == 0);
 	CHECK(std::strcmp(tracking_report_sector(0), "С") == 0);
 	CHECK(std::strcmp(tracking_report_sector(22500), "СВ") == 0);
@@ -283,19 +292,37 @@ TEST(tracking_report_format, "UNIT-TRACK-001", "Tracking report carries speed an
 	CHECK(std::strcmp(tracking_report_sector(359999), "С") == 0);
 	CHECK(std::strcmp(tracking_report_sector(360000), "С") == 0);
 }
-TEST(tracking_odometer_stats, "UNIT-TRACK-002", "Odometer counts moving distance, stops and max speed per session") {
+TEST(tracking_odometer_stats, "UNIT-TRACK-002", "A standstill window books no distance") {
 	struct tracking_odometer o;
+
+	/* Each measurement window is booked under the tick's 25 m verdict. */
 	tracking_odometer_reset(&o, 0);
-	tracking_odometer_on_fix(&o, 60000, 55000000000LL, 37000000000LL, 0);
-	CHECK(o.distance_mm == 0 && o.stopped_ms == 60000 && o.stops == 0);
-	tracking_odometer_on_fix(&o, 120000, 55000900000LL, 37000000000LL, 5000);
+	tracking_odometer_note_speed(&o, 555);
+	tracking_odometer_on_measure(&o, 60000, 100200, true);
 	CHECK(o.moving_ms == 60000 && o.stops == 0);
-	CHECK(o.distance_mm > 95000 && o.distance_mm < 105000);
+	CHECK(o.distance_mm == 100200);
+	CHECK(o.max_speed_mms == 555);
+	/* A standstill window: its drift is not distance, and its speed does
+	 * not book a max either. */
+	tracking_odometer_note_speed(&o, 3000);
+	tracking_odometer_on_measure(&o, 120000, 400, false);
+	CHECK(o.stopped_ms == 60000 && o.stops == 1);
+	CHECK(o.distance_mm == 100200);
+	CHECK(o.max_speed_mms == 555);
+	/* A fix gap books time under its own verdict; the gap's displacement
+	 * lands on the measurement that ends it. */
+	tracking_odometer_on_gap(&o, 180000, true);
+	CHECK(o.moving_ms == 120000 && o.stops == 1);
+	CHECK(o.distance_mm == 100200);
+	tracking_odometer_note_speed(&o, 5000);
+	tracking_odometer_on_measure(&o, 240000, 25000, true);
+	CHECK(o.moving_ms == 180000);
+	CHECK(o.distance_mm == 125200);
 	CHECK(o.max_speed_mms == 5000);
-	tracking_odometer_on_fix(&o, 180000, 55000900000LL, 37000000000LL, 0);
-	CHECK(o.stops == 1 && o.stopped_ms == 120000);
-	tracking_odometer_finish(&o, 240000);
-	CHECK(o.stops == 1 && o.stopped_ms == 180000 && o.moving_ms == 60000);
+	/* The session end closes the tail as standstill and its stop. */
+	tracking_odometer_finish(&o, 270000);
+	CHECK(o.stopped_ms == 90000 && o.stops == 2);
+	CHECK(o.moving_ms == 180000);
 }
 TEST(tracking_summary_format, "UNIT-TRACK-003", "Session summary fits the mesh frame and pins the format") {
 	struct tracking_odometer o;
@@ -303,7 +330,7 @@ TEST(tracking_summary_format, "UNIT-TRACK-003", "Session summary fits the mesh f
 	char buf[160];
 	tracking_format_summary(buf, sizeof(buf), &o, 55751240000LL, 37618420000LL, true);
 	CHECK(std::strcmp(buf, "🏁 0.0км (0.0 / 0 км/ч)\n⏱️ 0м\n🚶 0м\n"
-		"🅿️ 0 мин (0)\n"
+		"🅿️ 0м (0)\n"
 		"📍 https://maps.google.com/?q=55.75124,37.61842") == 0);
 	o.distance_mm = 999900000;
 	o.moving_ms = 45300000;
@@ -316,6 +343,17 @@ TEST(tracking_summary_format, "UNIT-TRACK-003", "Session summary fits the mesh f
 	CHECK(std::strstr(buf, "🅿️ 9ч55м (99)") != nullptr);
 	CHECK(std::strstr(buf, "км/ч") != nullptr);
 	CHECK(std::strstr(buf, "-123.45678,-89.12345") != nullptr);
+	/* When the stats crowd the frame the 🚶 line goes first, then ⏱️, so
+	 * the maps link — always last — survives whole. */
+	tracking_format_summary(buf, 130, &o, -123456780000LL, -89123450000LL, true);
+	CHECK(std::strstr(buf, "🚶") == nullptr);
+	CHECK(std::strstr(buf, "⏱️") != nullptr);
+	CHECK(std::strstr(buf, "-123.45678,-89.12345") != nullptr);
+	tracking_format_summary(buf, 115, &o, -123456780000LL, -89123450000LL, true);
+	CHECK(std::strstr(buf, "🚶") == nullptr);
+	CHECK(std::strstr(buf, "⏱️") == nullptr);
+	CHECK(std::strstr(buf, "🏁 999.9км") != nullptr);
+	CHECK(std::strstr(buf, "-123.45678,-89.12345") != nullptr);
 	tracking_format_summary(buf, sizeof(buf), &o, 0, 0, false);
 	CHECK(std::strstr(buf, "maps.google.com") == nullptr);
 	/* Durations grow a day part once they pass 24 h: "1д23ч15м", and the
@@ -327,6 +365,48 @@ TEST(tracking_summary_format, "UNIT-TRACK-003", "Session summary fits the mesh f
 	CHECK(std::strcmp(dur, "99д23ч59м") == 0);
 	tracking_duration_str(dur, sizeof(dur), 35700000ULL);
 	CHECK(std::strcmp(dur, "9ч55м") == 0);
+}
+TEST(tracking_tick_plan, "UNIT-TRACK-004", "A walk reports at once, a standstill heartbeats every third interval") {
+	struct tracking_tick_state s = {};
+	struct tracking_tick_result r;
+
+	/* The "not moving" clock runs from the last movement; walks never
+	 * wear a pause prefix. */
+	s.still_since_ms = 300000;
+	r = tracking_tick_plan(&s, true, 600000, 300000);
+	CHECK(r.action == TRACKING_TICK_MOVE && r.pause_ms == 0);
+	r = tracking_tick_plan(&s, true, 900000, 300000);
+	CHECK(r.action == TRACKING_TICK_MOVE && r.pause_ms == 0);
+	/* Standstill: silent until the third interval, then the heartbeat
+	 * carries how long the node has not been moving. */
+	r = tracking_tick_plan(&s, false, 1200000, 300000);
+	CHECK(r.action == TRACKING_TICK_SKIP && s.stood);
+	r = tracking_tick_plan(&s, false, 1500000, 300000);
+	CHECK(r.action == TRACKING_TICK_SKIP);
+	r = tracking_tick_plan(&s, false, 1800000, 300000);
+	CHECK(r.action == TRACKING_TICK_STILL && r.still_ms == 900000);
+	r = tracking_tick_plan(&s, false, 2100000, 300000);
+	CHECK(r.action == TRACKING_TICK_SKIP);
+	r = tracking_tick_plan(&s, false, 2400000, 300000);
+	CHECK(r.action == TRACKING_TICK_SKIP);
+	r = tracking_tick_plan(&s, false, 2700000, 300000);
+	CHECK(r.action == TRACKING_TICK_STILL && r.still_ms == 1800000);
+	/* A walk out of a heartbeated stand keeps its usual form: the beats
+	 * already told the story. */
+	r = tracking_tick_plan(&s, true, 3000000, 300000);
+	CHECK(r.action == TRACKING_TICK_MOVE && r.pause_ms == 0);
+	/* A stand too short for a heartbeat prefixes the next walk. */
+	r = tracking_tick_plan(&s, false, 3300000, 300000);
+	CHECK(r.action == TRACKING_TICK_SKIP);
+	r = tracking_tick_plan(&s, true, 3600000, 300000);
+	CHECK(r.action == TRACKING_TICK_MOVE && r.pause_ms == 600000);
+	CHECK(!s.stood && s.beat_ms == 0);
+	/* A stand of months saturates its label instead of wrapping it back
+	 * to hours. */
+	s = {};
+	s.still_since_ms = 1;
+	r = tracking_tick_plan(&s, false, 100000000000LL, 300000);
+	CHECK(r.action == TRACKING_TICK_STILL && r.still_ms == UINT32_MAX);
 }
 TEST(nav_format, "UNIT-NAV-001", "Distance, bearing and cardinal labels for navigation") {
 	char buf[24];

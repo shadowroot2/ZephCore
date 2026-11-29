@@ -1825,16 +1825,19 @@ static void companion_sos_tx_done(void)
 }
 
 #define TRACKING_MIN_INTERVAL_MIN 5U
-#define TRACKING_MOVEMENT_METERS 50.0
 
 struct companion_tracking_state {
 	bool enabled;
 	bool silent_reports;
+	bool gps_loss_noted;
 	uint32_t started_ms;
 	int64_t next_report_ms;
-	bool has_last_sent_position;
-	int64_t last_sent_lat_ndeg;
-	int64_t last_sent_lon_ndeg;
+	struct tracking_tick_state tick;
+	/* The previous measurement's position — the 25 m floor is measured
+	 * measurement to measurement, never from the last send. */
+	bool has_prev_pos;
+	int64_t prev_lat_ndeg;
+	int64_t prev_lon_ndeg;
 };
 
 static struct companion_tracking_state companion_tracking;
@@ -1846,8 +1849,8 @@ static struct tracking_odometer tracking_odo;
  * waits in this ring and goes out again, oldest first, as
  * "🕓 HH:MM 📍 <link>" once a send is heard again; a fresh point joins the
  * tail while older points wait, so the track keeps its order. The head is
- * probed 10 s before each report (the verdict lands before the report
- * routes its point); a heard send drains the ring one message per 10 s. */
+ * probed 2.5 min before each report, so the ring drains before it is due;
+ * a heard send drains one message per 10 s. */
 static struct tracking_backlog tracking_backlog_buf;
 /* When the head may be probed next (INT64_MAX = disarmed): armed at each
  * report advance, consumed by a probe send. */
@@ -1998,33 +2001,27 @@ static void companion_tracking_ui_update(void)
 
 static bool companion_tracking_moved_min_distance(const struct gps_position &pos)
 {
-	if (!companion_tracking.has_last_sent_position) {
+	if (!companion_tracking.has_prev_pos) {
 		return true;
 	}
 
 	const double deg_to_rad = 0.017453292519943295;
-	double lat0 = companion_tracking.last_sent_lat_ndeg / 1e9;
+	double lat0 = companion_tracking.prev_lat_ndeg / 1e9;
 	double lat1 = pos.latitude_ndeg / 1e9;
 	double lat_delta = (lat1 - lat0) * deg_to_rad;
 	double lon_delta = (pos.longitude_ndeg / 1e9 -
-		companion_tracking.last_sent_lon_ndeg / 1e9) * deg_to_rad;
+		companion_tracking.prev_lon_ndeg / 1e9) * deg_to_rad;
 	double x = lon_delta * cos((lat0 + lat1) * 0.5 * deg_to_rad);
 	double y = lat_delta;
 	double distance_sq = (6371000.0 * x) * (6371000.0 * x) +
 		(6371000.0 * y) * (6371000.0 * y);
 
-	/* At standstill a multipath jump can walk the fix past the plain
-	 * threshold and fake a shifted report: demand twice the movement
-	 * without speed, while a real stop after a walk lands well past it. */
-	double need_m = TRACKING_MOVEMENT_METERS;
-	if ((unsigned)((pos.speed_mms * 36U + 5000U) / 10000U) <=
-	    TRACKING_REPORT_STANDSTILL_KMH) {
-		need_m = 2.0 * TRACKING_MOVEMENT_METERS;
-	}
-	return distance_sq >= need_m * need_m;
+	return distance_sq >= TRACKING_MOVEMENT_METERS * TRACKING_MOVEMENT_METERS;
 }
 
 static bool companion_send_tracking_message(const struct gps_position &pos,
+					    bool standing,
+					    uint32_t age_ms,
 					    uint32_t *out_hash = nullptr)
 {
 	ChannelDetails tracks_channel;
@@ -2034,9 +2031,16 @@ static bool companion_send_tracking_message(const struct gps_position &pos,
 	}
 
 	char text[160];
-	tracking_format_report(text, sizeof(text),
-			       pos.latitude_ndeg / 1e9, pos.longitude_ndeg / 1e9,
-			       pos.speed_mms, pos.bearing_mdeg);
+	if (standing) {
+		tracking_format_still(text, sizeof(text),
+				      pos.latitude_ndeg / 1e9,
+				      pos.longitude_ndeg / 1e9, age_ms);
+	} else {
+		tracking_format_report(text, sizeof(text),
+				       pos.latitude_ndeg / 1e9,
+				       pos.longitude_ndeg / 1e9,
+				       pos.speed_mms, pos.bearing_mdeg, age_ms);
+	}
 	if (!companion_send_visible_group_message(tracks_channel, text, out_hash)) {
 		LOG_WRN("tracking: unable to queue %s message", group_name);
 		return false;
@@ -2172,8 +2176,16 @@ static void companion_tracking_odometer_fix(void)
 	if (!gps_get_last_known_position(&pos)) {
 		return;
 	}
-	tracking_odometer_on_fix(&tracking_odo, k_uptime_get(),
-				 pos.latitude_ndeg, pos.longitude_ndeg, pos.speed_mms);
+	if (!companion_tracking.has_prev_pos) {
+		/* The first fix is the measurement base — the start notice is
+		 * just a notice and anchors nothing. */
+		companion_tracking.prev_lat_ndeg = pos.latitude_ndeg;
+		companion_tracking.prev_lon_ndeg = pos.longitude_ndeg;
+		companion_tracking.has_prev_pos = true;
+		companion_tracking.tick.still_since_ms = k_uptime_get();
+	}
+	companion_tracking.gps_loss_noted = false;
+	tracking_odometer_note_speed(&tracking_odo, pos.speed_mms);
 }
 
 static void companion_send_tracking_summary(void)
@@ -2238,6 +2250,23 @@ static void companion_send_tracking_start(void)
 	}
 	if (!companion_send_visible_group_message(tracks_channel, text)) {
 		LOG_WRN("tracking: unable to queue %s start", group_name);
+	}
+}
+
+/* A lifecycle notice to vContact and the tracking group — the same text to
+ * both, like the start and summary messages. */
+static void companion_send_tracking_notice(const char *text)
+{
+	companion_mesh.vcontactNotify(text);
+
+	ChannelDetails tracks_channel;
+	const char *group_name = companion_mesh.prefs.tracking_group_name;
+
+	if (!companion_get_public_channel(group_name, tracks_channel)) {
+		return;
+	}
+	if (!companion_send_visible_group_message(tracks_channel, text)) {
+		LOG_WRN("tracking: unable to queue %s notice", group_name);
 	}
 }
 
@@ -3162,45 +3191,95 @@ static void companion_tracking_process(void)
 		pos.timestamp_ms > companion_tracking.started_ms &&
 		gsi.last_fix_age_s <= 30;
 	if (!has_fresh_coordinates) {
+		/* A lost fix keeps the pre-gap state: standing through it stays
+		 * a standstill, moving through it stays a walk. A heartbeat due
+		 * here is dropped — there is nothing to put on the map. */
+		if (companion_tracking.has_prev_pos) {
+			bool gap_moving = !companion_tracking.tick.stood;
+			struct tracking_tick_result gap = tracking_tick_plan(
+				&companion_tracking.tick, gap_moving, now,
+				companion_tracking_interval_ms());
+
+			if (gap.action == TRACKING_TICK_STILL) {
+				companion_tracking.tick.beat_ms = 0;
+			}
+			tracking_odometer_on_gap(&tracking_odo, now, gap_moving);
+			if (!companion_tracking.gps_loss_noted) {
+				companion_tracking.gps_loss_noted = true;
+				companion_send_tracking_notice(
+					"🛰️ Связь со спутниками потеряна...");
+			}
+		}
 		LOG_INF("tracking: interval skipped (no GPS fix)");
 		return;
 	}
-	if (!companion_tracking_moved_min_distance(pos)) {
-		LOG_INF("tracking: interval skipped (movement under 50 m)");
+
+	bool moved = companion_tracking_moved_min_distance(pos);
+	uint32_t dist_mm = 0;
+
+	if (moved && companion_tracking.has_prev_pos) {
+		dist_mm = (uint32_t)(tracking_distance_m(
+			companion_tracking.prev_lat_ndeg,
+			companion_tracking.prev_lon_ndeg,
+			pos.latitude_ndeg, pos.longitude_ndeg) * 1000.0);
+	}
+	tracking_odometer_on_measure(&tracking_odo, now, dist_mm, moved);
+	/* This measurement is the reference for the next one. */
+	companion_tracking.prev_lat_ndeg = pos.latitude_ndeg;
+	companion_tracking.prev_lon_ndeg = pos.longitude_ndeg;
+	companion_tracking.has_prev_pos = true;
+
+	struct tracking_tick_result plan = tracking_tick_plan(
+		&companion_tracking.tick, moved, now,
+		companion_tracking_interval_ms());
+
+	if (plan.action == TRACKING_TICK_SKIP) {
+		LOG_INF("tracking: standstill, heartbeat not due yet");
 		return;
 	}
 
-	struct tracking_deferred_point pt;
-
-	pt.time_s = (uint32_t)rtc_clock.getCurrentTime();
-	pt.lat_ndeg = pos.latitude_ndeg;
-	pt.lon_ndeg = pos.longitude_ndeg;
-
-	if (!tracking_backlog_empty(&tracking_backlog_buf)) {
-		/* Older points still wait for a repeat: the fresh one joins
-		 * the tail so the track keeps its order and goes out with
-		 * them. */
-		tracking_backlog_push(&tracking_backlog_buf, pt.time_s,
-				      pt.lat_ndeg, pt.lon_ndeg);
-		LOG_INF("tracking: point buffered (%d pending)",
-			tracking_backlog_buf.count);
+	if (plan.action == TRACKING_TICK_STILL) {
+		/* A heartbeat is a link-alive beacon, not a track point: it
+		 * never waits in the backlog and is dropped when it cannot go
+		 * out — the next tick retries, and the walk out of the stand
+		 * carries the pause instead. */
+		if (!companion_send_tracking_message(pos, true, plan.still_ms)) {
+			companion_tracking.tick.beat_ms = 0;
+			return;
+		}
 	} else {
-		uint32_t hash = 0;
+		struct tracking_deferred_point pt;
 
-		if (companion_send_tracking_message(pos, &hash)) {
-			/* The report goes out now; when no repeater repeats
-			 * it, the point joins the backlog for a deferred
-			 * re-send. */
-			tracking_backlog_begin_live(&tracking_backlog_buf, hash,
-						    k_uptime_get(), &pt);
-		} else {
+		pt.time_s = (uint32_t)rtc_clock.getCurrentTime();
+		pt.lat_ndeg = pos.latitude_ndeg;
+		pt.lon_ndeg = pos.longitude_ndeg;
+
+		if (!tracking_backlog_empty(&tracking_backlog_buf)) {
+			/* Older points still wait for a repeat: the fresh one
+			 * joins the tail so the track keeps its order and goes
+			 * out with them. */
 			tracking_backlog_push(&tracking_backlog_buf, pt.time_s,
 					      pt.lat_ndeg, pt.lon_ndeg);
+			LOG_INF("tracking: point buffered (%d pending)",
+				tracking_backlog_buf.count);
+		} else {
+			uint32_t hash = 0;
+
+			if (companion_send_tracking_message(pos, false,
+							    plan.pause_ms, &hash)) {
+				/* The report goes out now; when no repeater
+				 * repeats it, the point joins the backlog for
+				 * a deferred re-send. */
+				tracking_backlog_begin_live(&tracking_backlog_buf,
+							    hash, k_uptime_get(),
+							    &pt);
+			} else {
+				tracking_backlog_push(&tracking_backlog_buf,
+						      pt.time_s, pt.lat_ndeg,
+						      pt.lon_ndeg);
+			}
 		}
 	}
-	companion_tracking.has_last_sent_position = true;
-	companion_tracking.last_sent_lat_ndeg = pos.latitude_ndeg;
-	companion_tracking.last_sent_lon_ndeg = pos.longitude_ndeg;
 }
 
 #endif

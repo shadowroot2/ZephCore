@@ -21,7 +21,8 @@
 
 #include <TrackingMessage.h>
 
-#define TRACKING_BACKLOG_SLOTS 16
+/* 2 h of points at the 5-minute minimum report interval. */
+#define TRACKING_BACKLOG_SLOTS 24
 /* The verdict must cover ContentionTracker's whole dupe window: it asks
  * once (extractDupeCount finalizes the entry), so a deadline inside the
  * window throws away repeats still to come — the point is then re-sent to

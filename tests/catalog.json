@@ -79,17 +79,22 @@
     },
     {
       "id": "UNIT-TRACK-001",
-      "name": "Tracking report carries speed and course only while moving",
+      "name": "Tracking report carries speed and course only above the noise floor",
       "source": "tests/unit/helper_tests.cpp"
     },
     {
       "id": "UNIT-TRACK-002",
-      "name": "Odometer counts moving distance, stops and max speed per session",
+      "name": "A standstill window books no distance",
       "source": "tests/unit/helper_tests.cpp"
     },
     {
       "id": "UNIT-TRACK-003",
       "name": "Session summary fits the mesh frame and pins the format",
+      "source": "tests/unit/helper_tests.cpp"
+    },
+    {
+      "id": "UNIT-TRACK-004",
+      "name": "A walk reports at once, a standstill heartbeats every third interval",
       "source": "tests/unit/helper_tests.cpp"
     },
     {

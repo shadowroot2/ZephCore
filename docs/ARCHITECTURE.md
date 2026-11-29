@@ -947,10 +947,23 @@ cycle) does not redirect the save, and a set name is never overwritten (only an 
 becomes `SAVED`). Navigation pins its target the same way (`nav_slot` at `nav start`): a re-selection
 does not redirect a running route.
 
+**Tracking reports (companion)**
+
+Every report interval measures displacement measurement to measurement: 25 m or more is a walk and
+reports at once (`helpers/TrackingMessage.h`, host-tested), anything within it is GPS drift and
+stands still — GNSS speed takes no part in the decision. A standstill is not silent: a `🅿️ <dur>`
+heartbeat — how long the node has not been moving — goes out every third interval after the last
+movement, and the walk that resumes one opens with the same number (`🅿️ <dur>`) only when no
+heartbeat went out; a heartbeated stand already told the story. A heartbeat is a link-alive beacon,
+not a track point: it never waits in the deferred backlog and is dropped when it cannot go out. A
+lost fix keeps the pre-gap state — standing through it stays a standstill, moving through it stays a
+walk — and sends one `🛰️` notice per outage. A report no neighbour repeated
+is deferred (below).
+
 **Tracking deferred backlog (companion)**
 
 A tracking report that no neighbour repeated reached nobody. Its point (fix time + coords) waits in a
-16-slot ring (`helpers/TrackingBacklog.h`, host-tested) and is re-sent as `🕓 HH:MM 📍 <link>` lines —
+24-slot ring (`helpers/TrackingBacklog.h`, host-tested) and is re-sent as `🕓 HH:MM 📍 <link>` lines —
 two points per message, the one place where the fix's wall-clock time is shown (`tz.offset` local).
 Live reports keep their format while the ring is empty. The head is probed 2.5 min before each
 report — the whole ring drains before the report is due, so the scheduled point goes out live as
@@ -959,7 +972,7 @@ an earlier one. A send's verdict is the ContentionTracker dupe
 count asked after the whole 10 s dupe window (`extractDupeCount > 0` = heard, the joystick's criterion): heard drops
 the points the message carried and the ring then flushes one message per 10 s; not heard keeps them
 and the head is probed again in the next report window (every 60 s while `tracking off`, so an ended
-session still flushes). The ring evicts the oldest of its 16 points (~80 min at the 5-minute minimum
+session still flushes). The ring evicts the oldest of its 24 points (~2 h at the 5-minute minimum
 interval) — the newest positions are the ones a searcher needs.
 
 **Boot advert (all roles)**
