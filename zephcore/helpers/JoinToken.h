@@ -3,10 +3,12 @@
 
 /*
  * ZJ1 join tokens — one pasteable slip of "group name + channel key" for
- * `tracking join`. Body is "name\0key" (16-byte key), scrambled with a fixed
- * mask, guarded by a CRC-16 and packed into a 32-char alphabet:
+ * `tracking join`. Body is "name\0key" (16-byte key) for a private group, or
+ * bare "name\0" for a public one whose key derives from the name. Either way
+ * the body is scrambled with a fixed mask, guarded by a CRC-16 and packed
+ * into a 32-char alphabet:
  *
- *   ZJ1<base32(scramble(name\0key) + crc16)>
+ *   ZJ1<base32(scramble(body) + crc16)>
  *
  * Scrambling hides the key from a glance, not from anyone holding the
  * firmware — the trust boundary is the phone chat that carries the slip.
@@ -95,8 +97,9 @@ static inline int join_token_b32_decode(const char *in, uint8_t *out,
 	return (int)o;
 }
 
-/* Returns the token length, 0 on a bad name or a short buffer. */
-static inline int join_token_encode(const char *name, const uint8_t key[16],
+/* Returns the token length, 0 on a bad name or a short buffer. `key` NULL
+ * writes the public form — a name whose key derives from itself. */
+static inline int join_token_encode(const char *name, const uint8_t *key,
 				    char *out, size_t out_len)
 {
 	uint8_t body[JOIN_TOKEN_NAME_MAX + 1 + JOIN_TOKEN_KEY_LEN + 2];
@@ -114,8 +117,10 @@ static inline int join_token_encode(const char *name, const uint8_t key[16],
 	memcpy(body, name, nlen);
 	n = nlen;
 	body[n++] = 0;
-	memcpy(body + n, key, JOIN_TOKEN_KEY_LEN);
-	n += JOIN_TOKEN_KEY_LEN;
+	if (key != NULL) {
+		memcpy(body + n, key, JOIN_TOKEN_KEY_LEN);
+		n += JOIN_TOKEN_KEY_LEN;
+	}
 	for (size_t i = 0; i < n; i++) {
 		body[i] ^= join_token_mask[i % JOIN_TOKEN_KEY_LEN];
 	}
@@ -127,19 +132,20 @@ static inline int join_token_encode(const char *name, const uint8_t key[16],
 	return m > 0 ? m + 3 : 0;
 }
 
-/* Returns 1 on a valid token, 0 otherwise. `name_len` covers the NUL. */
+/* Returns 1 for a private slip (the key lands in `key`), 2 for a public one,
+ * 0 on anything malformed. `name_len` covers the NUL. */
 static inline int join_token_decode(const char *token, char *name_out,
 				    size_t name_len, uint8_t key[16])
 {
 	uint8_t body[JOIN_TOKEN_NAME_MAX + 1 + JOIN_TOKEN_KEY_LEN + 2];
 	uint16_t crc;
-	int n, sep = -1;
+	int n, sep = -1, tail;
 
 	if (strncmp(token, JOIN_TOKEN_PREFIX, 3) != 0) {
 		return 0;
 	}
 	n = join_token_b32_decode(token + 3, body, sizeof(body));
-	if (n < 2 + 1 + 1 + JOIN_TOKEN_KEY_LEN) {
+	if (n < 2 + 1 + 1) {
 		return 0;
 	}
 	n -= 2;
@@ -156,8 +162,9 @@ static inline int join_token_decode(const char *token, char *name_out,
 			break;
 		}
 	}
+	tail = n - sep - 1;
 	if (sep <= 0 || sep > JOIN_TOKEN_NAME_MAX ||
-	    n - sep - 1 != JOIN_TOKEN_KEY_LEN ||
+	    (tail != 0 && tail != JOIN_TOKEN_KEY_LEN) ||
 	    (size_t)sep + 1 > name_len) {
 		return 0;
 	}
@@ -168,6 +175,9 @@ static inline int join_token_decode(const char *token, char *name_out,
 	}
 	memcpy(name_out, body, (size_t)sep);
 	name_out[sep] = '\0';
+	if (tail == 0) {
+		return 2;
+	}
 	memcpy(key, body + sep + 1, JOIN_TOKEN_KEY_LEN);
 	return 1;
 }

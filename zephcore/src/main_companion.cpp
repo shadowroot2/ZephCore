@@ -827,8 +827,9 @@ static int companion_find_channel(const char *channel_name,
 }
 
 /* The generated key reaches the family by phone: vContact only, never the
- * group — the key must not fly over the air. */
-static void tracking_key_vcontact(const char *group_name, const uint8_t key[16])
+ * group — the key must not fly over the air. A NULL key sends the public
+ * form, whose key derives from the name anyway. */
+static void tracking_key_vcontact(const char *group_name, const uint8_t *key)
 {
 	char text[160], token[96];
 
@@ -841,6 +842,7 @@ static void tracking_key_vcontact(const char *group_name, const uint8_t key[16])
 /* The join preview keeps the decoded offer until it is confirmed. */
 static struct {
 	bool pending;
+	bool is_private;
 	char name[32];
 	uint8_t key[16];
 } companion_join;
@@ -4091,9 +4093,11 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 				strcpy(reply, "ERROR: no join pending");
 				return true;
 			}
-			if (!companion_tracking_group_bind(companion_join.name,
-							   companion_join.key,
-							   true)) {
+			if (!companion_tracking_group_bind(
+				    companion_join.name,
+				    companion_join.is_private
+					    ? companion_join.key : nullptr,
+				    companion_join.is_private)) {
 				strcpy(reply, "ERROR: unable to join tracking group");
 				return true;
 			}
@@ -4110,49 +4114,71 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 			 * already have — same key, no rotation. */
 			ChannelDetails channel;
 			char token[96];
+			const uint8_t *keyp = nullptr;
 
-			if (!companion_get_tracking_channel(channel) ||
-			    !tracking_group_has_custom_key(channel)) {
-				strcpy(reply, companion_mesh.prefs.tracking_private
-					? "ERROR: tracking group key is gone"
-					: "tracking.join: group is public");
+			if (!companion_get_tracking_channel(channel)) {
+				strcpy(reply, "ERROR: tracking group key is gone");
 				return true;
 			}
-			if (join_token_encode(channel.name,
-					      channel.channel.secret,
+			if (tracking_group_has_custom_key(channel)) {
+				keyp = channel.channel.secret;
+			}
+			if (join_token_encode(channel.name, keyp,
 					      token, sizeof(token)) <= 0) {
 				strcpy(reply, "ERROR: unable to build join token");
 				return true;
 			}
 			snprintf(reply, CLI_REPLY_SIZE, "tracking join %s", token);
-			tracking_key_vcontact(channel.name,
-					      channel.channel.secret);
+			tracking_key_vcontact(channel.name, keyp);
 			return true;
 		}
-		if (!join_token_decode(tok, name, sizeof(name), key)) {
+		int kind = join_token_decode(tok, name, sizeof(name), key);
+
+		if (kind == 0) {
 			strcpy(reply, companion_join.pending
 				? "To confirm use tracking join y"
 				: "ERROR: bad join token");
 			return true;
 		}
-		/* A private group keeps the bare name; a crafted "#name" slip
-		 * must not leave the "#" in. */
-		if (name[0] == '#') {
-			memmove(name, name + 1, strlen(name + 1) + 1);
+		if (kind == 1) {
+			/* A private group keeps the bare name; a crafted "#name"
+			 * slip must not leave the "#" in. */
+			if (name[0] == '#') {
+				memmove(name, name + 1, strlen(name + 1) + 1);
+			}
+		} else if (name[0] != '#') {
+			/* A public group is its "#name" form — its key derives
+			 * from the name and carries no secret. */
+			size_t nl = strlen(name);
+
+			if (nl + 1 >= sizeof(name)) {
+				strcpy(reply, "ERROR: bad join token");
+				return true;
+			}
+			memmove(name + 1, name, nl + 1);
+			name[0] = '#';
 		}
-		if (name[0] == '\0') {
+		if (name[0] == '\0' ||
+		    (name[0] == '#' && name[1] == '\0')) {
 			strcpy(reply, "ERROR: bad join token");
 			return true;
 		}
 		companion_join.pending = true;
+		companion_join.is_private = (kind == 1);
 		strncpy(companion_join.name, name, sizeof(companion_join.name) - 1);
 		companion_join.name[sizeof(companion_join.name) - 1] = '\0';
 		memcpy(companion_join.key, key, sizeof(companion_join.key));
-		char mask[16];
-		tracking_key_mask(mask, key);
-		snprintf(reply, CLI_REPLY_SIZE,
-			 "Join \"%s\" (key %s)? To confirm use tracking join y",
-			 name, mask);
+		if (kind == 1) {
+			char mask[16];
+			tracking_key_mask(mask, key);
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "Join \"%s\" (key %s)? To confirm use tracking join y",
+				 name, mask);
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "Join \"%s\" (public)? To confirm use tracking join y",
+				 name);
+		}
 		return true;
 	}
 	if (strcmp(line, "tracking") == 0) {

@@ -405,6 +405,10 @@ TEST(join_token, "UNIT-TRACK-005", "A join token round-trips the group name and 
 	CHECK(std::strcmp(name, "моя группа") == 0);
 	/* An empty name is not a token. */
 	CHECK(join_token_encode("", key, token, sizeof(token)) == 0);
+	/* A public slip carries no key: the key derives from the name. */
+	CHECK(join_token_encode("#семья", NULL, token, sizeof(token)) > 0);
+	CHECK(join_token_decode(token, name, sizeof(name), key2) == 2);
+	CHECK(std::strcmp(name, "#семья") == 0);
 	/* The key text form: 32 hex chars, nothing else parses. */
 	char hex[33];
 	uint8_t key3[16];
