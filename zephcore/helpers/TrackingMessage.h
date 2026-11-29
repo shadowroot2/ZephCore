@@ -61,24 +61,38 @@ static inline void tracking_maps_url(char *buf, size_t len,
 		 lat_deg, lon_deg);
 }
 
-/* "8м", "9ч59м", "1д23ч15м" — minutes only, h+min, or d+h+min. Clamped at
+/* "8м", "9ч59м", "1д23ч15м" — minutes only, h+min, or d+h+min, with zero
+ * parts dropped: "1ч" and "2д" instead of "1ч00м" and "2д0ч00м". Clamped at
  * 99д23ч59м so the worst case still fits the mesh text frame. */
 static inline void tracking_duration_str(char *buf, size_t len, uint64_t ms)
 {
 	uint64_t min = (ms + 30000U) / 60000U;
+	unsigned d, h, m;
 
 	if (min > 99U * 24U * 60U + 23U * 60U + 59U) {
 		min = 99U * 24U * 60U + 23U * 60U + 59U;
 	}
 	if (min < 60U) {
 		snprintf(buf, len, "%uм", (unsigned)min);
-	} else if (min < 24U * 60U) {
-		snprintf(buf, len, "%uч%02uм", (unsigned)(min / 60U),
-			 (unsigned)(min % 60U));
+		return;
+	}
+	d = (unsigned)(min / (24U * 60U));
+	h = (unsigned)((min / 60U) % 24U);
+	m = (unsigned)(min % 60U);
+	if (d == 0) {
+		if (m == 0) {
+			snprintf(buf, len, "%uч", h);
+		} else {
+			snprintf(buf, len, "%uч%02uм", h, m);
+		}
+	} else if (h == 0 && m == 0) {
+		snprintf(buf, len, "%uд", d);
+	} else if (m == 0) {
+		snprintf(buf, len, "%uд%uч", d, h);
+	} else if (h == 0) {
+		snprintf(buf, len, "%uд%uм", d, m);
 	} else {
-		snprintf(buf, len, "%uд%uч%02uм",
-			 (unsigned)(min / (24U * 60U)),
-			 (unsigned)((min / 60U) % 24U), (unsigned)(min % 60U));
+		snprintf(buf, len, "%uд%uч%02uм", d, h, m);
 	}
 }
 

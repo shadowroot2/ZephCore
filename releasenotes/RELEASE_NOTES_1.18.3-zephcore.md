@@ -17,9 +17,10 @@ slow walk that used to be filtered out as "standstill" now reports and counts.
 
 - A standstill is no longer silent: a `🅿️ 30м` heartbeat with the coordinates goes out every third
   report interval after the last movement — "not moving for 30 minutes, link is up" — and the number
-  grows with each beat (`1ч00м`, `1ч30м`, …). A walk out of a standstill that never reached a
+  grows with each beat (`1ч`, `1ч30м`, …). A walk out of a standstill that never reached a
   heartbeat opens with `🅿️ 20м` — how long it sat still; after a heartbeat the walk report is as
-  usual. All times use the compact form already known from summaries (`30м`, `1ч05м`, `1д9ч15м`).
+  usual. All times use the compact form already known from summaries (`30м`, `1ч05м`,
+`1д9ч15м`); zero parts drop — `1ч` and `2д`, never `1ч00м` or `2д0ч00м`.
   A heartbeat is a link-alive beacon, not a track point: it never enters the deferred backlog (a
   send that cannot go out is simply dropped and retried next tick). A lost GPS fix keeps the
   pre-gap state — standing through it stays a standstill, moving through it stays a walk — and one

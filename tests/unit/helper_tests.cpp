@@ -365,6 +365,15 @@ TEST(tracking_summary_format, "UNIT-TRACK-003", "Session summary fits the mesh f
 	CHECK(std::strcmp(dur, "99д23ч59м") == 0);
 	tracking_duration_str(dur, sizeof(dur), 35700000ULL);
 	CHECK(std::strcmp(dur, "9ч55м") == 0);
+	/* Zero parts drop: "1ч" and "2д", not "1ч00м" and "2д0ч00м". */
+	tracking_duration_str(dur, sizeof(dur), 3600000ULL);
+	CHECK(std::strcmp(dur, "1ч") == 0);
+	tracking_duration_str(dur, sizeof(dur), 86400000ULL * 2);
+	CHECK(std::strcmp(dur, "2д") == 0);
+	tracking_duration_str(dur, sizeof(dur), 86400000ULL * 2 + 4 * 3600000ULL);
+	CHECK(std::strcmp(dur, "2д4ч") == 0);
+	tracking_duration_str(dur, sizeof(dur), 86400000ULL * 2 + 15 * 60000ULL);
+	CHECK(std::strcmp(dur, "2д15м") == 0);
 }
 TEST(tracking_tick_plan, "UNIT-TRACK-004", "A walk reports at once, a standstill heartbeats every third interval") {
 	struct tracking_tick_state s = {};
