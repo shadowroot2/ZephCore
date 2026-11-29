@@ -905,6 +905,22 @@ static bool companion_tracking_group_bind(const char *name,
 		return false;
 	}
 	data_store.saveChannels(companion_mesh_ptr);
+	{
+		/* The stored key belongs to the group it was minted for: a
+		 * group switch must not resurrect it on the new one. */
+		const char *prev = companion_mesh.prefs.tracking_group_name;
+		const char *cur = name;
+
+		if (*prev == '#') {
+			prev++;
+		}
+		if (*cur == '#') {
+			cur++;
+		}
+		if (strcmp(prev, cur) != 0) {
+			companion_mesh.prefs.tracking_group_key_hex[0] = '\0';
+		}
+	}
 	strncpy(companion_mesh.prefs.tracking_group_name, name,
 		sizeof(companion_mesh.prefs.tracking_group_name) - 1);
 	companion_mesh.prefs.tracking_group_name[
