@@ -91,8 +91,8 @@ help
 │  ├─ tracking [on|off]
 │  ├─ get/set tracking.group
 │  ├─ get/set tracking.group.key
-│  ├─ get/set tracking.interval
 │  ├─ get/set tracking.private
+│  ├─ get/set tracking.interval
 │  ├─ fall on|off
 │  ├─ get/set fall.sens (1-5)
 │  ├─ get/set v.contact
@@ -166,7 +166,7 @@ help
 │  └─ set wifi.enabled 0|1
 ├─ extra
 │  ├─ findme | sos | tracking [on|off]
-│  ├─ get/set tracking.group | tracking.group.key | tracking.interval | tracking.private
+│  ├─ get/set tracking.group | tracking.group.key | tracking.private | tracking.interval
 │  ├─ fall on|off | get/set fall.sens (1-5)
 │  └─ get/set v.contact
 ├─ ui
