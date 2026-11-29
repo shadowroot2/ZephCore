@@ -158,7 +158,7 @@ static inline const char *companion_app_cli_help(const char *line)
 	if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
 		return "Groups: id | rf | cad | mesh | gps"
 #if COMPANION_HAS_GPS
-		       " | nav | geo"
+		       " | nav | tracking | geo"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
 		       " | wifi"
@@ -211,6 +211,10 @@ static inline const char *companion_app_cli_help(const char *line)
 		       "wp save [n [name]]\nwp name [n] <name>\n"
 		       "get/set nav.interval\nget/set nav.telemetry.interval";
 	}
+	if (strcmp(line, "help tracking") == 0) {
+		return "tracking [on|off]\nget/set tracking.group|group.key|private\n"
+		       "get/set tracking.interval";
+	}
 	if (strcmp(line, "help geo") == 0) {
 		return "geo [on|off|save|log]\nget/set geo.point <lat>,<lon>\n"
 		       "e.g. set geo.point 43.241117,76.927301\nget/set geo.radius (meters 50..50000)";
@@ -228,10 +232,6 @@ static inline const char *companion_app_cli_help(const char *line)
 #endif
 	if (strcmp(line, "help extra") == 0) {
 		return "findme\nsos\n"
-#if COMPANION_HAS_GPS
-		       "tracking [on|off]\nget/set tracking.group|group.key|private\n"
-		       "get/set tracking.interval\n"
-#endif
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		       "fall on|off\nget/set fall.sens (1-5)\n"
 #endif
@@ -260,7 +260,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 	if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
 		return "Groups: id | rf | cad | mesh | gps"
 #if COMPANION_HAS_GPS
-		       " | nav | geo"
+		       " | nav | tracking | geo"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
 		       " | wifi"
@@ -297,6 +297,9 @@ static inline const char *companion_remote_cli_help(const char *line)
 		return "nav\nwp list";
 #endif
 	}
+	if (strcmp(line, "help tracking") == 0) {
+		return "tracking [on|off]\nget/set tracking.group\nget/set tracking.interval";
+	}
 	if (strcmp(line, "help geo") == 0) {
 #if IS_ENABLED(CONFIG_ZEPHCORE_REMOTE_POINT_SAVE_CLI)
 		return "geo [on|off|save|log]\nget/set geo.point <lat>,<lon>\n"
@@ -312,10 +315,6 @@ static inline const char *companion_remote_cli_help(const char *line)
 #endif
 	if (strcmp(line, "help extra") == 0) {
 		return "findme\nsos\n"
-#if COMPANION_HAS_GPS
-		       "tracking [on|off]\nget/set tracking.group|group.key|private\n"
-		       "get/set tracking.interval\n"
-#endif
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		       "fall on|off\nget/set fall.sens (1-5)\n"
 #endif

@@ -50,7 +50,8 @@ A freshly generated key also lands in vContact (`🔑 Ключ трекинг-г
 it can be forwarded to the members, and `get tracking.group` shows the form:
 `tracking.group: #семья (public)` / `tracking.group: семья (private)`.
 
-The key reaches family devices through the phone app (companion channel sync);
+The tracking commands moved into their own `tracking` help group, listed before
+`geo`. The key reaches family devices through the phone app (companion channel sync);
 the node only stores it in its channel table. Key commands are local-only —
 the key must never fly over the air. A group key is shared and cannot be
 revoked for one member: removing someone means re-issuing the group.

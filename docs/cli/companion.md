@@ -71,6 +71,12 @@ help
 │  ├─ wp name [n] <name>
 │  ├─ get/set nav.interval
 │  └─ get/set nav.telemetry.interval
+├─ tracking                    (при GPS)
+│  ├─ tracking [on|off]
+│  ├─ get/set tracking.group
+│  ├─ get/set tracking.group.key
+│  ├─ get/set tracking.private
+│  └─ get/set tracking.interval
 ├─ geo                         (при GPS)
 │  ├─ geo [on|off|save|log]
 │  ├─ get/set geo.point
@@ -88,11 +94,6 @@ help
 ├─ extra
 │  ├─ findme
 │  ├─ sos
-│  ├─ tracking [on|off]
-│  ├─ get/set tracking.group
-│  ├─ get/set tracking.group.key
-│  ├─ get/set tracking.private
-│  ├─ get/set tracking.interval
 │  ├─ fall on|off
 │  ├─ get/set fall.sens (1-5)
 │  ├─ get/set v.contact
@@ -161,12 +162,14 @@ help
 │  └─ get/set gps duty | lat | lon
 ├─ nav                         (при GPS)
 │  └─ nav | wp list
+├─ tracking                    (при GPS)
+│  ├─ tracking [on|off]
+│  └─ get/set tracking.group | tracking.interval
 ├─ wifi
 │  ├─ get wifi.status | wifi.ip | wifi.enabled
 │  └─ set wifi.enabled 0|1
 ├─ extra
-│  ├─ findme | sos | tracking [on|off]
-│  ├─ get/set tracking.group | tracking.group.key | tracking.private | tracking.interval
+│  ├─ findme | sos
 │  ├─ fall on|off | get/set fall.sens (1-5)
 │  └─ get/set v.contact
 ├─ ui
