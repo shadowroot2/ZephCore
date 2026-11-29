@@ -53,7 +53,9 @@ A freshly generated key also lands in vContact twice — `🔑 Ключ трек
 `tracking.group: #семья (public)` / `tracking.group: семья (private)`.
 
 The tracking commands moved into their own `tracking` help group, listed before
-`geo`. The key reaches family devices through the phone app (companion channel sync);
+`geo`. The key is kept in prefs.json as well: a lost group channel is rebuilt on the
+next tracking or nav send with the same key. The key reaches family devices
+through the phone app (companion channel sync);
 the node only stores it in its channel table. Key commands — `get/set
 tracking.group.key`, `set tracking.private` and `set tracking.group` with them
 (its reply carries a generated key) — are local-only; the key must never fly

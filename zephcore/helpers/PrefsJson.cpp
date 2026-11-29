@@ -154,6 +154,8 @@ protected:
 		def("track_group", _p->tracking_group_name,
 		    sizeof(_p->tracking_group_name));
 		def("track_priv", _p->tracking_private);
+		def("track_key", _p->tracking_group_key_hex,
+		    sizeof(_p->tracking_group_key_hex));
 		def("nav_int", _p->nav_report_interval_min);
 		def("navt_en", _p->nav_telemetry_enabled);
 		def("navt_int", _p->nav_telemetry_interval_min);

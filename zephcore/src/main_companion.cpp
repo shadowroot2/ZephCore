@@ -809,29 +809,20 @@ static bool companion_get_emergency_channel(ChannelDetails &emergency_channel)
 	return companion_get_public_channel("#zephcore", emergency_channel);
 }
 
-/* The tracking group channel. A "#name" group derives its key from the name
- * and is created on demand; a private group carries a custom key and must
- * exist — never fall back to a derived one. */
-static bool companion_get_tracking_channel(ChannelDetails &group_channel)
+/* The slot holding `channel_name`, or -1 when absent. */
+static int companion_find_channel(const char *channel_name,
+				  ChannelDetails &found)
 {
-	const char *group_name = companion_mesh.prefs.tracking_group_name;
-
 	if (!companion_mesh_ptr) {
-		return false;
+		return -1;
 	}
 	for (int i = 0; i < companion_mesh_ptr->getNumChannels(); i++) {
-		ChannelDetails channel;
-		if (companion_mesh_ptr->getChannel(i, channel) &&
-		    strcmp(channel.name, group_name) == 0) {
-			group_channel = channel;
-			return true;
+		if (companion_mesh_ptr->getChannel(i, found) &&
+		    strcmp(found.name, channel_name) == 0) {
+			return i;
 		}
 	}
-	if (companion_mesh.prefs.tracking_private) {
-		LOG_WRN("tracking: private group %s missing", group_name);
-		return false;
-	}
-	return companion_get_public_channel(group_name, group_channel);
+	return -1;
 }
 
 static void tracking_key_hex(char *out, const uint8_t key[16])
@@ -920,13 +911,7 @@ static bool companion_tracking_group_bind(const char *name,
 		secret16 = derived;
 	}
 	memset(&ch, 0, sizeof(ch));
-	for (int i = 0; i < companion_mesh_ptr->getNumChannels(); i++) {
-		if (companion_mesh_ptr->getChannel(i, ch) &&
-		    strcmp(ch.name, name) == 0) {
-			idx = i;
-			break;
-		}
-	}
+	idx = companion_find_channel(name, ch);
 	memset(ch.channel.secret, 0, sizeof(ch.channel.secret));
 	memcpy(ch.channel.secret, secret16, 16);
 	strncpy(ch.name, name, sizeof(ch.name) - 1);
@@ -944,8 +929,41 @@ static bool companion_tracking_group_bind(const char *name,
 	companion_mesh.prefs.tracking_group_name[
 		sizeof(companion_mesh.prefs.tracking_group_name) - 1] = '\0';
 	companion_mesh.prefs.tracking_private = is_private ? 1 : 0;
+	if (is_private) {
+		/* Keep the key in prefs too: a lost channel is rebuilt from it
+		 * on the next send, with the family none the wiser. */
+		tracking_key_hex(companion_mesh.prefs.tracking_group_key_hex,
+				 secret16);
+	}
 	k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
 	return true;
+}
+
+/* The tracking group channel. A "#name" group derives its key from the name
+ * and is created on demand; a private group carries a custom key — its
+ * channel is rebuilt from the stored key when lost, and never replaced by a
+ * derived one. */
+static bool companion_get_tracking_channel(ChannelDetails &group_channel)
+{
+	const char *group_name = companion_mesh.prefs.tracking_group_name;
+
+	if (companion_find_channel(group_name, group_channel) >= 0) {
+		return true;
+	}
+	if (companion_mesh.prefs.tracking_private) {
+		uint8_t key[16];
+
+		if (tracking_key_parse(companion_mesh.prefs.tracking_group_key_hex,
+				       key) &&
+		    companion_tracking_group_bind(group_name, key, true)) {
+			LOG_INF("tracking: rebuilt private group %s", group_name);
+			return companion_find_channel(group_name,
+						      group_channel) >= 0;
+		}
+		LOG_WRN("tracking: private group %s missing", group_name);
+		return false;
+	}
+	return companion_get_public_channel(group_name, group_channel);
 }
 
 static void format_uptime(uint64_t uptime_ms, char *out, size_t out_len)
@@ -4155,15 +4173,17 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 		if (priv) {
 			/* A group that already carries a custom key (one the app
 			 * made, say) keeps it — re-pointing must not rotate it. */
-			for (int i = 0; i < companion_mesh_ptr->getNumChannels(); i++) {
-				if (companion_mesh_ptr->getChannel(i, existing) &&
-				    strcmp(existing.name, group_name) == 0) {
-					have_key = tracking_group_has_custom_key(existing);
-					break;
-				}
+			if (companion_find_channel(group_name, existing) >= 0) {
+				have_key = tracking_group_has_custom_key(existing);
 			}
 			if (have_key) {
 				memcpy(key, existing.channel.secret, sizeof(key));
+			} else if (strcmp(group_name,
+					  companion_mesh.prefs.tracking_group_name) == 0 &&
+				   tracking_key_parse(
+					   companion_mesh.prefs.tracking_group_key_hex,
+					   key)) {
+				have_key = true;
 			} else {
 				zephyr_rng.random(key, sizeof(key));
 			}
@@ -4289,6 +4309,9 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 
 		if (have_key) {
 			memcpy(key, channel.channel.secret, sizeof(key));
+		} else if (tracking_key_parse(companion_mesh.prefs.tracking_group_key_hex,
+					      key)) {
+			have_key = true;
 		} else {
 			zephyr_rng.random(key, sizeof(key));
 		}

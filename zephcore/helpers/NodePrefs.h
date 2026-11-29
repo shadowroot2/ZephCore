@@ -224,6 +224,7 @@ struct NodePrefs {
 	uint16_t tracking_interval_minutes;
 	char tracking_group_name[32];
 	uint8_t tracking_private;          /* ZEPHCORE: the group carries a custom key */
+	char tracking_group_key_hex[33];   /* ZEPHCORE: the key, so the channel can be rebuilt */
 	uint16_t nav_report_interval_min;  /* ZEPHCORE: NAV vContact report cadence */
 	uint8_t nav_telemetry_enabled;     /* ZEPHCORE: NAV LoRa reports to the tracking group */
 	uint16_t nav_telemetry_interval_min;
@@ -588,6 +589,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->nav_telemetry_interval_min = 10;
 	strcpy(prefs->tracking_group_name, "#tracks");
 	prefs->tracking_private = 0;
+	prefs->tracking_group_key_hex[0] = '\0';
 	prefs->fall_sensitivity = 3;
 	prefs->fall_enabled = 1;
 	/* Every slot starts at the Abay × Baitursynov intersection, Almaty. */
