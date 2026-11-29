@@ -298,7 +298,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 #endif
 	}
 	if (strcmp(line, "help tracking") == 0) {
-		return "tracking [on|off]\nget/set tracking.group\nget/set tracking.interval";
+		return "tracking [on|off]\nget tracking.group\nget/set tracking.interval";
 	}
 	if (strcmp(line, "help geo") == 0) {
 #if IS_ENABLED(CONFIG_ZEPHCORE_REMOTE_POINT_SAVE_CLI)
@@ -411,7 +411,7 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"set probe.interval ", "set cad.busycap ", "set cad.reset",
 		"gps advert ", "set lat ", "set lon ",
 #if COMPANION_HAS_GPS
-		"set gps duty ", "set tracking.group ",
+		"set gps duty ",
 		"set tracking.interval ",
 #endif
 		"set fall.sens ", "set v.contact ", "set leds.hb ",

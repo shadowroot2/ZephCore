@@ -164,7 +164,8 @@ help
 │  └─ nav | wp list
 ├─ tracking                    (при GPS)
 │  ├─ tracking [on|off]
-│  └─ get/set tracking.group | tracking.interval
+│  ├─ get tracking.group
+│  └─ get/set tracking.interval
 ├─ wifi
 │  ├─ get wifi.status | wifi.ip | wifi.enabled
 │  └─ set wifi.enabled 0|1
@@ -187,7 +188,7 @@ help
    └─ reboot
 ```
 
-`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `offgrid on|off`, `clear stats`, `shutdown`, `poweroff`, OTA/DFU и `erase`.
+`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `set tracking.group`, `set tracking.private`, `get/set tracking.group.key`, `offgrid on|off`, `clear stats`, `shutdown`, `poweroff`, OTA/DFU и `erase`.
 
 ### Команды и описание
 
