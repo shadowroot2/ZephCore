@@ -887,6 +887,20 @@ static void tracking_key_vcontact(const char *group_name, const uint8_t key[16])
 	companion_mesh.vcontactNotify(text);
 }
 
+/* A custom key is one no name can derive: neither the well-known open
+ * channel key nor SHA-256(name)[0..15]. */
+static bool tracking_group_has_custom_key(const ChannelDetails &ch)
+{
+	uint8_t derived[16];
+
+	if (channel_is_public(ch)) {
+		return false;
+	}
+	mesh::Utils::sha256(derived, sizeof(derived),
+			    (const uint8_t *)ch.name, (int)strlen(ch.name));
+	return memcmp(ch.channel.secret, derived, sizeof(derived)) != 0;
+}
+
 /* Points the tracking group at `name` with `secret16` (NULL = derive the key
  * from the name, the public form). Persists the channel and the prefs. */
 static bool companion_tracking_group_bind(const char *name,
@@ -4135,9 +4149,24 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 		memcpy(&group_name[group_len], arg, len);
 		group_name[group_len + len] = '\0';
 		uint8_t key[16];
+		ChannelDetails existing;
+		bool have_key = false;
 
 		if (priv) {
-			zephyr_rng.random(key, sizeof(key));
+			/* A group that already carries a custom key (one the app
+			 * made, say) keeps it — re-pointing must not rotate it. */
+			for (int i = 0; i < companion_mesh_ptr->getNumChannels(); i++) {
+				if (companion_mesh_ptr->getChannel(i, existing) &&
+				    strcmp(existing.name, group_name) == 0) {
+					have_key = tracking_group_has_custom_key(existing);
+					break;
+				}
+			}
+			if (have_key) {
+				memcpy(key, existing.channel.secret, sizeof(key));
+			} else {
+				zephyr_rng.random(key, sizeof(key));
+			}
 		}
 		if (!companion_tracking_group_bind(group_name,
 						   priv ? key : nullptr, priv)) {
@@ -4147,7 +4176,9 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 		if (priv) {
 			char hex[33];
 			tracking_key_hex(hex, key);
-			tracking_key_vcontact(group_name, key);
+			if (!have_key) {
+				tracking_key_vcontact(group_name, key);
+			}
 			snprintf(reply, CLI_REPLY_SIZE,
 				 "OK - tracking.group %s (key %s)", group_name, hex);
 		} else {
@@ -4160,7 +4191,7 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 		ChannelDetails channel;
 
 		if (!companion_get_tracking_channel(channel) ||
-		    channel_is_public(channel)) {
+		    !tracking_group_has_custom_key(channel)) {
 			strcpy(reply, "tracking.group.key: group is public");
 			return true;
 		}
@@ -4254,7 +4285,7 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 		ChannelDetails channel;
 		uint8_t key[16];
 		bool have_key = companion_get_tracking_channel(channel) &&
-			!channel_is_public(channel);
+			tracking_group_has_custom_key(channel);
 
 		if (have_key) {
 			memcpy(key, channel.channel.secret, sizeof(key));

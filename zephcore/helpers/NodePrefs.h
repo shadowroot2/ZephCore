@@ -466,6 +466,8 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	/* A "#name" group derives its key from the name (public); any other
 	 * name carries a custom key (private group). Both need a usable name. */
 	if (p->tracking_group_name[0] == '\0' ||
+	    (p->tracking_group_name[0] == '#' &&
+	     p->tracking_group_name[1] == '\0') ||
 	    strchr(p->tracking_group_name, '\r') != nullptr ||
 	    strchr(p->tracking_group_name, '\n') != nullptr) {
 		strcpy(p->tracking_group_name, "#tracks");
