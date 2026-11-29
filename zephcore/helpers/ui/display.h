@@ -148,6 +148,11 @@ bool mc_display_has_backlight(void);
 #define MC_DISPLAY_ROTATE_SUPPORTED 0
 #endif
 
+/* A board whose backlight is a regulator of its own (an e-paper
+ * frontlight, "disp_pwr_enable"): only those show and set a backlight
+ * window. */
+#define MC_DISPLAY_HAS_BACKLIGHT DT_NODE_EXISTS(DT_NODELABEL(disp_pwr_enable))
+
 /**
  * Rotate the panel 180 degrees, for cases that mount the screen upside down
  * (e.g. the Meshnology N37E kit for the Wio Tracker L1).
