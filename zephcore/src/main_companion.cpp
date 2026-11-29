@@ -870,6 +870,18 @@ static bool tracking_key_parse(const char *s, uint8_t key[16])
 	return true;
 }
 
+/* The generated key reaches the family by phone: vContact only, never the
+ * group — the key must not fly over the air. */
+static void tracking_key_vcontact(const char *group_name, const uint8_t key[16])
+{
+	char text[160], hex[33];
+
+	tracking_key_hex(hex, key);
+	snprintf(text, sizeof(text), "🔑 Ключ приватной группы %s\n%s",
+		 group_name, hex);
+	companion_mesh.vcontactNotify(text);
+}
+
 /* Points the tracking group at `name` with `secret16` (NULL = derive the key
  * from the name, the public form). Persists the channel and the prefs. */
 static bool companion_tracking_group_bind(const char *name,
@@ -4073,8 +4085,10 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 		return true;
 	}
 	if (strcmp(line, "get tracking.group") == 0) {
-		snprintf(reply, CLI_REPLY_SIZE, "tracking.group: %s",
-			 companion_mesh.prefs.tracking_group_name);
+		snprintf(reply, CLI_REPLY_SIZE, "tracking.group: %s (%s)",
+			 companion_mesh.prefs.tracking_group_name,
+			 companion_mesh.prefs.tracking_private ? "private"
+							       : "public");
 		return true;
 	}
 	if (strncmp(line, "set tracking.group ", 19) == 0) {
@@ -4128,6 +4142,7 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 		if (priv) {
 			char hex[33];
 			tracking_key_hex(hex, key);
+			tracking_key_vcontact(group_name, key);
 			snprintf(reply, CLI_REPLY_SIZE,
 				 "OK - tracking.group %s (key %s)", group_name, hex);
 		} else {
@@ -4247,6 +4262,9 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 		}
 		char hex[33];
 		tracking_key_hex(hex, key);
+		if (!have_key) {
+			tracking_key_vcontact(group_name, key);
+		}
 		snprintf(reply, CLI_REPLY_SIZE,
 			 "OK - tracking.private on (key %s)", hex);
 		return true;

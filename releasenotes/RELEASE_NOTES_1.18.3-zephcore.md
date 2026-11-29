@@ -46,6 +46,10 @@ the name reads the traffic. A private group carries its own 16-byte key.
   `tracking.group.key: group is public` while there is none.
 - `set tracking.private 0` turns the group back into its public `#name` form.
 
+A freshly generated key also lands in vContact (`🔑 Ключ приватной группы …`) so
+it can be forwarded to the members, and `get tracking.group` shows the form:
+`tracking.group: #семья (public)` / `tracking.group: семья (private)`.
+
 The key reaches family devices through the phone app (companion channel sync);
 the node only stores it in its channel table. Key commands are local-only —
 the key must never fly over the air. A group key is shared and cannot be
