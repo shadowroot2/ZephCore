@@ -90,7 +90,9 @@ help
 │  ├─ sos
 │  ├─ tracking [on|off]
 │  ├─ get/set tracking.group
+│  ├─ get/set tracking.group.key
 │  ├─ get/set tracking.interval
+│  ├─ get/set tracking.private
 │  ├─ fall on|off
 │  ├─ get/set fall.sens (1-5)
 │  ├─ get/set v.contact
@@ -164,7 +166,7 @@ help
 │  └─ set wifi.enabled 0|1
 ├─ extra
 │  ├─ findme | sos | tracking [on|off]
-│  ├─ get/set tracking.group | tracking.interval
+│  ├─ get/set tracking.group | tracking.group.key | tracking.interval | tracking.private
 │  ├─ fall on|off | get/set fall.sens (1-5)
 │  └─ get/set v.contact
 ├─ ui
@@ -277,7 +279,9 @@ help
 - `get/set radio` — читает/задаёт параметры LoRa: частоту, полосу, SF и CR.
 - `get/set radio.fem.rxgain` — читает/задаёт усиление внешнего приёмного усилителя; нужен поддерживаемый FEM.
 - `get/set radio.rxgain` — читает/задаёт усиленный приём: 0|1.
-- `get/set tracking.group` — читает/задаёт группу для отправки координат.
+- `get/set tracking.group` — читает/задаёт группу для отправки координат; имя с `#` — публичный канал (ключ детерминирован именем), без `#` — приватная группа со своим ключом.
+- `get/set tracking.group.key` — читает/задаёт ключ группы (32 hex-символа); `group is public`, пока группа публичная. Заданный ключ делает группу приватной. Только локально.
+- `get/set tracking.private` — 0 = публичная группа `#имя` (ключ из имени), 1 = приватная: ключом служит заданный или сгенерированный (случайные 16 байт, отдаётся в ответе для инвайта). Только локально.
 - `get/set tracking.interval` — читает/задаёт интервал отправки координат в минутах.
 - `get/set tx` — читает/задаёт мощность самого радиочипа в dBm, в пределах платы.
 - `get/set tz.offset (hours)` — читает/задаёт часовой пояс экрана: часы −12..+14 с шагом 0.25 (например 5.5 или 5.75); не меняет UTC и сетевые метки.

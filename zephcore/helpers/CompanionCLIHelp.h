@@ -229,7 +229,7 @@ static inline const char *companion_app_cli_help(const char *line)
 	if (strcmp(line, "help extra") == 0) {
 		return "findme\nsos\n"
 #if COMPANION_HAS_GPS
-		       "tracking [on|off]\nget/set tracking.group\n"
+		       "tracking [on|off]\nget/set tracking.group|group.key|private\n"
 		       "get/set tracking.interval\n"
 #endif
 #if defined(ZEPHCORE_FALL_DETECTOR)
@@ -313,7 +313,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 	if (strcmp(line, "help extra") == 0) {
 		return "findme\nsos\n"
 #if COMPANION_HAS_GPS
-		       "tracking [on|off]\nget/set tracking.group\n"
+		       "tracking [on|off]\nget/set tracking.group|group.key|private\n"
 		       "get/set tracking.interval\n"
 #endif
 #if defined(ZEPHCORE_FALL_DETECTOR)

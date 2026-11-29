@@ -33,3 +33,20 @@ slow walk that used to be filtered out as "standstill" now reports and counts.
   lines drop before the finish link ever gets cut.
 - Deferred buffer: 24 points, up from 16 — about two hours of track at the 5-minute minimum report
   interval. A point no neighbour repeated still waits and goes out later as `🕓 HH:MM 📍 <link>`.
+
+## Private tracking group
+
+The tracking group can now be a real private group instead of a public
+`#hashtag`. A public channel derives its key from its name — anyone who knows
+the name reads the traffic. A private group carries its own 16-byte key.
+
+- `set tracking.private 1` turns the current group private, minting a random
+  key when the group has none yet — the reply carries it for the invite.
+- `get/set tracking.group.key` reads or sets that key (32 hex chars);
+  `tracking.group.key: group is public` while there is none.
+- `set tracking.private 0` turns the group back into its public `#name` form.
+
+The key reaches family devices through the phone app (companion channel sync);
+the node only stores it in its channel table. Key commands are local-only —
+the key must never fly over the air. A group key is shared and cannot be
+revoked for one member: removing someone means re-issuing the group.

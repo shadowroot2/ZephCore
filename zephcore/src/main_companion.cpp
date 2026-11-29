@@ -809,6 +809,114 @@ static bool companion_get_emergency_channel(ChannelDetails &emergency_channel)
 	return companion_get_public_channel("#zephcore", emergency_channel);
 }
 
+/* The tracking group channel. A "#name" group derives its key from the name
+ * and is created on demand; a private group carries a custom key and must
+ * exist — never fall back to a derived one. */
+static bool companion_get_tracking_channel(ChannelDetails &group_channel)
+{
+	const char *group_name = companion_mesh.prefs.tracking_group_name;
+
+	if (!companion_mesh_ptr) {
+		return false;
+	}
+	for (int i = 0; i < companion_mesh_ptr->getNumChannels(); i++) {
+		ChannelDetails channel;
+		if (companion_mesh_ptr->getChannel(i, channel) &&
+		    strcmp(channel.name, group_name) == 0) {
+			group_channel = channel;
+			return true;
+		}
+	}
+	if (companion_mesh.prefs.tracking_private) {
+		LOG_WRN("tracking: private group %s missing", group_name);
+		return false;
+	}
+	return companion_get_public_channel(group_name, group_channel);
+}
+
+static void tracking_key_hex(char *out, const uint8_t key[16])
+{
+	static const char digits[] = "0123456789abcdef";
+
+	for (int i = 0; i < 16; i++) {
+		out[i * 2] = digits[key[i] >> 4];
+		out[i * 2 + 1] = digits[key[i] & 0xf];
+	}
+	out[32] = '\0';
+}
+
+static bool tracking_key_parse(const char *s, uint8_t key[16])
+{
+	if (strlen(s) != 32) {
+		return false;
+	}
+	for (int i = 0; i < 16; i++) {
+		unsigned v = 0;
+		for (int h = 0; h < 2; h++) {
+			char c = s[i * 2 + h];
+			v <<= 4;
+			if (c >= '0' && c <= '9') {
+				v |= (unsigned)(c - '0');
+			} else if (c >= 'a' && c <= 'f') {
+				v |= (unsigned)(c - 'a' + 10);
+			} else if (c >= 'A' && c <= 'F') {
+				v |= (unsigned)(c - 'A' + 10);
+			} else {
+				return false;
+			}
+		}
+		key[i] = (uint8_t)v;
+	}
+	return true;
+}
+
+/* Points the tracking group at `name` with `secret16` (NULL = derive the key
+ * from the name, the public form). Persists the channel and the prefs. */
+static bool companion_tracking_group_bind(const char *name,
+					  const uint8_t *secret16,
+					  bool is_private)
+{
+	uint8_t derived[16];
+	ChannelDetails ch;
+	int idx = -1;
+
+	if (!companion_mesh_ptr) {
+		return false;
+	}
+	if (!secret16) {
+		mesh::Utils::sha256(derived, sizeof(derived),
+				    (const uint8_t *)name, (int)strlen(name));
+		secret16 = derived;
+	}
+	memset(&ch, 0, sizeof(ch));
+	for (int i = 0; i < companion_mesh_ptr->getNumChannels(); i++) {
+		if (companion_mesh_ptr->getChannel(i, ch) &&
+		    strcmp(ch.name, name) == 0) {
+			idx = i;
+			break;
+		}
+	}
+	memset(ch.channel.secret, 0, sizeof(ch.channel.secret));
+	memcpy(ch.channel.secret, secret16, 16);
+	strncpy(ch.name, name, sizeof(ch.name) - 1);
+	ch.name[sizeof(ch.name) - 1] = '\0';
+	if (idx >= 0) {
+		if (!companion_mesh_ptr->setChannel(idx, ch)) {
+			return false;
+		}
+	} else if (!companion_mesh_ptr->addChannel(name, secret16, 16)) {
+		return false;
+	}
+	data_store.saveChannels(companion_mesh_ptr);
+	strncpy(companion_mesh.prefs.tracking_group_name, name,
+		sizeof(companion_mesh.prefs.tracking_group_name) - 1);
+	companion_mesh.prefs.tracking_group_name[
+		sizeof(companion_mesh.prefs.tracking_group_name) - 1] = '\0';
+	companion_mesh.prefs.tracking_private = is_private ? 1 : 0;
+	k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+	return true;
+}
+
 static void format_uptime(uint64_t uptime_ms, char *out, size_t out_len)
 {
 	/* "8м" / "9ч59м" / "1д23ч15м" — tracking_duration_str owns the text. */
@@ -1055,7 +1163,7 @@ static bool companion_power_announce(bool on)
 {
 	ChannelDetails ch;
 
-	if (!companion_get_public_channel(companion_mesh.prefs.tracking_group_name,
+	if (!companion_get_tracking_channel(
 					  ch)) {
 		LOG_WRN("power announce: no %s channel",
 			companion_mesh.prefs.tracking_group_name);
@@ -1080,7 +1188,7 @@ static bool companion_power_announce_off_stats(uint16_t battery_mv,
 {
 	ChannelDetails ch;
 
-	if (!companion_get_public_channel(companion_mesh.prefs.tracking_group_name,
+	if (!companion_get_tracking_channel(
 					  ch)) {
 		LOG_WRN("power announce: no %s channel",
 			companion_mesh.prefs.tracking_group_name);
@@ -2026,7 +2134,7 @@ static bool companion_send_tracking_message(const struct gps_position &pos,
 {
 	ChannelDetails tracks_channel;
 	const char *group_name = companion_mesh.prefs.tracking_group_name;
-	if (!companion_get_public_channel(group_name, tracks_channel)) {
+	if (!companion_get_tracking_channel(tracks_channel)) {
 		return false;
 	}
 
@@ -2064,7 +2172,7 @@ static bool companion_send_tracking_deferred(void)
 	ChannelDetails tracks_channel;
 	const char *group_name = companion_mesh.prefs.tracking_group_name;
 
-	if (!companion_get_public_channel(group_name, tracks_channel)) {
+	if (!companion_get_tracking_channel(tracks_channel)) {
 		LOG_WRN("tracking: no %s channel for deferred points", group_name);
 		return false;
 	}
@@ -2211,7 +2319,7 @@ static void companion_send_tracking_summary(void)
 
 	ChannelDetails tracks_channel;
 	const char *group_name = companion_mesh.prefs.tracking_group_name;
-	if (!companion_get_public_channel(group_name, tracks_channel)) {
+	if (!companion_get_tracking_channel(tracks_channel)) {
 		return;
 	}
 	if (!companion_send_visible_group_message(tracks_channel, text)) {
@@ -2245,7 +2353,7 @@ static void companion_send_tracking_start(void)
 
 	ChannelDetails tracks_channel;
 	const char *group_name = companion_mesh.prefs.tracking_group_name;
-	if (!companion_get_public_channel(group_name, tracks_channel)) {
+	if (!companion_get_tracking_channel(tracks_channel)) {
 		return;
 	}
 	if (!companion_send_visible_group_message(tracks_channel, text)) {
@@ -2262,7 +2370,7 @@ static void companion_send_tracking_notice(const char *text)
 	ChannelDetails tracks_channel;
 	const char *group_name = companion_mesh.prefs.tracking_group_name;
 
-	if (!companion_get_public_channel(group_name, tracks_channel)) {
+	if (!companion_get_tracking_channel(tracks_channel)) {
 		return;
 	}
 	if (!companion_send_visible_group_message(tracks_channel, text)) {
@@ -2648,9 +2756,7 @@ static void companion_nav_set_enabled(bool enabled, char *reply, bool announce =
 
 			companion_nav_format_notice(lora, budget,
 					"🚀 Начало навигации к точке");
-			if (companion_get_public_channel(
-				    companion_mesh.prefs.tracking_group_name,
-				    tracks_channel)) {
+			if (companion_get_tracking_channel(tracks_channel)) {
 				(void)companion_send_visible_group_message(tracks_channel, lora);
 				/* The start notice is the first LoRa report. */
 				companion_home.telemetry_ms = (uint32_t)k_uptime_get() +
@@ -2687,9 +2793,7 @@ static void companion_nav_set_enabled(bool enabled, char *reply, bool announce =
 			if (companion_mesh.prefs.nav_telemetry_enabled) {
 				companion_nav_format_notice(lora, budget,
 						"🛑 Навигация остановлена");
-				if (companion_get_public_channel(
-					    companion_mesh.prefs.tracking_group_name,
-					    tracks_channel)) {
+				if (companion_get_tracking_channel(tracks_channel)) {
 					(void)companion_send_visible_group_message(tracks_channel, lora);
 				}
 			}
@@ -2858,7 +2962,7 @@ static bool companion_send_nav_telemetry_message(const char *text)
 	ChannelDetails tracks_channel;
 	const char *group_name = companion_mesh.prefs.tracking_group_name;
 
-	if (!companion_get_public_channel(group_name, tracks_channel)) {
+	if (!companion_get_tracking_channel(tracks_channel)) {
 		return false;
 	}
 	if (!companion_send_visible_group_message(tracks_channel, text)) {
@@ -2878,7 +2982,7 @@ static void companion_send_geo_message(const char *text)
 	ChannelDetails tracks_channel;
 	const char *group_name = companion_mesh.prefs.tracking_group_name;
 
-	if (!companion_get_public_channel(group_name, tracks_channel)) {
+	if (!companion_get_tracking_channel(tracks_channel)) {
 		LOG_WRN("geo: no %s channel", group_name);
 		return;
 	}
@@ -3982,9 +4086,7 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 		while (len > 0 && (arg[len - 1] == ' ' || arg[len - 1] == '\t')) {
 			len--;
 		}
-		bool add_hash = len > 0 && arg[0] != '#';
-		if (len == 0 || len + (add_hash ? 1 : 0) >=
-		    sizeof(companion_mesh.prefs.tracking_group_name)) {
+		if (len == 0 || len >= sizeof(companion_mesh.prefs.tracking_group_name)) {
 			strcpy(reply, "ERROR: group name must be 1-31 bytes");
 			return true;
 		}
@@ -3994,26 +4096,159 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 				return true;
 			}
 		}
+		/* Public form is "#name"; a private group keeps the bare name
+		 * and carries its own key. */
 		char group_name[sizeof(companion_mesh.prefs.tracking_group_name)] = {};
-		size_t group_len = len;
-		if (add_hash) {
-			group_name[0] = '#';
-			memcpy(&group_name[1], arg, len);
-			group_len++;
-		} else {
-			memcpy(group_name, arg, len);
+		bool priv = companion_mesh.prefs.tracking_private != 0;
+		size_t group_len = 0;
+
+		if (!priv && arg[0] != '#') {
+			group_name[group_len++] = '#';
 		}
-		group_name[group_len] = '\0';
-		ChannelDetails channel;
-		if (!companion_get_public_channel(group_name, channel)) {
+		if (priv && arg[0] == '#') {
+			arg++;
+			len--;
+		}
+		if (len == 0 || group_len + len >= sizeof(group_name)) {
+			strcpy(reply, "ERROR: group name must be 1-31 bytes");
+			return true;
+		}
+		memcpy(&group_name[group_len], arg, len);
+		group_name[group_len + len] = '\0';
+		uint8_t key[16];
+
+		if (priv) {
+			zephyr_rng.random(key, sizeof(key));
+		}
+		if (!companion_tracking_group_bind(group_name,
+						   priv ? key : nullptr, priv)) {
 			strcpy(reply, "ERROR: unable to create tracking group");
 			return true;
 		}
-		memcpy(companion_mesh.prefs.tracking_group_name, group_name,
-		       sizeof(group_name));
-		k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
-		snprintf(reply, CLI_REPLY_SIZE, "OK - tracking.group %s",
-			 companion_mesh.prefs.tracking_group_name);
+		if (priv) {
+			char hex[33];
+			tracking_key_hex(hex, key);
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "OK - tracking.group %s (key %s)", group_name, hex);
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE, "OK - tracking.group %s",
+				 group_name);
+		}
+		return true;
+	}
+	if (strcmp(line, "get tracking.group.key") == 0) {
+		ChannelDetails channel;
+
+		if (!companion_get_tracking_channel(channel) ||
+		    channel_is_public(channel)) {
+			strcpy(reply, "tracking.group.key: group is public");
+			return true;
+		}
+		char hex[33];
+		tracking_key_hex(hex, channel.channel.secret);
+		snprintf(reply, CLI_REPLY_SIZE, "tracking.group.key: %s", hex);
+		return true;
+	}
+	if (strncmp(line, "set tracking.group.key ", 23) == 0) {
+		const char *arg = line + 23;
+		while (*arg == ' ' || *arg == '\t') {
+			arg++;
+		}
+		char hex[64];
+		size_t len = strlen(arg);
+
+		while (len > 0 && (arg[len - 1] == ' ' || arg[len - 1] == '\r' ||
+				   arg[len - 1] == '\n' || arg[len - 1] == '\t')) {
+			len--;
+		}
+		if (len >= sizeof(hex)) {
+			len = sizeof(hex) - 1;
+		}
+		memcpy(hex, arg, len);
+		hex[len] = '\0';
+		uint8_t key[16];
+
+		if (!tracking_key_parse(hex, key)) {
+			strcpy(reply, "ERROR: key must be 32 hex chars");
+			return true;
+		}
+		char group_name[sizeof(companion_mesh.prefs.tracking_group_name)] = {};
+		const char *base = companion_mesh.prefs.tracking_group_name;
+
+		if (base[0] == '#') {
+			base++;
+		}
+		strncpy(group_name, base, sizeof(group_name) - 1);
+		if (!companion_tracking_group_bind(group_name, key, true)) {
+			strcpy(reply, "ERROR: unable to set tracking group key");
+			return true;
+		}
+		snprintf(reply, CLI_REPLY_SIZE,
+			 "OK - tracking.group.key set (group %s)", group_name);
+		return true;
+	}
+	if (strcmp(line, "get tracking.private") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "tracking.private: %u",
+			 companion_mesh.prefs.tracking_private);
+		return true;
+	}
+	if (strncmp(line, "set tracking.private ", 21) == 0) {
+		const char *arg = line + 21;
+		while (*arg == ' ' || *arg == '\t') {
+			arg++;
+		}
+		bool on;
+
+		if (strcmp(arg, "1") == 0 || strcmp(arg, "on") == 0) {
+			on = true;
+		} else if (strcmp(arg, "0") == 0 || strcmp(arg, "off") == 0) {
+			on = false;
+		} else {
+			strcpy(reply, "ERROR: tracking.private must be 0 or 1");
+			return true;
+		}
+		char group_name[sizeof(companion_mesh.prefs.tracking_group_name)] = {};
+		const char *base = companion_mesh.prefs.tracking_group_name;
+
+		if (base[0] == '#') {
+			base++;
+		}
+		strncpy(group_name, base, sizeof(group_name) - 1);
+		if (!on) {
+			char public_name[sizeof(group_name) + 1] = {};
+
+			public_name[0] = '#';
+			memcpy(&public_name[1], group_name, strlen(group_name) + 1);
+			if (!companion_tracking_group_bind(public_name, nullptr,
+							   false)) {
+				strcpy(reply, "ERROR: unable to set tracking group");
+				return true;
+			}
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "OK - tracking.private off (group %s)",
+				 companion_mesh.prefs.tracking_group_name);
+			return true;
+		}
+		/* Private: keep a custom key the group already carries, mint
+		 * one otherwise — the caller gets it back for the invite. */
+		ChannelDetails channel;
+		uint8_t key[16];
+		bool have_key = companion_get_tracking_channel(channel) &&
+			!channel_is_public(channel);
+
+		if (have_key) {
+			memcpy(key, channel.channel.secret, sizeof(key));
+		} else {
+			zephyr_rng.random(key, sizeof(key));
+		}
+		if (!companion_tracking_group_bind(group_name, key, true)) {
+			strcpy(reply, "ERROR: unable to set tracking group");
+			return true;
+		}
+		char hex[33];
+		tracking_key_hex(hex, key);
+		snprintf(reply, CLI_REPLY_SIZE,
+			 "OK - tracking.private on (key %s)", hex);
 		return true;
 	}
 	if (strncmp(line, "set tracking.interval ", 22) == 0) {

@@ -223,6 +223,7 @@ struct NodePrefs {
 	uint8_t auto_shutdown_emergency;
 	uint16_t tracking_interval_minutes;
 	char tracking_group_name[32];
+	uint8_t tracking_private;          /* ZEPHCORE: the group carries a custom key */
 	uint16_t nav_report_interval_min;  /* ZEPHCORE: NAV vContact report cadence */
 	uint8_t nav_telemetry_enabled;     /* ZEPHCORE: NAV LoRa reports to the tracking group */
 	uint16_t nav_telemetry_interval_min;
@@ -462,10 +463,16 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	}
 	if (p->nav_telemetry_interval_min < 5) p->nav_telemetry_interval_min = 5;
 	if (p->fall_sensitivity < 1 || p->fall_sensitivity > 5) p->fall_sensitivity = 3;
-	if (p->tracking_group_name[0] != '#' ||
+	/* A "#name" group derives its key from the name (public); any other
+	 * name carries a custom key (private group). Both need a usable name. */
+	if (p->tracking_group_name[0] == '\0' ||
 	    strchr(p->tracking_group_name, '\r') != nullptr ||
 	    strchr(p->tracking_group_name, '\n') != nullptr) {
 		strcpy(p->tracking_group_name, "#tracks");
+		p->tracking_private = 0;
+	}
+	if (p->tracking_private > 1) {
+		p->tracking_private = 1;
 	}
 	if (p->probe_interval != 0 && p->probe_interval < 10) p->probe_interval = 10;
 
@@ -578,6 +585,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->nav_telemetry_enabled = 0;
 	prefs->nav_telemetry_interval_min = 10;
 	strcpy(prefs->tracking_group_name, "#tracks");
+	prefs->tracking_private = 0;
 	prefs->fall_sensitivity = 3;
 	prefs->fall_enabled = 1;
 	/* Every slot starts at the Abay × Baitursynov intersection, Almaty. */
