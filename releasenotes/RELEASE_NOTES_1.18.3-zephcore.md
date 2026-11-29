@@ -6,6 +6,10 @@ keeps two hours of points.
 > [!NOTE]
 > A normal upgrade keeps your identity, settings, contacts and phone pairing.
 
+> [!NOTE]
+> The private group flow — keys, `tracking join` slips and the confirm reboot —
+> is verified on hardware (2026-11-29).
+
 ---
 
 ## Tracking follows distance, not speed
