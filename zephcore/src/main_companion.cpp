@@ -29,12 +29,11 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #include "mesh_events.h"
 #include <zephyr/sys/reboot.h>
 #include <ZephyrSensorManager.h>
-#if defined(CONFIG_BOARD_THINKNODE_M3) || defined(CONFIG_BOARD_T1000_E)
-#include <FallDetector.h>
-#define ZEPHCORE_FALL_DETECTOR 1
-#endif
 #include <helpers/time_sync.h>
 #include <helpers/LocalCLIHelp.h>
+#if defined(ZEPHCORE_FALL_DETECTOR)
+#include <FallDetector.h>
+#endif
 #include "ui_task.h"
 #include "UiFeed.h"
 #include "ui_radio_state.h"
@@ -4692,7 +4691,7 @@ static bool handle_offgrid_cli(const char *line, char *reply)
 	return true;
 }
 
-/* Locate this companion with a five-second audible melody.  This explicit
+/* Locate this companion with a twelve-second audible melody.  This explicit
  * request deliberately overrides user mute and the low-battery sound limit. */
 static bool handle_findme_cli(const char *line, char *reply)
 {
@@ -4702,7 +4701,7 @@ static bool handle_findme_cli(const char *line, char *reply)
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 	buzzer_play_force(MELODY_FINDME);
-	strcpy(reply, "OK - findme melody (5 s)");
+	strcpy(reply, "OK - findme melody (12 s)");
 #else
 	strcpy(reply, "ERROR: no buzzer on this board");
 #endif

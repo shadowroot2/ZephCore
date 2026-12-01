@@ -1148,6 +1148,14 @@ BLE DFU bootloader; ESP32 BLE OTA builds: open the BLE OTA window; absent
 elsewhere), Shutdown. Manual shutdown renders `Power OFF` before entering the
 shared power-off path; e-paper retains the final frame.
 
+The **Backlight** page and the `bl [on|off]` command are one switch
+(`setBacklightEnabled()` in `helpers/NodePrefs.h`): off moves `bl_timeout_ms` into
+`bl_window_ms` and stores `0`, on brings the window back (the board default when
+none was kept). `0` means the backlight never lights, message blinks included.
+Every role applies the stored `bl.timeout` at boot, right after the prefs load.
+On joystick and keyboard UIs the screen-off setting sets the lit window only while the backlight is on: it never
+re-lights a backlight that `bl off` switched off.
+
 The **Messages** page is the status it has always been — message count,
 link state, offgrid and uptime. The **Public** page holds the conversation
 list and the feed under it: the list until a hold opens a conversation,

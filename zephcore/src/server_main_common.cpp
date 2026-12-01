@@ -848,6 +848,9 @@ int server_main(const ServerRole &role)
 	 * settings: CLI readback looked correct but the hardware stayed on EU.
 	 * Every role binds this way; begin() refuses to start without it. */
 	data_store.loadPrefs(*role.prefs);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	mc_display_set_auto_off_ms(role.prefs->bl_timeout_ms);
+#endif
 	ui_set_timezone_offset_minutes(tz_offset_minutes(role.prefs->tz_offset));
 	lora_radio.setPrefs(role.prefs);
 

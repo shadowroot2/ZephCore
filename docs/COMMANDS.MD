@@ -126,7 +126,8 @@ reply set <n> <text>
 ```
 
 Только сборки с дисплеем (`CONFIG_ZEPHCORE_UI_DISPLAY`): без экрана нет
-ни ленты, ни слотов — группы `reply` в CLI нет.
+ни ленты, ни слотов, ни команд `reply`. В BLE/app CLI они в группе
+`quick-reply` (`help quick-reply`), сразу после `mesh`.
 
 - Семь готовых фраз для отправки с экрана ленты сообщений; слоты `1..7`
   (`qr0..qr6` в prefs.json), лимит — 30 символов, пробелы считаются.
@@ -218,13 +219,14 @@ help
 │  ├─ get/set lat
 │  └─ get/set lon
 ├─ ui (при светодиодах или дисплее)
+│  ├─ bl [on|off] (при подсветке)
 │  ├─ get/set leds (при светодиодах)
 │  ├─ get/set leds.brightness (при светодиодах)
 │  ├─ get/set leds.hb (при heartbeat LED)
 │  ├─ get/set leds.radio (при radio LED)
 │  ├─ get/set display.rotate (при поддержке поворота панели)
-│  ├─ get/set input.rotate (при дисплее)
 │  ├─ get/set bl.timeout (сек, e-paper frontlight; 0 = off)
+│  ├─ get/set input.rotate (при дисплее)
 │  └─ get/set tz.offset (при дисплее)
 ├─ power
 │  ├─ power
@@ -299,7 +301,8 @@ help
   `lna-bypass-gpios` у радио.
 - SX127x не показывает `cad`, `radio.rxgain`, `rxduty` и `dc.restarts`.
 - LED-команды — при соответствующих светодиодах; `ui` скрыта без LED и дисплея.
-  `display.rotate` требует поддержки поворота панели.
+  `display.rotate` требует поддержки поворота панели; `bl [on|off]` и
+  `bl.timeout` — отдельной подсветки (`disp_pwr_enable` в devicetree).
 - DFU, powersaving и запросы источника питания/напряжения при загрузке —
   по Kconfig-возможностям платформы. `shutdown y` — при `CONFIG_POWEROFF`.
 - `get pm` — при ESP32 light sleep; `get mem`, `get pwr`, `get loop.wakes` —
@@ -333,6 +336,25 @@ backoff.multiplier
 `get/set:` относится ко всем следующим настройкам. Скобки после `flood.`
 перечисляют суффиксы: например, `get flood.max` или `set flood.max 3`.
 Ответ занимает 156 байт с NUL при пределе 158; имена не разрываются между строками.
+
+### Вид `help ui` на устройстве — максимальная конфигурация
+
+```text
+bl [on|off]
+get/set:
+leds
+leds.brightness
+leds.hb
+leds.radio
+display.rotate
+bl.timeout
+input.rotate
+tz.offset
+```
+
+`get/set:` относится ко всем следующим настройкам, как в `help mesh`.
+Ответ занимает 110 байт с NUL при пределе 158; в прежнем виде
+(`get/set` у каждой строки) с `bl [on|off]` он вышел бы в 165.
 
 ### help rf — максимальная конфигурация
 

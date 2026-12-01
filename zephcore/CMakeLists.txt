@@ -721,7 +721,8 @@ else()
     # COMPANION_SERIAL (e.g. plain ESP32/S3 companions) failed to link otherwise.
     helpers/CommonCLI.cpp
   )
-  if(BOARD MATCHES "^(thinknode_m3|t1000_e)(/|$)")
+  dt_alias(accel_power_path PROPERTY "accel-power")
+  if(accel_power_path)
     target_sources(app PRIVATE adapters/sensors/FallDetector.cpp)
   endif()
   # Companion transports: main_companion.cpp registers every one the build

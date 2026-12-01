@@ -39,6 +39,41 @@ slow walk that used to be filtered out as "standstill" now reports and counts.
 - Deferred buffer: 24 points, up from 16 — about two hours of track at the 5-minute minimum report
   interval. A point no neighbour repeated still waits and goes out later as `🕓 HH:MM 📍 <link>`.
 
+## Backlight switch in the CLI
+
+`bl off` and `bl on` turn the display backlight off and back on from USB, the
+app's CLI or remote admin — the same switch as the BACKLIGHT page. `bl off`
+keeps the chosen `bl.timeout` window and `bl on` brings it back, so nothing has
+to be re-entered; a bare `bl` tells whether it is on, as `leds` does. While the backlight is off, a message blink no longer lights
+it. Repeaters and room servers now keep a saved `bl.timeout` across a reboot;
+before, it fell back to the board default. Boards with a separate backlight only
+(e-paper frontlight). The remote `help ui` of repeaters lists its settings under
+one `get/set:` line to make room. On the ThinkNode M9 the keyboard UI's screen-off
+setting no longer turns a switched-off backlight back on after a reboot.
+
+## Fall detection is off by default
+
+A fresh node, or one whose prefs are reset, starts with fall detection off;
+turn it on with `fall on`. A node that already saved its choice keeps it
+through the upgrade. Fall exists on the T1000-E and ThinkNode M3 only.
+
+## Find-me plays the whole Mario phrase
+
+`findme` now plays the Super Mario Bros. intro and its first phrase twice, in time:
+the intro had lost a beat before the high G and the triplet was played as three
+straight notes. It runs 12 seconds and the reply says so.
+
+## CLI help in a fixed order
+
+USB `help` lists the commands first and then every `get/set` setting in one
+alphabetical block, on companions, repeaters and room servers alike; `geo.point`
+and `geo.radius` moved into that block. The app CLI groups list commands before
+their settings and the settings alphabetically, `wifi` reads `get`, `set`, then
+`get/set`, and the quick-reply group is now `help quick-reply`, right after
+`mesh`; the `reply get|set` commands themselves are unchanged. Every help lists `buzz`,
+`leds` and the Fall commands only where the board has a buzzer, a heartbeat LED or an
+accelerometer.
+
 ## Private tracking group
 
 The tracking group can now be a real private group instead of a public

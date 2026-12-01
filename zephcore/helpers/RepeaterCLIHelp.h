@@ -140,26 +140,27 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"get/set lat\nget/set lon");
 #if REPEATER_HELP_HAS_UI
 	REMOTE_HELP_STRING(ui,
+#if REPEATER_HELP_HAS_DISPLAY && MC_DISPLAY_HAS_BACKLIGHT
+		"bl [on|off]\n"
+#endif
+		"get/set:"
 #if REPEATER_HELP_HAS_LEDS
-		"get/set leds\nget/set leds.brightness"
+		"\nleds\nleds.brightness"
 #endif
 #if REPEATER_HELP_HAS_HB_LED
-		"\nget/set leds.hb"
+		"\nleds.hb"
 #endif
 #if REPEATER_HELP_HAS_RADIO_LED
-		"\nget/set leds.radio"
+		"\nleds.radio"
 #endif
 #if REPEATER_HELP_HAS_DISPLAY
-#if REPEATER_HELP_HAS_LEDS
-		"\n"
-#endif
 #if REPEATER_HELP_HAS_DISPLAY_ROTATE
-		"get/set display.rotate\n"
+		"\ndisplay.rotate"
 #endif
 #if MC_DISPLAY_HAS_BACKLIGHT
-		"get/set bl.timeout\n"
+		"\nbl.timeout"
 #endif
-		"get/set input.rotate\nget/set tz.offset"
+		"\ninput.rotate\ntz.offset"
 #endif
 		);
 #endif

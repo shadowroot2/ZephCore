@@ -20,18 +20,13 @@ enum class LocalCLIHelpRole {
 /* Keep the complete local catalogue bounded. */
 static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 
-#if MC_DISPLAY_HAS_BACKLIGHT
-#define CLI_BL_TIMEOUT_HELP "get/set bl.timeout (s)\r\n"
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+#define CLI_BACKLIGHT_HELP "get/set bl.timeout (s)\r\n"
+#define CLI_BL_SWITCH_HELP "bl [on|off]\r\n"
 #else
-#define CLI_BL_TIMEOUT_HELP ""
+#define CLI_BACKLIGHT_HELP ""
+#define CLI_BL_SWITCH_HELP ""
 #endif
-
-#define CLI_UI_RADIO_HELP \
-	"get/set leds.radio\r\nget/set leds.hb\r\n" \
-	"get/set display.rotate\r\nget/set input.rotate\r\n" \
-	CLI_BL_TIMEOUT_HELP \
-	"get/set tz.offset (hours)\r\n" \
-	"get/set radio.fem.rxgain\r\nget/set extra.sf\r\n"
 
 static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line)
 {
@@ -46,12 +41,15 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 
 	static const char companion[] =
 		"CLI companion:\r\n"
-		"ver\r\nboard\r\nuptime\r\ntz\r\nadvert\r\nadvert.zerohop\r\n"
-		"clock sync\r\ntime <epoch>\r\n"
+		"ver\r\nboard\r\nuptime\r\nadvert\r\nadvert.zerohop\r\n"
+		"clock sync\r\ntz\r\ntime <epoch>\r\n"
+		"sos\r\n"
+#if defined(ZEPHCORE_FALL_DETECTOR)
+		"fall on|off\r\n"
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		"findme\r\n"
 #endif
-		"sos\r\n"
 #if !defined(CONFIG_ZEPHCORE_NO_GPS)
 		"gps [on|off|setloc|advert]\r\n"
 		"tracking [on|off]\r\n"
@@ -65,30 +63,25 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"nav [start|stop]\r\n"
 		"wp [list|n|clear]\r\n"
 		"geo [on|off|save|log]\r\n"
-		"get/set geo.point (set geo.point 43.241117,76.927301)\r\n"
-		"get/set geo.radius (meters 50..50000)\r\n"
-#endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
-		"wifi (help wifi)\r\n"
-#endif
-#if defined(CONFIG_BOARD_THINKNODE_M3) || defined(CONFIG_BOARD_T1000_E)
-		"fall on|off\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		"buzz [on|off]\r\n"
 #endif
-#if DT_NODE_HAS_PROP(DT_ALIAS(led0), gpios) || DT_NODE_HAS_PROP(DT_ALIAS(led1), gpios)
+#if COMPANION_HAS_LEDS
 		"leds [on|off]\r\n"
 #endif
-		"offgrid on|off\r\n"
+		CLI_BL_SWITCH_HELP
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 		"reply get <n>\r\nreply set <n> <text>\r\n"
 #endif
-		"stats-packets\r\nstats-radio\r\nstats-core\r\nclear stats\r\n"
+		"offgrid on|off\r\n"
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
+		"wifi (help wifi)\r\n"
+#endif
 		"get role\r\nget public.key\r\n"
 		"get dc.restarts\r\nget cad\r\nget bootloader.ver\r\n"
-		"set cad.auto\r\nset cad.offset\r\nset probe.interval\r\n"
-		"set cad.busycap\r\nset cad.reset\r\n"
+		"set cad.auto\r\nset cad.busycap\r\nset cad.offset\r\n"
+		"set cad.reset\r\nset probe.interval\r\n"
 		"get/set adc.multiplier\r\nget/set advert.interval\r\nget/set af\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
@@ -96,18 +89,23 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+		CLI_BACKLIGHT_HELP
 		"get/set display.rotate\r\n"
-#if MC_DISPLAY_HAS_BACKLIGHT
-		"get/set bl.timeout\r\n"
-#endif
 #endif
 		"get/set dutycycle\r\nget/set extra.sf\r\n"
-#if defined(CONFIG_BOARD_THINKNODE_M3) || defined(CONFIG_BOARD_T1000_E)
+#if defined(ZEPHCORE_FALL_DETECTOR)
 		"get/set fall.sens (1-5)\r\n"
 #endif
 		"get/set flood.advert.interval\r\nget/set flood.max\r\n"
 		"get/set flood.max.advert\r\nget/set flood.max.unscoped\r\n"
 		"get/set freq\r\n"
+#if !defined(CONFIG_ZEPHCORE_NO_GPS) && \
+	(DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
+	DT_HAS_COMPAT_STATUS_OKAY(quectel_lc76g) || \
+	DT_HAS_COMPAT_STATUS_OKAY(luatos_air530z))
+		"get/set geo.point (set geo.point 43.241117,76.927301)\r\n"
+		"get/set geo.radius (meters 50..50000)\r\n"
+#endif
 #if !defined(CONFIG_ZEPHCORE_NO_GPS)
 		"get/set gps duty\r\n"
 #endif
@@ -127,10 +125,11 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set radio.fem.rxgain\r\nget/set radio.rxgain\r\n"
 #if !defined(CONFIG_ZEPHCORE_NO_GPS)
 		"get/set tracking.group\r\nget/set tracking.group.key\r\n"
-		"get/set tracking.private\r\nget/set tracking.interval\r\n"
+		"get/set tracking.interval\r\nget/set tracking.private\r\n"
 #endif
 		"get/set tx\r\nget/set tz.offset (hours)\r\n"
 		"get/set v.batteryalert\r\nget/set v.contact\r\n"
+		"stats-packets\r\nstats-radio\r\nstats-core\r\nclear stats\r\n"
 		"start ota\r\nstart dfu\r\n"
 #if !defined(CONFIG_SOC_FAMILY_NORDIC_NRF)
 		"stop ota\r\n"
@@ -166,6 +165,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"gps\r\n"
 		"gps on|off|sync|setloc|advert\r\n"
 #endif
+		CLI_BL_SWITCH_HELP
 		"password <value>\r\n"
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 		"bridge on|off|ping|logs|keygen (keygen: local)\r\n"
@@ -216,10 +216,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get pwrmgt.source\r\n"
 		"get pwrmgt.bootreason\r\n"
 		"get pwrmgt.bootmv\r\n"
-#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
-	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"get/set autoshutdown\r\n"
-#endif
 		"get pm\r\n"
 #if IS_ENABLED(CONFIG_ZEPHCORE_MEM_STATS)
 		"get mem [<n>]\r\n"
@@ -253,11 +249,16 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"set adc.multiplier full\r\n"
 		"get/set advert.interval\r\n"
 		"get/set af\r\n"
+#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
+	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
+		"get/set autoshutdown\r\n"
+#endif
 		"get/set backoff.multiplier\r\n"
 		"get/set battery.alert on|off (default on)\r\n"
 		"get/set battery.group <name> (default #zephcore)\r\n"
 		"get/set battery.interval <hours> (1..168, default 12)\r\n"
 		"get/set battery.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
+		CLI_BACKLIGHT_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 		"get/set bridge.peer <MAC> public|random\r\n"
 #endif
@@ -272,9 +273,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		"get/set display.rotate\r\n"
-#if MC_DISPLAY_HAS_BACKLIGHT
-		"get/set bl.timeout\r\n"
-#endif
 #endif
 		"get/set dutycycle\r\n"
 #if IS_ENABLED(CONFIG_ZEPHCORE_RADIO_LR2021)
@@ -294,10 +292,10 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set input.rotate\r\n"
 #endif
 		"get/set int.thresh\r\nget/set lat\r\n"
-		"get/set leds.hb\r\n"
-		"get/set leds.radio\r\n"
 		"get/set leds\r\n"
-		"get/set leds.brightness\r\nget/set lon\r\n"
+		"get/set leds.brightness\r\n"
+		"get/set leds.hb\r\n"
+		"get/set leds.radio\r\nget/set lon\r\n"
 		"get/set loop.detect\r\n"
 		"get/set meshtimesync\r\n"
 		"get/set multi.acks\r\n"
@@ -316,11 +314,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set repeat\r\n"
 		"get/set rxduty\r\n"
 		"get/set tx\r\n"
-		"powersaving on|off\r\n"
-		"sensor get <key>\r\nsensor set <key> <value>\r\nsensor list <start>\r\n"
-#if IS_ENABLED(CONFIG_LOG)
-		"log start\r\nlog stop\r\n"
-#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		"get/set tz.offset (hours)\r\n"
 #endif
@@ -345,6 +338,11 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK) && IS_ENABLED(CONFIG_MQTT_LIB)
 		"get/set uplink.wifi.ssid\r\n"
 #endif
+		"powersaving on|off\r\n"
+		"sensor get <key>\r\nsensor set <key> <value>\r\nsensor list <start>\r\n"
+#if IS_ENABLED(CONFIG_LOG)
+		"log start\r\nlog stop\r\n"
+#endif
 		"start dfu\r\n"
 		"reboot\r\n"
 		"shutdown y\r\n"
@@ -360,9 +358,15 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"clock sync\r\ntime <epoch>\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
 #if !defined(CONFIG_ZEPHCORE_NO_GPS)
-		"gps on|off|setloc|advert\r\nget gps diag\r\n"
+		"gps on|off|setloc|advert\r\n"
 #else
 		"gps setloc|advert\r\n"
+#endif
+#endif
+		CLI_BL_SWITCH_HELP
+#if !defined(CONFIG_BOARD_RPI_PICO)
+#if !defined(CONFIG_ZEPHCORE_NO_GPS)
+		"get gps diag\r\n"
 #endif
 		"neighbors\r\nneighbor.remove <pubkey>\r\n"
 #endif
@@ -371,32 +375,32 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"stats-packets\r\nstats-radio\r\nstats-core\r\nclear stats\r\n"
 		"get acl\r\nget public.key\r\nget role\r\n"
 		"get dc.restarts\r\nget cad\r\n"
+		"set cad.auto\r\nset cad.offset\r\nset probe.interval\r\n"
+		"set cad.busycap\r\nset cad.reset\r\n"
+		"get/set adc.multiplier\r\nget/set advert.interval\r\nget/set af\r\n"
+		"get/set allow.read.only\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 		"get/set autoshutdown\r\n"
 #endif
-		CLI_UI_RADIO_HELP
-		"get/set dutycycle\r\nget/set af\r\nget/set int.thresh\r\n"
-		"get/set multi.acks\r\n"
-		"get/set allow.read.only\r\nget/set flood.advert.interval\r\n"
-		"get/set advert.interval\r\nget/set guest.password\r\n"
-		"get/set prv.key\r\nget/set name\r\nget/set repeat\r\n"
-		"get/set lat\r\nget/set lon\r\nget/set radio\r\n"
-		"get/set radio.rxgain\r\n"
-		"get/set flood.max.advert\r\n"
-		"get/set flood.max.unscoped\r\nget/set flood.max\r\n"
 		"get/set backoff.multiplier\r\n"
-		"get/set owner.info\r\nget/set path.hash.mode\r\n"
-		"get/set loop.detect\r\nget/set tx\r\nget/set freq\r\n"
-		"get/set adc.multiplier\r\nget/set rxduty\r\n"
+		CLI_BACKLIGHT_HELP
+		"get/set display.rotate\r\nget/set dutycycle\r\nget/set extra.sf\r\n"
+		"get/set flood.advert.interval\r\nget/set flood.max\r\n"
+		"get/set flood.max.advert\r\nget/set flood.max.unscoped\r\n"
+		"get/set freq\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
 #if !defined(CONFIG_ZEPHCORE_NO_GPS)
 		"get/set gps duty\r\n"
 #endif
 #endif
-		"get/set meshtimesync\r\n"
-		"set cad.auto\r\nset cad.offset\r\nset probe.interval\r\n"
-		"set cad.busycap\r\nset cad.reset\r\n"
+		"get/set guest.password\r\nget/set input.rotate\r\nget/set int.thresh\r\n"
+		"get/set lat\r\nget/set leds.hb\r\nget/set leds.radio\r\nget/set lon\r\n"
+		"get/set loop.detect\r\nget/set meshtimesync\r\nget/set multi.acks\r\n"
+		"get/set name\r\nget/set owner.info\r\nget/set path.hash.mode\r\n"
+		"get/set prv.key\r\nget/set radio\r\nget/set radio.fem.rxgain\r\n"
+		"get/set radio.rxgain\r\nget/set repeat\r\nget/set rxduty\r\n"
+		"get/set tx\r\nget/set tz.offset (hours)\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
 		"sensor get <key>\r\nsensor set <key> <value>\r\n"
 		"sensor list start\r\n"
@@ -417,4 +421,3 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 	return nullptr;
 }
 
-#undef CLI_UI_RADIO_HELP

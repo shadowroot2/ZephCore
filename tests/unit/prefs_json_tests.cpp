@@ -99,6 +99,46 @@ TEST(pjson_server_roundtrip, "UNIT-PJSON-002", "Server prefs survive prefs.json 
     CHECK(q.auto_shutdown_mv == 3300);
 }
 
+TEST(pjson_backlight, "UNIT-PJSON-016", "Backlight off preserves its timeout across reloads") {
+	NodePrefs p = defaults();
+	p.bl_timeout_ms = 5000;
+	CHECK(setBacklightEnabled(p, true) == 5000);
+	CHECK(setBacklightEnabled(p, false) == 0);
+	CHECK(setBacklightEnabled(p, false) == 0);
+	CHECK(p.bl_window_ms == 5000);
+
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.bl_timeout_ms == 0 && repeater.bl_timeout_ms == 0);
+	CHECK(setBacklightEnabled(client, true) == 5000);
+	CHECK(setBacklightEnabled(repeater, true) == 5000);
+
+	MemStream missing_window("{zc:{bl_timeout:0,bl_window:0}}");
+	CHECK(companionPrefsFromJson(client, missing_window));
+	CHECK(setBacklightEnabled(client, true) == 10000);
+}
+
+TEST(pjson_fall_default, "UNIT-PJSON-017", "Fall detection defaults off, a saved fall_en is kept") {
+	NodePrefs p = defaults();
+	CHECK(p.fall_enabled == 0);
+
+	MemStream missing("{zc:{}}");
+	CHECK(companionPrefsFromJson(p, missing));
+	CHECK(p.fall_enabled == 0);
+
+	MemStream on("{zc:{fall_en:1}}");
+	CHECK(companionPrefsFromJson(p, on));
+	CHECK(p.fall_enabled == 1);
+
+	p.fall_enabled = 7;
+	sanitizeNodePrefs(&p);
+	CHECK(p.fall_enabled == 0);
+}
+
 TEST(pjson_upstream_file, "UNIT-PJSON-003", "A companion prefs.json as upstream v1.17 writes it loads") {
     MemStream s("{name:\"Up\",lat:1.5,lon:2.5,radio:{freq:869.6180,bw:62.5000,sf:8,cr:5,cad:1,"
                 "int_thr:0,rxgain:1,fem_rxgain:0,fem_txgain:0,tx:20,af:9.0000,rxdelay:0,"

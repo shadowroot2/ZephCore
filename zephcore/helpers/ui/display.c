@@ -203,7 +203,7 @@ static uint8_t backlight_blink_toggles_left;
 static void backlight_blink_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
-	if (backlight_blink_toggles_left == 0) {
+	if (backlight_blink_toggles_left == 0 || mc_display_get_auto_off_ms() == 0) {
 		return;
 	}
 	backlight_blink_toggles_left--;
@@ -215,7 +215,7 @@ static void backlight_blink_handler(struct k_work *work)
 
 void mc_display_backlight_blink(uint8_t times)
 {
-	if (!disp_initialized || backlight_blink_toggles_left > 0) {
+	if (!disp_initialized || mc_display_get_auto_off_ms() == 0 || backlight_blink_toggles_left > 0) {
 		return;
 	}
 	backlight_blink_toggles_left = (uint8_t)(times * 2U);
@@ -705,6 +705,7 @@ void mc_display_on(void)
 		return;
 	}
 	k_work_cancel_delayable(&backlight_blink_work);
+	backlight_blink_toggles_left = 0;
 
 	if (!disp_on) {
 		/* EPD: content persists (bistable) — no need to unblank,
@@ -1095,6 +1096,8 @@ void mc_display_set_auto_off_ms(uint32_t ms)
 	auto_off_override_set = true;
 	if (ms == 0) {
 		/* The backlight never lights again. */
+		k_work_cancel_delayable(&backlight_blink_work);
+		backlight_blink_toggles_left = 0;
 		backlight_set(false);
 		k_work_cancel_delayable(&auto_off_work);
 	} else {

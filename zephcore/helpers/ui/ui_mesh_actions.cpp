@@ -529,24 +529,7 @@ extern "C" void mesh_handle_ui_actions(void)
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	if (actions & UI_ACTION_BL_TIMEOUT_TOGGLE) {
-		uint32_t ms;
-
-		if (s_mesh->prefs.bl_timeout_ms == 0) {
-			/* Back on with the window the user last chose. */
-			ms = s_mesh->prefs.bl_window_ms;
-			if (ms == 0) {
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS
-				ms = CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS;
-#else
-				ms = 10000;
-#endif
-			}
-		} else {
-			/* Off, remembering the window for the way back. */
-			s_mesh->prefs.bl_window_ms = s_mesh->prefs.bl_timeout_ms;
-			ms = 0;
-		}
-		s_mesh->prefs.bl_timeout_ms = ms;
+		uint32_t ms = setBacklightEnabled(s_mesh->prefs, s_mesh->prefs.bl_timeout_ms == 0);
 		mc_display_set_auto_off_ms(ms);
 		if (ms > 0) {
 			mc_display_on();

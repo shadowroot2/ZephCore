@@ -264,6 +264,24 @@ struct NodePrefs {
 #endif
 };
 
+static inline uint32_t setBacklightEnabled(NodePrefs& prefs, bool enabled)
+{
+	if (!enabled) {
+		if (prefs.bl_timeout_ms != 0) {
+			prefs.bl_window_ms = prefs.bl_timeout_ms;
+			prefs.bl_timeout_ms = 0;
+		}
+	} else if (prefs.bl_timeout_ms == 0) {
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS) && CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS > 0
+		constexpr uint32_t default_ms = CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS;
+#else
+		constexpr uint32_t default_ms = 10000;
+#endif
+		prefs.bl_timeout_ms = prefs.bl_window_ms != 0 ? prefs.bl_window_ms : default_ms;
+	}
+	return prefs.bl_timeout_ms;
+}
+
 /* Range guards for prefs that came off flash: a blob can be intact and
  * semantically wrong, and several fields make a node look bricked then.
  * Called by both prefs decoders. Fields whose whole range is legal are left
@@ -414,6 +432,7 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->powersaving_set     = saneBool<uint8_t>(p->powersaving_set, 0);
 	p->display_rotate      = saneBool<uint8_t>(p->display_rotate, 0);
 	p->input_rotate        = saneBool<uint8_t>(p->input_rotate, 0);
+	p->fall_enabled        = saneBool<uint8_t>(p->fall_enabled, 0);
 	p->bl_timeout_ms       = clampPref<uint32_t>(p->bl_timeout_ms, 0, 3600000);
 	p->bl_window_ms        = clampPref<uint32_t>(p->bl_window_ms, 0, 3600000);
 	/* Defaults that are on, not off. */
@@ -422,7 +441,6 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->wake_on_msg         = saneBool<uint8_t>(p->wake_on_msg, 1);
 	p->v_contact_enabled   = saneBool<uint8_t>(p->v_contact_enabled, 1);
 	p->auto_shutdown_emergency = saneBool<uint8_t>(p->auto_shutdown_emergency, 1);
-	p->fall_enabled        = saneBool<uint8_t>(p->fall_enabled, 1);
 	/* Never let a corrupt byte take the radio off the air or hide BLE — both
 	 * remove the only ways left to fix the node. */
 	p->ble_disabled        = saneBool<uint8_t>(p->ble_disabled, 0);
@@ -591,7 +609,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->tracking_private = 0;
 	prefs->tracking_group_key_hex[0] = '\0';
 	prefs->fall_sensitivity = 3;
-	prefs->fall_enabled = 1;
+	prefs->fall_enabled = 0;
 	/* Every slot starts at the Abay × Baitursynov intersection, Almaty. */
 	for (int i = 0; i < 10; i++) {
 		prefs->home_lat[i] = ZC_POINT_DEFAULT_LAT_E7 / 1e7;

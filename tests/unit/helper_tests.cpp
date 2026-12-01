@@ -15,6 +15,8 @@
 #define CONFIG_MQTT_LIB 1
 #define CONFIG_ZEPHCORE_RADIO_LR2021 1
 #define CONFIG_ZEPHCORE_UI_DISPLAY 1
+#define CONFIG_ZEPHCORE_UI_BUZZER 1
+#define MC_DISPLAY_HAS_BACKLIGHT 1
 #define CONFIG_ZEPHCORE_WIFI_OTA 1
 #define CONFIG_ZEPHCORE_MEM_STATS 1
 #define CONFIG_ZEPHCORE_POWER_DIAG 1
@@ -43,6 +45,8 @@
 #undef CONFIG_MQTT_LIB
 #undef CONFIG_ZEPHCORE_RADIO_LR2021
 #undef CONFIG_ZEPHCORE_UI_DISPLAY
+#undef CONFIG_ZEPHCORE_UI_BUZZER
+#undef MC_DISPLAY_HAS_BACKLIGHT
 #undef CONFIG_ZEPHCORE_WIFI_OTA
 #undef CONFIG_ZEPHCORE_MEM_STATS
 #undef CONFIG_ZEPHCORE_POWER_DIAG
@@ -132,6 +136,9 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(std::strstr(access_help, "password <value>") != nullptr);
 	CHECK(std::strstr(access_help, "get/set guest.password") != nullptr);
 	CHECK(std::strstr(access_help, "setperm") != nullptr);
+	CHECK(std::strcmp(repeater_remote_cli_help("help ui"),
+	                  "bl [on|off]\nget/set:\nleds\nleds.brightness\nleds.hb\nleds.radio\n"
+	                  "display.rotate\nbl.timeout\ninput.rotate\ntz.offset") == 0);
 	const char *gps_help = repeater_remote_cli_help("help gps");
 	CHECK(std::strstr(gps_help, "gps on|off\n") != nullptr);
 	CHECK(std::strstr(gps_help, "gps sync|setloc|advert") != nullptr);
@@ -188,6 +195,16 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		CHECK(reply != nullptr);
 		CHECK(std::strlen(reply) < 158);
 	}
+	CHECK(std::strstr(companion_app_cli_help("help ui"), "buzz [on|off]\nleds [on|off]\nbl [on|off]\n") ==
+	      companion_app_cli_help("help ui"));
+	CHECK(std::strstr(companion_remote_cli_help("help ui"), "leds [on|off]\nbl [on|off]\n") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help ui"), "get/set bl.timeout\n") != nullptr);
+	CHECK(!companion_remote_cli_command_allowed("bl on extra"));
+	CHECK(!companion_remote_cli_command_allowed("bl offline"));
+	CHECK(std::strstr(companion_app_cli_help("help"), "| mesh | quick-reply | gps") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help quick-reply"), "reply get <n>") != nullptr);
+	CHECK(companion_app_cli_help("help reply") == nullptr);
+	CHECK(companion_remote_cli_help("help quick-reply") == nullptr);
 	CHECK(companion_remote_cli_help("help unknown") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help id"), "prv.key") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help extra"), "v.contact") != nullptr);
@@ -218,7 +235,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	const char *remote_allowed[] = {
 		"set wifi.enabled 0", "get freq", "get radio", "get tx",
 		"set af 3", "get adc.multiplier", "get autoshutdown", "reboot",
-		"buzz", "leds", "gps", "tracking", "nav", "wp list",
+		"buzz", "leds", "bl", "bl on", "bl off", "gps", "tracking", "nav", "wp list",
 		"geo", "geo on", "geo off", "geo log", "get geo.point",
 		"set geo.point 43.241117,76.927301",
 	};

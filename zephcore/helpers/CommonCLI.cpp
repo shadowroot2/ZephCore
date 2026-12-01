@@ -341,6 +341,25 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		return;
 	}
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	if (strcmp(command, "bl") == 0) {
+		strcpy(reply, _prefs->bl_timeout_ms != 0 ? "> on" : "> off");
+		return;
+	}
+	if (strcmp(command, "bl on") == 0 || strcmp(command, "bl off") == 0) {
+		bool enabled = strcmp(command, "bl on") == 0;
+		uint32_t ms = setBacklightEnabled(*_prefs, enabled);
+		mc_display_set_auto_off_ms(ms);
+		if (enabled) {
+			mc_display_on();
+		}
+		ui_request_render();
+		savePrefs();
+		strcpy(reply, enabled ? "OK - bl on" : "OK - bl off");
+		return;
+	}
+#endif
+
 	if (strcmp(command, "start dfu") == 0) {
 		/* Reboot into the chip's own firmware-update mode: the UF2 bootloader on
 		 * nRF52, the ROM download mode on ESP32-S3. Other platforms have no

@@ -495,6 +495,18 @@ void JoystickUITask::enqueueKey(char key)
 	if (s_signal_fn) s_signal_fn();
 }
 
+/* bl off (bl_timeout_ms == 0) keeps the backlight dark; the screen-off
+ * window applies only while the backlight is switched on. */
+static bool backlight_switched_off(const NodePrefs *prefs)
+{
+#if MC_DISPLAY_HAS_BACKLIGHT
+	return prefs != nullptr && prefs->bl_timeout_ms == 0;
+#else
+	ARG_UNUSED(prefs);
+	return false;
+#endif
+}
+
 /* ===== Constructor ===== */
 JoystickUITask::JoystickUITask()
 	: _mesh(nullptr), _rtc(nullptr), _prefs(nullptr),
@@ -544,7 +556,9 @@ void JoystickUITask::begin(BaseChatMesh *mesh, mesh::ZephyrRTCClock *rtc, NodePr
 		_wake_on_msg = prefs->wake_on_msg != 0;
 		if (prefs->screen_off_secs > 0) {
 			_screen_off_ms = (uint32_t)prefs->screen_off_secs * 1000;
-			mc_display_set_auto_off_ms(_screen_off_ms);
+			if (!backlight_switched_off(prefs)) {
+				mc_display_set_auto_off_ms(_screen_off_ms);
+			}
 		}
 	}
 	applyBrightness();
@@ -1161,8 +1175,10 @@ void JoystickUITask::adjustScreenOff(int32_t delta_ms)
 	if (v < 5000)  v = 5000;
 	if (v > 300000) v = 300000;
 	_screen_off_ms = (uint32_t)v;
-	mc_display_set_auto_off_ms(_screen_off_ms);
-	mc_display_reset_auto_off();
+	if (!backlight_switched_off(_prefs)) {
+		mc_display_set_auto_off_ms(_screen_off_ms);
+		mc_display_reset_auto_off();
+	}
 	mesh_save_screen_off_secs((uint16_t)(_screen_off_ms / 1000));
 }
 
