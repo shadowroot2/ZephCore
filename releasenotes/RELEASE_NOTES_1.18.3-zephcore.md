@@ -59,9 +59,10 @@ through the upgrade. Fall exists on the T1000-E and ThinkNode M3 only.
 
 ## Find-me plays the whole Mario phrase
 
-`findme` now plays the Super Mario Bros. intro and its first phrase twice, in time:
-the intro had lost a beat before the high G and the triplet was played as three
-straight notes. It runs 12 seconds and the reply says so.
+`findme` now plays the Super Mario Bros. intro, its first phrase twice and the
+second phrase, in time: the intro had lost a beat before the high G and the
+triplet was played as three straight notes. It runs 22 seconds and the reply
+says so.
 
 ## CLI help in a fixed order
 

@@ -4691,7 +4691,7 @@ static bool handle_offgrid_cli(const char *line, char *reply)
 	return true;
 }
 
-/* Locate this companion with a twelve-second audible melody.  This explicit
+/* Locate this companion with a 22-second audible melody.  This explicit
  * request deliberately overrides user mute and the low-battery sound limit. */
 static bool handle_findme_cli(const char *line, char *reply)
 {
@@ -4701,7 +4701,7 @@ static bool handle_findme_cli(const char *line, char *reply)
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 	buzzer_play_force(MELODY_FINDME);
-	strcpy(reply, "OK - findme melody (12 s)");
+	strcpy(reply, "OK - findme melody (22 s)");
 #else
 	strcpy(reply, "ERROR: no buzzer on this board");
 #endif
