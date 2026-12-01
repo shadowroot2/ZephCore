@@ -117,6 +117,14 @@ TEST(pjson_backlight, "UNIT-PJSON-016", "Backlight off preserves its timeout acr
 	CHECK(setBacklightEnabled(client, true) == 5000);
 	CHECK(setBacklightEnabled(repeater, true) == 5000);
 
+	NodePrefs w = defaults();
+	w.bl_timeout_ms = 5000;
+	CHECK(backlightWindowMs(w) == 5000);
+	setBacklightEnabled(w, false);
+	CHECK(backlightWindowMs(w) == 5000);
+	w.bl_window_ms = 0;
+	CHECK(backlightWindowMs(w) == 10000);
+
 	MemStream missing_window("{zc:{bl_timeout:0,bl_window:0}}");
 	CHECK(companionPrefsFromJson(client, missing_window));
 	CHECK(setBacklightEnabled(client, true) == 10000);

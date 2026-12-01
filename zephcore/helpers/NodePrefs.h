@@ -264,6 +264,21 @@ struct NodePrefs {
 #endif
 };
 
+/* The lit window: the live one while the backlight is on, else the one
+ * "bl on" brings back (the board default when none was kept). */
+static inline uint32_t backlightWindowMs(const NodePrefs& prefs)
+{
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS) && CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS > 0
+	constexpr uint32_t default_ms = CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS;
+#else
+	constexpr uint32_t default_ms = 10000;
+#endif
+	if (prefs.bl_timeout_ms != 0) {
+		return prefs.bl_timeout_ms;
+	}
+	return prefs.bl_window_ms != 0 ? prefs.bl_window_ms : default_ms;
+}
+
 static inline uint32_t setBacklightEnabled(NodePrefs& prefs, bool enabled)
 {
 	if (!enabled) {
@@ -272,12 +287,7 @@ static inline uint32_t setBacklightEnabled(NodePrefs& prefs, bool enabled)
 			prefs.bl_timeout_ms = 0;
 		}
 	} else if (prefs.bl_timeout_ms == 0) {
-#if defined(CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS) && CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS > 0
-		constexpr uint32_t default_ms = CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS;
-#else
-		constexpr uint32_t default_ms = 10000;
-#endif
-		prefs.bl_timeout_ms = prefs.bl_window_ms != 0 ? prefs.bl_window_ms : default_ms;
+		prefs.bl_timeout_ms = backlightWindowMs(prefs);
 	}
 	return prefs.bl_timeout_ms;
 }

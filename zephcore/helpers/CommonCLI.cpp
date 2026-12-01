@@ -343,7 +343,9 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 	if (strcmp(command, "bl") == 0) {
-		strcpy(reply, _prefs->bl_timeout_ms != 0 ? "> on" : "> off");
+		snprintf(reply, CLI_REPLY_SIZE, "> %s (%u sec)",
+			 _prefs->bl_timeout_ms != 0 ? "on" : "off",
+			 (unsigned)(backlightWindowMs(*_prefs) / 1000));
 		return;
 	}
 	if (strcmp(command, "bl on") == 0 || strcmp(command, "bl off") == 0) {
@@ -355,7 +357,9 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		}
 		ui_request_render();
 		savePrefs();
-		strcpy(reply, enabled ? "OK - bl on" : "OK - bl off");
+		snprintf(reply, CLI_REPLY_SIZE, "OK - bl %s (%u sec)",
+			 enabled ? "on" : "off",
+			 (unsigned)(backlightWindowMs(*_prefs) / 1000));
 		return;
 	}
 #endif
