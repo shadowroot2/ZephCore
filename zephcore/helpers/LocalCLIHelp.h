@@ -41,7 +41,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 
 	static const char companion[] =
 		"CLI companion:\r\n"
-		"ver\r\nboard\r\nuptime\r\nadvert\r\nadvert.zerohop\r\n"
+		"ver\r\nboard\r\nbat\r\nuptime\r\nadvert\r\nadvert.zerohop\r\n"
 		"clock sync\r\ntz\r\ntime <epoch>\r\n"
 		"sos\r\n"
 #if defined(ZEPHCORE_FALL_DETECTOR)
@@ -148,7 +148,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"ver\r\n"
 		"board\r\n"
 		"power\r\n"
-		"battery (mV, %, uptime, alert settings)\r\n"
+		"bat (mV, %, uptime, alert settings)\r\n"
 		"uptime\r\n"
 		"advert\r\n"
 		"advert.zerohop\r\n"
@@ -354,7 +354,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"setperm <permissions> <pubkey>\r\n"
 		"region def|get|put|remove|list|load|save\r\n"
 		"region allowf|denyf|home|default\r\n"
-		"ver\r\nboard\r\nadvert\r\nadvert.zerohop\r\n"
+		"ver\r\nboard\r\nbat (mV, %, uptime, alert settings)\r\nadvert\r\nadvert.zerohop\r\n"
 		"clock sync\r\ntime <epoch>\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
 #if !defined(CONFIG_ZEPHCORE_NO_GPS)
@@ -384,6 +384,10 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set autoshutdown\r\n"
 #endif
 		"get/set backoff.multiplier\r\n"
+		"get/set battery.alert on|off (default on)\r\n"
+		"get/set battery.group <name> (default #zephcore)\r\n"
+		"get/set battery.interval <hours> (1..168, default 12)\r\n"
+		"get/set battery.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
 		CLI_BACKLIGHT_HELP
 		"get/set display.rotate\r\nget/set dutycycle\r\nget/set extra.sf\r\n"
 		"get/set flood.advert.interval\r\nget/set flood.max\r\n"

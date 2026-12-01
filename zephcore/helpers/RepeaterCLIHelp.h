@@ -179,7 +179,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 		);
 	REMOTE_HELP_STRING(batt,
-		"battery\n"
+		"bat\n"
 #if REPEATER_HELP_HAS_ADC
 		"get/set adc.multiplier\n"
 #endif

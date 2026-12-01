@@ -39,7 +39,7 @@ The text CLI of every ZephCore role. Commands are sent over USB serial (CDC-ACM)
 > Flood limits and backoff are at the end of `help mesh`; there is no separate `help flood` group.
 > Neighbour commands are isolated in `help find`.
 > Password settings and `setperm` are in `help access`, immediately after `id`.
-> Battery commands have their own remote help group (`help batt`); the `battery` command is unchanged.
+> Battery commands have their own remote help group (`help batt`); the `bat` command (was `battery`) is its first line.
 > Bridge configuration commands are in `help bridge`; there is no `help bridge.cfg`.
 > With GNSS, `help gps` lists `gps on|off` together and omits `get gps`; the command still works.
 > `help mesh` starts with `advert[.zerohop]` followed by `repeat`; `help find` starts with `discover.neighbors`. `help rf` puts `freqerr` after `freq`, and `help cad` puts `txdelay` and `cad.reset` after `cad.stats`.
@@ -61,6 +61,8 @@ The text CLI of every ZephCore role. Commands are sent over USB serial (CDC-ACM)
 | `ver` | Firmware version and build date |
 | `board` | Board manufacturer name |
 | `power` | Power sources, as upstream: `batt:<mV> mV usb:<yes\|no\|n/a> solar_chg:<yes\|no\|n/a> ext:<yes\|no> charger:<yes\|no>`. `usb` is the nRF52 VBUS detect (`n/a` on other chips); no board reports a solar-charger or charging line yet, so `solar_chg` is `n/a` and `charger` is `no` everywhere. `ext` is the same signal the low-battery shutdown checks |
+| `bat` | Battery level: `battery: <mV> mV (<pct>%)` from the board's battery curve, or `battery: unavailable` without a battery ADC. Repeaters and room servers extend it with uptime and the low-battery alert settings: `battery: <mV> mV (<pct>%); uptime: ...; alert: <on\|off>; interval: <h>h; threshold: <mV> mV` |
+| `get\|set battery.alert <on\|off>` / `battery.threshold <mV>` / `battery.interval <hours>` / `battery.group <name>` | Repeaters and room servers: low-battery alert posted to a group (default `#zephcore`, on, every 12 h, below the board's default threshold; threshold `0` = no alerts, interval 1–168 h). It fires on the third low reading in a row (30 s apart), never on external power, and is stored in `/lfs/repeater/battery_prefs`. The companion has its own, `v.batteryalert` |
 | `reboot` | Reboot immediately |
 | `poweroff` / `shutdown` | Power the node off, as upstream: GPS, sensor and buzzer rails off, LoRa held in reset, then System OFF (the power latch released first on soft-power boards). Wake with the user button (nRF) or a power cycle — a node without a reachable button stays off until someone gets to it, so think twice before sending it over remote admin. The shutdown reason `User Request` is recorded for `get pwrmgt.bootreason`. Replies `OK - powering off`; deferred like `reboot` |
 | `start dfu` | *(ZephCore only)* nRF52: reboot into the UF2 bootloader for drag-and-drop update. ESP32-S3: reboot into the ROM download mode on USB-Serial-JTAG (`303a:1001`), so ordinary `esptool write-flash` and browser flashers can reach the chip. Every other chip replies with an error and does **not** reboot — ESP32-C3/C6 and classic ESP32 never lose the port to USB OTG so esptool resets them itself, and nRF54L15/MG24/STM32WL have no USB device peripheral and are flashed over SWD |

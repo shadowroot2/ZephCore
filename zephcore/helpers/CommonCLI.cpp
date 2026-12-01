@@ -553,6 +553,14 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 			 solar_state,
 			 _board->isExternalPowered() ? "yes" : "no",
 			 _board->isChargerActive() ? "yes" : "no");
+	} else if (strcmp(command, "bat") == 0) {
+		const uint16_t mv = _board->getBattMilliVolts();
+		if (mv != 0) {
+			snprintf(reply, CLI_REPLY_SIZE, "battery: %u mV (%u%%)", (unsigned)mv,
+				 (unsigned)battery_curve_lookup(&battery_curve_default, mv));
+		} else {
+			strcpy(reply, "battery: unavailable");
+		}
 	} else if (memcmp(command, "sensor get ", 11) == 0) {
 		const char* key = command + 11;
 		const char* val = _sensors->getSettingByKey(key);

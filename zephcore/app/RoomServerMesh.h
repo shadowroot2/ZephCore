@@ -9,6 +9,7 @@
 #include <helpers/MeshTimeSync.h>
 #include <helpers/NodePrefs.h>
 #include "RepeaterDataStore.h"
+#include "BatteryAlert.h"
 
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/ClientACL.h>
@@ -71,6 +72,7 @@ class RoomServerMesh : public mesh::Mesh, public CommonCLICallbacks {
   // ZEPHCORE: our board handle and datastore instead of FILESYSTEM* _fs.
   mesh::MainBoard& _board;
   RepeaterDataStore* _store;
+  BatteryAlert _battery;
   uint32_t last_millis;
   uint64_t uptime_millis;
   unsigned long next_local_advert, next_flood_advert;
@@ -118,6 +120,7 @@ class RoomServerMesh : public mesh::Mesh, public CommonCLICallbacks {
   int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
 
   void timeSyncTick();  // ZEPHCORE
+  void batteryAlertTick();  // ZEPHCORE
   uint32_t msUntilNextPush();  // ZEPHCORE
   void handleRegionLoadLine(uint32_t sender_timestamp, char* command, char* reply);  // ZEPHCORE
 

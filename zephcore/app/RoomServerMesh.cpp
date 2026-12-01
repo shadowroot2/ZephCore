@@ -741,6 +741,7 @@ RoomServerMesh::RoomServerMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh:
 // ZEPHCORE: ours. Zephyr storage and radio setup.
 void RoomServerMesh::begin(RepeaterDataStore* store) {
   _store = store;
+  _battery.begin(_store, *getRTCClock());
 
   /* Prefs and identity are loaded by the caller (main_room_server.cpp) before
    * begin() — the radio reads freq/bw/sf/cr through _prefs during
@@ -1006,6 +1007,8 @@ void RoomServerMesh::handleCommand(uint32_t sender_timestamp, char* command, cha
     }
   } else if (memcmp(command, "set repeat on", 13) == 0) {
     strcpy(reply, "ERR - repeat now deprecated");  // a room server never forwards (upstream 8579c667, 481f72ca)
+  } else if (_battery.handleCommand(command, reply, _board)) {
+    // ZEPHCORE: bat and battery.* are answered by BatteryAlert.
   } else {
     _cli.handleCommand(sender_timestamp, command, reply);
   }
@@ -1015,9 +1018,25 @@ bool RoomServerMesh::saveFilter(ClientInfo* client) {
   return client->isAdmin();    // only save Admins
 }
 
+// ZEPHCORE: ours.
+void RoomServerMesh::batteryAlertTick() {
+  mesh::GroupChannel channel;
+  uint8_t data[BatteryAlert::DATA_SIZE];
+  size_t len;
+  if (!_battery.poll(_board, *getRTCClock(), _prefs.node_name, channel, data, len)) return;
+  mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, len);
+  if (!pkt) {
+    LOG_WRN("Battery alert: no packet available");
+    return;
+  }
+  sendFloodScoped(default_scope, pkt, 0, _prefs.path_hash_mode + 1);
+  _battery.sent(*getRTCClock());
+}
+
 // ZEPHCORE: ours. Deadline-driven maintenance.
 void RoomServerMesh::loop() {
   mesh::Mesh::loop();
+  batteryAlertTick();
 
   /* Room server: round-robin push of unsynced posts to logged-in clients. */
   if (millisHasNowPassed(next_push) && acl.getNumClients() > 0) {
@@ -1245,6 +1264,10 @@ uint32_t RoomServerMesh::msUntilNextPush() {
 uint32_t RoomServerMesh::msUntilNextMaintenance() {
   uint32_t now = (uint32_t)_ms->getMillis();
   uint32_t next = mesh::Mesh::msUntilNextMaintenance();
+
+  if (_battery.armed()) {
+    next = mesh::maintenanceSooner(next, _battery.msUntilCheck());
+  }
 
   /* Advert timers.  0 means "disabled" for both. */
   if (next_flood_advert) {
