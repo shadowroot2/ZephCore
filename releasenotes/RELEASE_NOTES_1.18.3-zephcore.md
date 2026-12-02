@@ -95,6 +95,17 @@ On the T1000-E the sensor rail (P1.6) and the sensor enable (P0.4) are on only w
 detector holds them, or while a battery or analog read does; they no longer stay powered through
 Power OFF.
 
+## The startup chime comes first
+
+The companion plays the startup melody as soon as the saved sound mode is read, before the
+contacts, channels and identity load and the radio starts; it used to play after all of them.
+The boot advert goes out right after, as before.
+
+A power-off, by the button or by the low-battery cutoff, no longer waits a fixed 8 seconds for the
+last advert and the notices: it powers off as soon as they are on the air; the v-contact copy for the
+app is not waited for (8 s stays only as the upper bound for a busy channel). The v-contact notice
+is queued first and the advert last, so the app gets its copy while the packets are on the air.
+
 ## Private tracking group
 
 The tracking group can now be a real private group instead of a public

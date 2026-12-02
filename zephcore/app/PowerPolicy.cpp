@@ -30,14 +30,20 @@ LOG_MODULE_REGISTER(zephcore_power_policy, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #define CONFIRM_COUNT      3       /* 3 x 30 s: a TX sag cannot trigger either */
 #define ALERT_REARM_MV     150     /* the alert re-arms this far above its threshold */
 
-/* With an app connected, the power-off waits this long so the notice's
- * notify -> fetch -> send round-trip can finish. */
+/* The power-off waits for the notices to go out, at most this long. */
 #define SHUTDOWN_GRACE_MS  8000
+#define SHUTDOWN_POLL_MS   100
 
 #if HAS_AUTO_SHUTDOWN
+static bool (*s_shutdown_busy)(void);
+static int64_t s_shutdown_deadline_ms;
+
 static void shutdown_work_fn(struct k_work *work)
 {
-	ARG_UNUSED(work);
+	if (s_shutdown_busy && s_shutdown_busy() && k_uptime_get() < s_shutdown_deadline_ms) {
+		k_work_reschedule(k_work_delayable_from_work(work), K_MSEC(SHUTDOWN_POLL_MS));
+		return;
+	}
 	zephcore_power_off();
 }
 static K_WORK_DELAYABLE_DEFINE(s_shutdown_work, shutdown_work_fn);
@@ -147,7 +153,9 @@ void PowerPolicy::checkShutdown(uint16_t mv, bool on_battery)
 #ifdef CONFIG_POWEROFF
 	if (grace) {
 		ui_show_low_battery(false);  /* draw only: the main loop must deliver */
-		k_work_schedule(&s_shutdown_work, K_MSEC(SHUTDOWN_GRACE_MS));
+		s_shutdown_busy = _hooks.shutdown_busy;
+		s_shutdown_deadline_ms = k_uptime_get() + SHUTDOWN_GRACE_MS;
+		k_work_schedule(&s_shutdown_work, K_NO_WAIT);
 		return;
 	}
 	ui_show_low_battery(true);

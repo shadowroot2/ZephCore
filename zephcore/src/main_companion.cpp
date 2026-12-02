@@ -232,9 +232,21 @@ static atomic_t manual_shutdown_requested;
 static int64_t power_announce_at_ms;
 #endif
 
+/* Bound on the wait for the shutdown packets to leave the queue. */
+#define MANUAL_SHUTDOWN_TX_WAIT_MS 8000
+#define MANUAL_SHUTDOWN_POLL_MS 100
+static int64_t manual_shutdown_deadline_ms;
+static bool companion_tx_pending(void);
+
+/* Powers off once the queued packets (the last advert, the notices) are on the
+ * air, not after a fixed delay. */
 static void manual_shutdown_work_fn(struct k_work *work)
 {
-	ARG_UNUSED(work);
+	if (companion_tx_pending() && k_uptime_get() < manual_shutdown_deadline_ms) {
+		k_work_reschedule(k_work_delayable_from_work(work),
+				  K_MSEC(MANUAL_SHUTDOWN_POLL_MS));
+		return;
+	}
 	zephcore_shutdown_reason_save(ZC_SHUTDOWN_USER);
 	zephcore_power_off();
 }
@@ -496,9 +508,11 @@ static void mesh_event_loop(void)
 		if (events & MESH_EVENT_MANUAL_SHUTDOWN) {
 			bool queued = false;
 			companion_sos_flush_on_shutdown();
-			/* The last wide advert: the node introduces itself on
-			 * the way out, once, like at boot. */
-			if (companion_mesh_ptr->sendSelfAdvert(true)) {
+			/* The v-contact notice first: the app takes it over BLE while
+			 * the advert below waits for its airtime. */
+			if (companion_serial.isConnected() &&
+			    companion_mesh_ptr->isVContactEnabled()) {
+				companion_mesh_ptr->vcontactNotify("Выключение: кнопка");
 				queued = true;
 			}
 #if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
@@ -506,19 +520,18 @@ static void mesh_event_loop(void)
 			 * melody the UI played. The boot notice is superseded —
 			 * it must never land after this one. */
 			power_announce_at_ms = 0;
-			queued = companion_power_announce(false);
+			queued = companion_power_announce(false) || queued;
 #endif
-			if (companion_serial.isConnected() &&
-			    companion_mesh_ptr->isVContactEnabled()) {
-				companion_mesh_ptr->vcontactNotify("Выключение: кнопка");
+			/* The last wide advert: the node introduces itself on
+			 * the way out, once, like at boot. */
+			if (companion_mesh_ptr->sendSelfAdvert(true)) {
 				queued = true;
 			}
-			/* The notices need airtime before the power goes. */
-			if (queued) {
-				k_work_schedule(&manual_shutdown_work, K_MSEC(8000));
-			} else {
-				k_work_schedule(&manual_shutdown_work, K_NO_WAIT);
-			}
+			/* The notices need airtime before the power goes: the work waits
+			 * for the queue to drain, up to the bound. */
+			manual_shutdown_deadline_ms = k_uptime_get() +
+				(queued ? MANUAL_SHUTDOWN_TX_WAIT_MS : 0);
+			k_work_schedule(&manual_shutdown_work, K_NO_WAIT);
 		}
 #endif
 
@@ -753,6 +766,11 @@ static mesh::ZephyrMillisecondClock ms_clock;
 static mesh::ZephyrRNG zephyr_rng;
 static SimpleMeshTables mesh_tables;
 static StaticPoolPacketManager packet_mgr;
+
+static bool companion_tx_pending(void)
+{
+	return packet_mgr.getOutboundTotal() > 0 || lora_radio.isTxActive();
+}
 /* A WiFi companion on a PSRAM board keeps this object (its contacts table and
  * offline queue are ~110 KB) in PSRAM, so WiFi and BLE fit in internal DRAM.
  * Safe: only the main thread touches it, never an ISR or a flash operation,
@@ -3503,8 +3521,10 @@ static bool power_notify_shutdown(uint16_t battery_mv)
 {
 	bool queued = false;
 	companion_sos_flush_on_shutdown();
-	/* The last wide advert goes out at any power-off, auto ones too. */
-	if (companion_mesh_ptr->sendSelfAdvert(true)) {
+	/* The v-contact notice first: the app takes it over BLE while the advert
+	 * below waits for its airtime. */
+	if (companion_transport_up() && companion_mesh.isVContactEnabled()) {
+		companion_mesh.vcontactNotify("Выключение: низкий заряд");
 		queued = true;
 	}
 #if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
@@ -3513,14 +3533,14 @@ static bool power_notify_shutdown(uint16_t battery_mv)
 	/* The family channel gets the statistics at an auto power-off, never
 	 * the bare line (that one is the manual power-off's). */
 	queued = companion_power_announce_off_stats(battery_mv,
-						    (uint32_t)k_uptime_get());
+						    (uint32_t)k_uptime_get()) || queued;
 #endif
 	if (companion_mesh.prefs.auto_shutdown_emergency) {
 		queued = companion_send_auto_shutdown_emergency(
 			battery_mv, (uint32_t)k_uptime_get()) || queued;
 	}
-	if (companion_transport_up() && companion_mesh.isVContactEnabled()) {
-		companion_mesh.vcontactNotify("Выключение: низкий заряд");
+	/* The last wide advert goes out at any power-off, auto ones too. */
+	if (companion_mesh_ptr->sendSelfAdvert(true)) {
 		queued = true;
 	}
 	return queued;
@@ -3544,9 +3564,20 @@ static void power_prefs_dirty(void)
 	k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
 }
 
+/* The shutdown packets are still queued or on the air. The v-contact notice to
+ * the app is not waited for. */
+static bool power_shutdown_busy(void)
+{
+#ifdef ZEPHCORE_LORA
+	return companion_tx_pending();
+#else
+	return false;
+#endif
+}
+
 static PowerPolicy power_policy(zephyr_board, companion_mesh.prefs,
 				{power_notify_shutdown, power_battery_alert, power_alert_enabled,
-				 power_prefs_dirty});
+				 power_prefs_dirty, power_shutdown_busy});
 
 extern "C" bool ui_shutdown_in_progress(void)
 {
@@ -5128,6 +5159,17 @@ int main(void)
 	companion_mesh.prefs.tz_offset = companion_mesh.prefs.ui_timezone_offset_minutes / 60.0f;
 	data_store.loadPrefs(companion_mesh.prefs);
 	ui_set_timezone_offset_minutes(tz_offset_minutes(companion_mesh.prefs.tz_offset));
+	/* The startup chime is the first thing after power-on that needs the saved
+	 * buzzer mode; buzzer_init() starts quiet, so the mode is always applied. */
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+	{
+		uint8_t bmode = zephcore_buzzer_mode_from_prefs(companion_mesh.prefs.buzzer_quiet);
+		zephcore_buzzer_set_mode(bmode, false);
+		ui_set_buzzer_mode(bmode);
+		LOG_INF("buzzer: mode=%u (from prefs)", bmode);
+	}
+	ui_play_startup_chime();
+#endif
 	/* A repeat flag stored on a non-off-grid frequency is dropped. */
 	if (mesh::offgridNormalize(companion_mesh.prefs)) {
 		LOG_WRN("offgrid mode dropped: not on an off-grid frequency");
@@ -5267,20 +5309,8 @@ int main(void)
 	LOG_INF("offgrid mode: %s (from prefs)",
 		companion_mesh.isOffgridActive() ? "on" : "off");
 
-	/* buzzer_init() starts quiet, so the saved mode is always applied. */
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-	{
-		uint8_t bmode = zephcore_buzzer_mode_from_prefs(companion_mesh.prefs.buzzer_quiet);
-		zephcore_buzzer_set_mode(bmode, false);
-		ui_set_buzzer_mode(bmode);
-		LOG_INF("buzzer: mode=%u (from prefs)", bmode);
-	}
-	ui_play_startup_chime();
-#endif
-
-	/* The boot advert introduces the node right after the startup chime;
-	 * every companion sends it at boot (the server roles send theirs from
-	 * server_main_common.cpp). */
+	/* The boot advert introduces the node; every companion sends it at boot
+	 * (the server roles send theirs from server_main_common.cpp). */
 	companion_mesh_ptr->sendSelfAdvert(true);
 #if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
 	power_announce_at_ms = k_uptime_get() + POWER_ANNOUNCE_DELAY_MS;
