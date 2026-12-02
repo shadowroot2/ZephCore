@@ -84,6 +84,17 @@ with uptime and the alert settings as well, and a room server now posts the same
 alert to a group as a repeater does, configured with `battery.alert`, `battery.threshold`,
 `battery.interval` and `battery.group`.
 
+## The button wakes the board from Power OFF again
+
+A board woke by its button after Power OFF only when the build knew its `sw0` node had no
+`zephcore,no-wake-after-poweroff` opt-out, and that check was true everywhere: the wake source was
+never armed, so the T1000-E, which has no RESET button, stayed dead after a power-off. The opt-out
+now reads the property's value, so only the T-Echo keeps reset-only power-on.
+
+On the T1000-E the sensor rail (P1.6) and the sensor enable (P0.4) are on only while the fall
+detector holds them, or while a battery or analog read does; they no longer stay powered through
+Power OFF.
+
 ## Private tracking group
 
 The tracking group can now be a real private group instead of a public

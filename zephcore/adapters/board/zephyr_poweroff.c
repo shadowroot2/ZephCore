@@ -162,7 +162,7 @@ void zephcore_power_off(void)
 			k_sleep(K_MSEC(10));
 		}
 
-#if !DT_NODE_HAS_PROP(DT_ALIAS(sw0), zephcore_no_wake_after_poweroff) && \
+#if !DT_PROP_OR(DT_ALIAS(sw0), zephcore_no_wake_after_poweroff, 0) && \
 	!defined(CONFIG_BOARD_XIAO_NRF52840)
 #define _SW0_NODE  DT_ALIAS(sw0)
 #define _SW0_PORT  DT_PROP(DT_GPIO_CTLR(_SW0_NODE, gpios), port)

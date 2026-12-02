@@ -107,22 +107,17 @@
 		compatible = "regulator-fixed";
 		regulator-name = "sensor-power";
 		enable-gpios = <&gpio1 6 GPIO_ACTIVE_HIGH>;
-		/* QMA6100P and its I2C pull-ups share this rail.  Keep it high as in
-		 * Seeed/Meshtastic reference firmware; the battery ADC may otherwise
-		 * turn the accelerometer off after it has been initialized. */
-		regulator-boot-on;
-		regulator-always-on;
+		/* The QMA6100P and its I2C pull-ups share this rail.  It is on only
+		 * while the battery or analog sensors read it or the fall detector
+		 * holds it; the regulator core refcounts the holders. */
 	};
 
-	/* Sensor analog front-end enable - P0.04 (SENSOR_EN in MeshCore/Meshtastic)
-	 * Required for the T1000-E light sensor on P0.29/AIN5.
-	 */
+	/* Sensor enable - P0.04 (SENSOR_EN in MeshCore/Meshtastic), part of the
+	 * shared sensor rail. Held only while the fall detector runs. */
 	t1000_sensor_enable: t1000-sensor-enable {
 		compatible = "regulator-fixed";
 		regulator-name = "t1000-sensor-enable";
 		enable-gpios = <&gpio0 4 GPIO_ACTIVE_HIGH>;
-		regulator-boot-on;
-		regulator-always-on;
 	};
 
 	/* QMA6100P power gate. The accelerometer is off until P1.07 is high. */
