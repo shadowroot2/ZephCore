@@ -556,7 +556,8 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 	} else if (strcmp(command, "bat") == 0) {
 		const uint16_t mv = _board->getBattMilliVolts();
 		if (mv != 0) {
-			snprintf(reply, CLI_REPLY_SIZE, "battery: %u mV (%u%%)", (unsigned)mv,
+			snprintf(reply, CLI_REPLY_SIZE, "battery: %u.%02u V (%u%%)", mv / 1000U,
+				 (mv % 1000U) / 10U,
 				 (unsigned)battery_curve_lookup(&battery_curve_default, mv));
 		} else {
 			strcpy(reply, "battery: unavailable");

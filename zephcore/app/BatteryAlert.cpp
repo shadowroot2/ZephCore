@@ -55,7 +55,8 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 		const uint16_t mv = board.getBattMilliVolts();
 		char charge[24];
 		if (mv != 0) {
-			snprintf(charge, sizeof(charge), "%u mV (%u%%)", (unsigned)mv,
+			snprintf(charge, sizeof(charge), "%u.%02u V (%u%%)", mv / 1000U,
+				 (mv % 1000U) / 10U,
 				 (unsigned)battery_curve_lookup(&battery_curve_default, mv));
 		} else {
 			strcpy(charge, "unavailable");

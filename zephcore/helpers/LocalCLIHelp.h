@@ -148,7 +148,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"ver\r\n"
 		"board\r\n"
 		"power\r\n"
-		"bat (mV, %, uptime, alert settings)\r\n"
+		"bat (V, %, uptime, alert settings)\r\n"
 		"uptime\r\n"
 		"advert\r\n"
 		"advert.zerohop\r\n"
@@ -354,7 +354,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"setperm <permissions> <pubkey>\r\n"
 		"region def|get|put|remove|list|load|save\r\n"
 		"region allowf|denyf|home|default\r\n"
-		"ver\r\nboard\r\nbat (mV, %, uptime, alert settings)\r\nadvert\r\nadvert.zerohop\r\n"
+		"ver\r\nboard\r\nbat (V, %, uptime, alert settings)\r\nadvert\r\nadvert.zerohop\r\n"
 		"clock sync\r\ntime <epoch>\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
 #if !defined(CONFIG_ZEPHCORE_NO_GPS)

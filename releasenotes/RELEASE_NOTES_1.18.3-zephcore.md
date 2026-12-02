@@ -78,7 +78,7 @@ accelerometer.
 ## `bat` on every role
 
 `bat` (was `battery` on repeaters) now answers on companions and room servers too, not only on repeaters:
-`battery: 3987 mV (82%)`, or `battery: unavailable` on a board without a battery
+`battery: 3.98 V (82%)`, or `battery: unavailable` on a board without a battery
 ADC. The percentage comes from the board's battery curve. Repeaters and room servers answer
 with uptime and the alert settings as well, and a room server now posts the same low-battery
 alert to a group as a repeater does, configured with `battery.alert`, `battery.threshold`,
