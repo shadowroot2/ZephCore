@@ -319,7 +319,7 @@ TEST(prefs_tz_quarter_hours, "UNIT-PREFS-011", "Timezone offset: quarter hours a
     CHECK(tz_offset_minutes(5.75f) == 345 && tz_offset_minutes(-3.5f) == -210);
     CHECK(tz_offset_minutes(14.0f) == 840 && tz_offset_minutes(-12.0f) == -720);
     NodePrefs p; initNodePrefs(&p);
-    CHECK(p.tz_offset == 0.0f);
+    CHECK(p.tz_offset == 5.0f);
     p.tz_offset = NAN;
     sanitizeNodePrefs(&p);
     CHECK(p.tz_offset == 0.0f);

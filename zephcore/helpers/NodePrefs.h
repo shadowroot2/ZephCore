@@ -610,6 +610,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 #else
 	prefs->ui_timezone_offset_minutes = 300;
 #endif
+	prefs->tz_offset = tz_offset_sanitize(prefs->ui_timezone_offset_minutes / 60.0f);
 	prefs->auto_shutdown_emergency = 1;
 	prefs->tracking_interval_minutes = 10;
 	prefs->nav_report_interval_min = 1;

@@ -57,6 +57,11 @@ A fresh node, or one whose prefs are reset, starts with fall detection off;
 turn it on with `fall on`. A node that already saved its choice keeps it
 through the upgrade. Fall exists on the T1000-E and ThinkNode M3 only.
 
+## Timezone defaults to UTC+5
+
+A node with no saved timezone starts at `tz.offset` 5 (it was 0, UTC). A saved choice, `0`
+included, is kept through the upgrade.
+
 ## Find-me plays the whole Mario phrase
 
 `findme` now plays the Super Mario Bros. intro, its first phrase twice and the

@@ -59,6 +59,15 @@ uint32_t BatteryAlert::msUntilCheck() const
 	return at > uptime_now ? (uint32_t)(at - uptime_now) : 0;
 }
 
+/* Values are validated to 5000 and 168; the moduli bound the text length. */
+static void formatSettings(char* reply, const RepeaterBatteryPrefs& p)
+{
+	snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3,
+		 "OK: battery.alert %s; battery.alert.threshold %u mV; battery.alert.interval %u hours; messages.group %s",
+		 p.enabled ? "on" : "off", p.threshold_mv % 10000U, p.interval_hours % 1000U,
+		 p.group_name);
+}
+
 bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoard& board)
 {
 	if (strcmp(command, "bat") == 0) {
@@ -81,7 +90,8 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 		return true;
 	}
 	if (strcmp(command, "get battery.stats") == 0) {
-		sprintf(reply, "battery.stats: %s", prefs_.stat_enabled ? "on" : "off");
+		sprintf(reply, "battery.stats: %s (daily at 00:00, %s)",
+			prefs_.stat_enabled ? "on" : "off", prefs_.group_name);
 		return true;
 	}
 	if (strncmp(command, "set battery.stats", 17) == 0 &&
@@ -105,7 +115,8 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 			stat_in_flight_ = false;
 			stat_at_ = 0;
 		}
-		sprintf(reply, "OK: battery.stats %s", prefs_.stat_enabled ? "on" : "off");
+		snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3, "OK: battery.stats %s; messages.group %s",
+			 prefs_.stat_enabled ? "on" : "off", prefs_.group_name);
 		return true;
 	}
 	if (strcmp(command, "get battery.alert") == 0) {
@@ -204,8 +215,7 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 	prefs_ = updated;
 	if (!updated.enabled || enabling || threshold_changed) low_samples_ = 0;
 	if (enabling || threshold_changed) check_at_ = 0;
-	sprintf(reply, "OK: battery.alert %s; battery.alert.threshold %u mV; battery.alert.interval %u hours; messages.group %s",
-		updated.enabled ? "on" : "off", updated.threshold_mv, updated.interval_hours, updated.group_name);
+	formatSettings(reply, updated);
 	return true;
 }
 
