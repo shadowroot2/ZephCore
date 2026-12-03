@@ -342,6 +342,9 @@ void ui_invalidate_battery_cache(void);
  * picks the marker the row wears. */
 void ui_seed_chat(const char *name, uint8_t kind);
 
+/* Take a conversation out of the list: its channel or contact was deleted. */
+void ui_forget_chat(const char *name);
+
 void ui_notify_contact_msg(uint8_t path_len, const char *from_name,
 			   const char *text, uint32_t ts, uint16_t msg_count,
 			   uint8_t kind);

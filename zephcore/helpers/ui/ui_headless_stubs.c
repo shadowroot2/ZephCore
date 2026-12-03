@@ -213,6 +213,11 @@ WEAK void ui_seed_chat(const char *name, uint8_t kind)
 	ARG_UNUSED(name); ARG_UNUSED(kind);
 }
 
+WEAK void ui_forget_chat(const char *name)
+{
+	ARG_UNUSED(name);
+}
+
 WEAK void ui_notify_contact_msg(uint8_t path_len, const char *from_name,
 				 const char *text, uint32_t ts,
 				 uint16_t msg_count, uint8_t kind)

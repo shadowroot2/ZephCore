@@ -1716,6 +1716,28 @@ void ui_seed_chat(const char *name, uint8_t kind)
 #endif
 }
 
+void ui_forget_chat(const char *name)
+{
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
+	struct ui_state *s = get_state();
+	int n;
+
+	if (name == NULL || !ui_chat_remove(&s->chats, name)) {
+		return;
+	}
+	/* The rows moved: leave the open conversation and keep the cursor
+	 * on a row that is still there. */
+	s->chat_open = false;
+	n = ui_chat_list_len(&s->chats);
+	if (s->chat_sel >= n) {
+		s->chat_sel = (uint8_t)(n > 0 ? n - 1 : 0);
+	}
+	ui_request_render();
+#else
+	(void)name;
+#endif
+}
+
 void ui_notify_contact_msg(uint8_t path_len, const char *from_name,
 			   const char *text, uint32_t ts, uint16_t msg_count,
 			   uint8_t kind)

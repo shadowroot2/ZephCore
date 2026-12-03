@@ -729,3 +729,28 @@ TEST(feed_quote_names, "UNIT-FEED-024",
 	CHECK(c != NULL);
 	CHECK(std::string(ui_chat_get(c, 0)->text) == "@[ShadoW M1] привет");
 }
+
+TEST(chat_remove, "UNIT-FEED-025",
+     "A deleted channel or contact leaves the list with its messages")
+{
+	struct ui_chat_list l = fresh_list();
+
+	(void)ui_chat_push(&l, "Public", UI_CHAT_KIND_PUBLIC, NOW, "a");
+	(void)ui_chat_push(&l, "#семья", UI_CHAT_KIND_HASH, NOW, "b");
+	(void)ui_chat_ensure(&l, "Вася", UI_CHAT_KIND_DIRECT);
+	CHECK(ui_chat_list_len(&l) == 3);
+
+	CHECK(ui_chat_remove(&l, "#семья"));
+	CHECK(ui_chat_list_len(&l) == 2);
+	CHECK(ui_chat_find(&l, "#семья") == NULL);
+	CHECK(ui_chat_find(&l, "Public") != NULL);
+	CHECK(ui_chat_find(&l, "Вася") != NULL);
+	CHECK(!ui_chat_remove(&l, "#семья"));
+
+	CHECK(ui_chat_remove(&l, "Вася"));
+	CHECK(ui_chat_list_len(&l) == 1);
+
+	/* A name that comes back starts empty. */
+	(void)ui_chat_ensure(&l, "#семья", UI_CHAT_KIND_HASH);
+	CHECK(ui_chat_find(&l, "#семья")->count == 0);
+}

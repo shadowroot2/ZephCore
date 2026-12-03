@@ -2380,7 +2380,12 @@ bool CompanionMesh::handleCmdRemoveContact(const uint8_t *data, size_t len)
 {
 	if (len >= 1 + PUB_KEY_SIZE) {
 		ContactInfo *c = lookupContactByPubKey(&data[1], PUB_KEY_SIZE);
+		char name[sizeof(c->name)] = {};
+		if (c) {
+			memcpy(name, c->name, sizeof(name) - 1);
+		}
 		if (c && removeContact(*c)) {
+			ui_forget_chat(name);
 			_store->deleteBlobByKey(&data[1], PUB_KEY_SIZE);
 			markContactsDirty();
 			writeOKFrame();
@@ -3051,8 +3056,13 @@ bool CompanionMesh::handleCmdSetChannel(const uint8_t *data, size_t len)
 		// Copy 16-byte secret, zero upper 16 bytes
 		memset(ch.channel.secret, 0, sizeof(ch.channel.secret));
 		memcpy(ch.channel.secret, &data[2 + 32], 16);
+		ChannelDetails old;
+		const bool had = getChannel(data[1], old) && old.name[0] != '\0';
 		// setChannel computes the hash based on whether upper 16 bytes are zero
 		if (setChannel(data[1], ch)) {
+			if (had && strcmp(old.name, ch.name) != 0) {
+				ui_forget_chat(old.name);
+			}
 			/* Keep the prefs backup true to the channel: a lost
 			 * channel is rebuilt from it on the next send. */
 			if (strcmp(ch.name, prefs.tracking_group_name) == 0) {

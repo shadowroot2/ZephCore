@@ -912,6 +912,23 @@ static inline void ui_chat_clean_text(char *dst, size_t n, const char *src)
 	}
 }
 
+/* Take the chat carrying `name` out of the list, with its messages.  False
+ * when there is none. */
+static inline bool ui_chat_remove(struct ui_chat_list *l, const char *name)
+{
+	char clean[UI_FEED_NAME_LEN];
+	struct ui_chat *c;
+
+	ui_feed_strip_pictographs(clean, sizeof(clean), name);
+	c = ui_chat_find(l, clean);
+	if (c == NULL) {
+		return false;
+	}
+	*c = l->chats[--l->count];
+	memset(&l->chats[l->count], 0, sizeof(l->chats[0]));
+	return true;
+}
+
 /* The conversation carrying `name`, created if this is its first.  No
  * message is recorded: this is how the list is seeded from the channels
  * and contacts the node already has. */

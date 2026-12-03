@@ -99,6 +99,12 @@ contact too, as `leds` and `bl` already did. The remote `help` changes: `help ba
 and `help ui` has its own `get/set` line, the `get/set` bridge settings of a repeater-bridge moved from `help bridge` into `help bridge.cfg` (one `get/set` line each), and `help ui` no longer lists `leds [on|off]` and `bl [on|off]`
 (they still work).
 
+## Deleted chats leave the companion's list
+
+A channel or contact deleted in the app (`set channel` with another or an empty name, `remove contact`)
+now disappears from the screen's chat list with its messages; until now it stayed there
+until the next reboot. A conversation open on screen is closed when the list shrinks.
+
 ## Timezone defaults to UTC+5
 
 A node with no saved timezone starts at `tz.offset` 5 (it was 0, UTC). A saved choice, `0`

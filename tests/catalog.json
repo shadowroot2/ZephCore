@@ -988,6 +988,11 @@
       "source": "tests/unit/feed_tests.cpp"
     },
     {
+      "id": "UNIT-FEED-025",
+      "name": "A deleted channel or contact leaves the list with its messages",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
       "id": "UNIT-TRACKBUF-006",
       "name": "A send nobody repeats is probed a few times, not forever",
       "source": "tests/unit/tracking_backlog_tests.cpp"
