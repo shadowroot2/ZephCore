@@ -84,8 +84,13 @@ accelerometer.
 `battery: 3.98 V (82%)`, or `battery: unavailable` on a board without a battery
 ADC. The percentage comes from the board's battery curve. Repeaters and room servers answer
 with uptime and the alert settings as well, and a room server now posts the same low-battery
-alert to a group as a repeater does, configured with `battery.alert`, `battery.threshold`,
-`battery.interval` and `battery.group`.
+alert to a group as a repeater does, configured with `battery.alert`, `battery.alert.threshold`,
+`battery.alert.interval` and `messages.group` (default group `#repeaters`).
+
+`battery.stats on` (off by default) on repeaters and room servers collects the battery voltage
+through the local day (`tz.offset`) and, at 00:00, posts it to `messages.group` as one message:
+`🔋 Заряд:` and a line per 4 hours, `00-04 3.98->3.94V` (first and last reading of the window;
+windows without readings are left out). The statistics live in RAM and start over after each post or reboot.
 
 ## The button wakes the board from Power OFF again
 

@@ -13,6 +13,21 @@
       "source": "tests/unit/advert_tests.cpp"
     },
     {
+      "id": "UNIT-BATSTAT-001",
+      "name": "A bucket keeps its first and last sample and an empty one is skipped",
+      "source": "tests/unit/battery_stat_tests.cpp"
+    },
+    {
+      "id": "UNIT-BATSTAT-002",
+      "name": "The next day starts empty and a report is replaced, then cleared once sent",
+      "source": "tests/unit/battery_stat_tests.cpp"
+    },
+    {
+      "id": "UNIT-BATSTAT-003",
+      "name": "A full day fits the 160-byte group text with the longest node name",
+      "source": "tests/unit/battery_stat_tests.cpp"
+    },
+    {
       "id": "UNIT-BATTERY-001",
       "name": "Battery endpoints interpolation multicell scaling and monotonicity",
       "source": "tests/unit/helper_tests.cpp"

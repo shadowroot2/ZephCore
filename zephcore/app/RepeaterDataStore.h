@@ -26,8 +26,9 @@
 struct RepeaterBatteryPrefs {
 	bool enabled = true;
 	uint16_t interval_hours = 12;
-	char group_name[32] = "#zephcore";
+	char group_name[32] = "#repeaters";
 	uint16_t threshold_mv = ZEPHCORE_BATTERY_ALERT_DEFAULT_MV;
+	bool stat_enabled = false;
 };
 
 struct RepeaterBridgePrefs {

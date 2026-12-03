@@ -252,9 +252,9 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 		"get/set backoff.multiplier\r\n"
 		"get/set battery.alert on|off (default on)\r\n"
-		"get/set battery.group <name> (default #zephcore)\r\n"
-		"get/set battery.interval <hours> (1..168, default 12)\r\n"
-		"get/set battery.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
+		"get/set battery.alert.interval <hours> (1..168, default 12)\r\n"
+		"get/set battery.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
+		"get/set battery.stats on|off (default off)\r\n"
 		CLI_BACKLIGHT_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 		"get/set bridge.peer <MAC> public|random\r\n"
@@ -295,6 +295,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set leds.radio\r\nget/set lon\r\n"
 		"get/set loop.detect\r\n"
 		"get/set meshtimesync\r\n"
+		"get/set messages.group <name> (default #repeaters)\r\n"
 		"get/set multi.acks\r\n"
 		"get/set name\r\n"
 #if defined(CONFIG_BOARD_HELTEC_WIFI_LORA32_V43)
@@ -390,9 +391,9 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 		"get/set backoff.multiplier\r\n"
 		"get/set battery.alert on|off (default on)\r\n"
-		"get/set battery.group <name> (default #zephcore)\r\n"
-		"get/set battery.interval <hours> (1..168, default 12)\r\n"
-		"get/set battery.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
+		"get/set battery.alert.interval <hours> (1..168, default 12)\r\n"
+		"get/set battery.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
+		"get/set battery.stats on|off (default off)\r\n"
 		CLI_BACKLIGHT_HELP
 		"get/set display.rotate\r\nget/set dutycycle\r\nget/set extra.sf\r\n"
 		"get/set flood.advert.interval\r\nget/set flood.max\r\n"
@@ -405,7 +406,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 		"get/set guest.password\r\nget/set input.rotate\r\nget/set int.thresh\r\n"
 		"get/set lat\r\nget/set leds.hb\r\nget/set leds.radio\r\nget/set lon\r\n"
-		"get/set loop.detect\r\nget/set meshtimesync\r\nget/set multi.acks\r\n"
+		"get/set loop.detect\r\nget/set meshtimesync\r\nget/set messages.group <name> (default #repeaters)\r\nget/set multi.acks\r\n"
 		"get/set name\r\nget/set owner.info\r\nget/set path.hash.mode\r\n"
 		"get/set prv.key\r\nget/set radio\r\nget/set radio.fem.rxgain\r\n"
 		"get/set radio.rxgain\r\nget/set repeat\r\nget/set rxduty\r\n"

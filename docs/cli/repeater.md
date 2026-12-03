@@ -93,9 +93,10 @@ help
 │  ├─ battery
 │  ├─ get/set adc.multiplier (при battery ADC)
 │  ├─ get/set battery.alert
-│  ├─ get/set battery.group
-│  ├─ get/set battery.interval
-│  └─ get/set battery.threshold
+│  ├─ get/set battery.alert.interval
+│  ├─ get/set battery.alert.threshold
+│  ├─ get/set battery.stats
+│  └─ get/set messages.group
 ├─ sensor (при GNSS)
 │  ├─ sensor get <key>
 │  ├─ sensor set <key> <value>
@@ -194,9 +195,9 @@ help
 - `get/set af` — читает/задаёт коэффициент паузы после передачи; связан с dutycycle формулой 100/(af+1).
 - `get/set backoff.multiplier` — читает/задаёт множитель задержки при дубликатах; 0 отключает механизм.
 - `get/set battery.alert on|off (default on)` — включает/выключает уведомления о низком заряде; по умолчанию on.
-- `get/set battery.group <name> (default #zephcore)` — задаёт группу уведомлений; по умолчанию #zephcore.
-- `get/set battery.interval <hours> (1..168, default 12)` — задаёт интервал повторных уведомлений в часах; по умолчанию 12.
-- `get/set battery.threshold <mV> (0..5000, default: board; 0=no alerts)` — задаёт порог низкого заряда в мВ; по умолчанию 3250 на nRF52, 3500 на остальных платформах. 0 означает 0 мВ и фактически отключает уведомления.
+- `get/set battery.alert.interval <hours> (1..168, default 12)` — задаёт интервал повторных уведомлений в часах; по умолчанию 12.
+- `get/set battery.alert.threshold <mV> (0..5000, default: board; 0=no alerts)` — задаёт порог низкого заряда в мВ; по умолчанию 3250 на nRF52, 3500 на остальных платформах. 0 означает 0 мВ и фактически отключает уведомления.
+- `get/set battery.stats on|off (default off)` — включает ежедневную статистику заряда: напряжение в начале и конце каждых 4 часов местного дня, в 00:00 одним сообщением уходит в `messages.group`.
 - `get/set display.rotate` — читает/задаёт разворот дисплея на 180°; только поддерживаемые дисплеи.
 - `get/set bl.timeout` — читает/задаёт окно авто-гашения подсветки после последнего нажатия, секунды (0..3600); `0` — подсветка не включается вовсе. По умолчанию 10 с. Только платы с отдельной подсветкой (e-paper frontlight); экран BACKLIGHT перед LEDS переключает on/off (со звуковым подтверждением, как LEDS) и при включении возвращает последнее выбранное окно.
 - `bl [on|off]` — без аргумента выводит состояние подсветки с окном в секундах (`> on (5 sec)` / `> off (5 sec)`; при `off` — окно, которое вернёт `bl on`), как `leds`; `off` выключает подсветку, как экран BACKLIGHT: сохраняет текущее окно и ставит `bl.timeout` в 0; `on` возвращает последнее выбранное окно (если его нет — штатное окно платы, 10 с) и сразу зажигает подсветку. Ответ `OK - bl on (5 sec)` / `OK - bl off (5 sec)`, состояние переживает перезагрузку. Пока подсветка выключена, уведомления миганием подсветки не зажигают её. Доступно локально (USB) и удалённо (`help ui`). Только платы с отдельной подсветкой.
@@ -217,6 +218,7 @@ help
 - `get/set lon` — читает/задаёт сохранённую долготу в десятичных градусах.
 - `get/set loop.detect` — читает/задаёт проверку петель: 0 — off, 1 — minimal, 2 — moderate, 3 — strict.
 - `get/set meshtimesync` — читает состояние/включает или выключает синхронизацию времени по mesh.
+- `get/set messages.group <name> (default #repeaters)` — задаёт группу уведомлений; по умолчанию #repeaters.
 - `get/set multi.acks` — читает/задаёт параметр повторных ACK.
 - `get/set name` — читает/задаёт имя узла.
 - `get/set output.power 22|28|default (nominal dBm)` — выбирает номинальную выходную мощность Heltec V4.3: 22 → SX1262 10 dBm, 28 → SX1262 22 dBm. Это не измеренная мощность; default возвращает штатный TX.

@@ -173,8 +173,8 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "stop ota") == nullptr);
     CHECK(repeater_remote_cli_help("help flood") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help"), "batt") != nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help power"), "battery.threshold") == nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help batt"), "battery.threshold") != nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help power"), "battery.alert.threshold") == nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help batt"), "battery.alert.threshold") != nullptr);
 	CHECK(repeater_remote_cli_help("help battery") == nullptr);
 	CHECK(repeater_remote_cli_help("help power.2") == nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help sys"), "shutdown y") != nullptr);

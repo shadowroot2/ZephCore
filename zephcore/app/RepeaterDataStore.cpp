@@ -84,13 +84,16 @@ bool RepeaterDataStore::loadBatteryPrefs(RepeaterBatteryPrefs& prefs) {
 		uint32_t magic, enabled, hours;
 		char group[32];
 		uint32_t threshold_mv;
+		uint32_t stat;
 	} record = {};
 	ssize_t n = fs_read(&file, &record, sizeof(record));
 	fs_close(&file);
 	const bool legacy = n == 12 && record.magic == 0x42504631;
 	const bool version2 = n == 44 && record.magic == 0x42504632;
-	if (!legacy && !version2 && (n != sizeof(record) || record.magic != 0x42504633)) return false;
+	const bool version3 = n == 48 && record.magic == 0x42504633;
+	if (!legacy && !version2 && !version3 && (n != sizeof(record) || record.magic != 0x42504634)) return false;
 	if (record.enabled > 1 || record.hours < 1 || record.hours > 168 || record.threshold_mv > 5000) return false;
+	if (n == sizeof(record) && record.stat > 1) return false;
 	if (!legacy) {
 		if (!memchr(record.group, 0, sizeof(record.group)) || record.group[0] != '#' ||
 		    strchr(record.group, '\r') || strchr(record.group, '\n')) return false;
@@ -99,6 +102,7 @@ bool RepeaterDataStore::loadBatteryPrefs(RepeaterBatteryPrefs& prefs) {
 	prefs.enabled = record.enabled != 0;
 	prefs.interval_hours = record.hours;
 	if (!legacy && !version2) prefs.threshold_mv = record.threshold_mv;
+	if (n == sizeof(record)) prefs.stat_enabled = record.stat != 0;
 	return true;
 }
 
@@ -116,7 +120,9 @@ bool RepeaterDataStore::saveBatteryPrefs(const RepeaterBatteryPrefs& prefs) {
 		uint32_t magic, enabled, hours;
 		char group[32];
 		uint32_t threshold_mv;
-	} record = {0x42504633, prefs.enabled ? 1U : 0U, prefs.interval_hours, {}, prefs.threshold_mv};
+		uint32_t stat;
+	} record = {0x42504634, prefs.enabled ? 1U : 0U, prefs.interval_hours, {}, prefs.threshold_mv,
+		    prefs.stat_enabled ? 1U : 0U};
 	memcpy(record.group, prefs.group_name, sizeof(record.group));
 	ssize_t n = fs_write(&file, &record, sizeof(record));
 	int synced = fs_sync(&file);

@@ -183,8 +183,8 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #if REPEATER_HELP_HAS_ADC
 		"get/set adc.multiplier\n"
 #endif
-		"get/set battery.alert\nget/set battery.group\n"
-		"get/set battery.interval\nget/set battery.threshold");
+		"get/set battery.alert\nget/set battery.alert.interval\n"
+		"get/set battery.alert.threshold\nget/set battery.stats\nget/set messages.group");
 #if REPEATER_HELP_HAS_GNSS
 	REMOTE_HELP_STRING(sensor,
 		"sensor get <key>\nsensor set <key> <value>\nsensor list <start>");

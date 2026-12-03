@@ -239,9 +239,10 @@ help
 │  ├─ battery
 │  ├─ get/set adc.multiplier (при battery ADC)
 │  ├─ get/set battery.alert
-│  ├─ get/set battery.group
-│  ├─ get/set battery.interval
-│  └─ get/set battery.threshold
+│  ├─ get/set battery.alert.interval
+│  ├─ get/set battery.alert.threshold
+│  ├─ get/set battery.stats
+│  └─ get/set messages.group
 ├─ sensor (при GNSS)
 │  ├─ sensor get <key>
 │  ├─ sensor set <key> <value>
