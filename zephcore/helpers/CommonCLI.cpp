@@ -1559,12 +1559,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 	} else if (memcmp(config, "repeat ", 7) == 0) {
 		bool on = memcmp(&config[7], "on", 2) == 0;
 		if (_callbacks->hasOffgridMode() && (on || memcmp(&config[7], "off", 3) == 0)) {
-			/* Local only: it moves the node to another frequency. */
-			if (sender_timestamp == 0) {
-				_callbacks->setOffgridMode(on, reply);
-			} else {
-				strcpy(reply, "Error: local only");
-			}
+			_callbacks->setOffgridMode(on, reply);
 		} else if (on) {
 			_prefs->disable_fwd = 0;
 			savePrefs();

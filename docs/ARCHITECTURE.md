@@ -819,7 +819,7 @@ complete role catalogue. Remote mesh admin uses categorical help: `help` lists
 groups and `help <group>` returns one group. A tagged remote reply has 158 bytes
 including its terminator; local-only secrets and destructive commands are not
 advertised remotely. Repeater power and battery commands have separate `power`
-and `batt` groups; bridge controls and configuration share `bridge`.
+and `bat` groups, and the `flood.*` settings have their own `flood` group; bridge controls and configuration share `bridge`.
 The `access` group follows `id` and contains both password settings and `setperm`.
 Repeaters reject `start ota` and `stop ota` on USB and remote CLI.
 The shared `clkreboot` command is removed ([ADR 0010](adr/0010-remove-clkreboot.md)).

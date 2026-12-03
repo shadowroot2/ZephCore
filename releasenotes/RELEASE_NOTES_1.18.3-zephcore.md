@@ -91,6 +91,14 @@ Repeaters, room servers and bridges accept `leds`, `leds on` and `leds off`, the
 `get leds` / `set leds on|off` a companion already has. They are listed in the USB help and in
 `help ui`.
 
+## Remote CLI of repeaters and room servers
+
+`get/set autoshutdown` and `set repeat on|off` (the off-grid switch, on boards that have it) now run from a remote
+contact too, as `leds` and `bl` already did. The remote `help` changes: `help batt` is `help bat`, the
+`flood.*` settings moved from `help mesh` into the new `help flood`, every setting in `help mesh`
+and `help ui` has its own `get/set` line, the `get/set` bridge settings of a repeater-bridge moved from `help bridge` into `help bridge.cfg` (one `get/set` line each), and `help ui` no longer lists `leds [on|off]` and `bl [on|off]`
+(they still work).
+
 ## Timezone defaults to UTC+5
 
 A node with no saved timezone starts at `tz.offset` 5 (it was 0, UTC). A saved choice, `0`

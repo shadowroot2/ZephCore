@@ -87,3 +87,8 @@ private:
 	uint8_t _shutdown_low = 0;
 	bool _shutting_down = false;
 };
+
+/* `get|set autoshutdown` for the remote CLI of the server roles; false if the
+ * line was not one or the node has no policy. */
+bool server_power_command(const char *line, char *reply, size_t cap);
+

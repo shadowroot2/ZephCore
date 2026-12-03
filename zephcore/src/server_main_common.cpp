@@ -187,6 +187,11 @@ static PowerPolicy *power_policy;
  * once the role's prefs are known. */
 static PowerPolicy policy;
 
+bool server_power_command(const char *line, char *reply, size_t cap)
+{
+	return power_policy != nullptr && power_policy->handleCommand(line, reply, cap);
+}
+
 static bool power_notify_shutdown(uint16_t battery_mv)
 {
 	if (!server_role || !server_role->send_shutdown_notice ||

@@ -3,6 +3,7 @@
 
 // ZEPHCORE: platform includes and helpers.
 #include <mesh/Utils.h>
+#include "PowerPolicy.h"
 #include <Serial.h>
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/TxtDataHelpers.h>
@@ -1404,6 +1405,8 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
   }
 
   if (_battery.handleCommand(command, reply, _board)) return;
+  if (server_power_command(command, reply,
+                           sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE)) return;  // ZEPHCORE: get/set autoshutdown
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
   const size_t reply_capacity = sender_timestamp ?

@@ -52,11 +52,12 @@ help
 │  ├─ get/set loop.detect
 │  ├─ get/set meshtimesync
 │  ├─ get/set multi.acks
+│  └─ get/set backoff.multiplier
+├─ flood
 │  ├─ get/set flood.advert.interval
 │  ├─ get/set flood.max
 │  ├─ get/set flood.max.advert
-│  ├─ get/set flood.max.unscoped
-│  └─ get/set backoff.multiplier
+│  └─ get/set flood.max.unscoped
 ├─ find
 │  ├─ discover.neighbors
 │  ├─ neighbors
@@ -71,8 +72,6 @@ help
 │  ├─ get/set lat
 │  └─ get/set lon
 ├─ ui (при светодиодах или дисплее)
-│  ├─ leds [on|off] (при светодиодах)
-│  ├─ bl [on|off] (при подсветке)
 │  ├─ get/set leds (при светодиодах)
 │  ├─ get/set leds.brightness (при светодиодах)
 │  ├─ get/set leds.hb (при heartbeat LED)
@@ -88,8 +87,8 @@ help
 │  ├─ get pwrmgt.source (при поддержке)
 │  ├─ get pwrmgt.bootreason
 │  └─ get pwrmgt.bootmv (при поддержке)
-├─ batt
-│  ├─ battery
+├─ bat
+│  ├─ bat
 │  ├─ get/set adc.multiplier (при battery ADC)
 │  ├─ get/set battery.alert
 │  ├─ get/set battery.alert.interval
@@ -104,7 +103,8 @@ help
 │  ├─ bridge [on|off|ping|unpair|bonds]
 │  ├─ bridge logs [N|clear]
 │  ├─ get bridge.delay
-│  ├─ get bridge.mac
+│  └─ get bridge.mac
+├─ bridge.cfg (только repeater-bridge)
 │  ├─ set bridge.key <32-hex>
 │  ├─ get/set bridge.peer
 │  ├─ get/set bridge.priority
@@ -143,7 +143,7 @@ help
    └─ shutdown y (при CONFIG_POWEROFF)
 ```
 
-Команды батареи вынесены в отдельную группу `help batt`. При ESP-NOW `help bridge`
+Команды батареи вынесены в отдельную группу `help bat`; настройки `flood.*` — в группу `help flood`. `leds [on|off]` и `bl [on|off]` работают удалённо, но в `help ui` не перечислены. При ESP-NOW `help bridge`
 показывает только `bridge [on|off|ping]`, чтение и настройку моста;
 `bridge logs`, `bridge bonds` и `bridge unpair` доступны только при BLE.
 Группа `log` показывается только при `CONFIG_LOG`; `log erase` не указан,
@@ -285,32 +285,26 @@ tempradio f bw sf cr min
 
 Размер с NUL: 149/158 байт.
 
-### help bridge — BLE
+### help bridge и help bridge.cfg
+
+Группы есть только в роли repeater-bridge: `help bridge` — команды и `get`, `help bridge.cfg` — `set bridge.key` и настройки `get/set`.
+Одной группой с отдельной строкой `get/set` у каждой настройки BLE-вариант был бы 176 байт при пределе 158.
 
 ```text
+[help bridge — BLE, 88/158]
 bridge [on|off|ping|unpair|bonds]
 bridge logs [N|clear]
-get bridge.delay|mac
-set bridge.key <32-hex>
-get/set:
-bridge.peer
-bridge.priority
-bridge.type
-```
+get bridge.delay
+get bridge.mac
 
-Размер с NUL: 150/158 байт.
-
-### help bridge — ESP-NOW
-
-```text
+[help bridge — ESP-NOW, 53/158]
 bridge [on|off|ping]
 get bridge.delay
 get bridge.mac
-set bridge.key <32-hex>
-get/set:
-bridge.peer
-bridge.priority
-bridge.type
-```
 
-Размер с NUL: 126/158 байт.
+[help bridge.cfg — оба транспорта, 88/158]
+set bridge.key <32-hex>
+get/set bridge.peer
+get/set bridge.priority
+get/set bridge.type
+```

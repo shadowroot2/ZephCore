@@ -198,11 +198,12 @@ help
 │  ├─ get/set loop.detect
 │  ├─ get/set meshtimesync
 │  ├─ get/set multi.acks
+│  └─ get/set backoff.multiplier
+├─ flood
 │  ├─ get/set flood.advert.interval
 │  ├─ get/set flood.max
 │  ├─ get/set flood.max.advert
-│  ├─ get/set flood.max.unscoped
-│  └─ get/set backoff.multiplier
+│  └─ get/set flood.max.unscoped
 ├─ find
 │  ├─ discover.neighbors
 │  ├─ neighbors
@@ -217,8 +218,6 @@ help
 │  ├─ get/set lat
 │  └─ get/set lon
 ├─ ui (при светодиодах или дисплее)
-│  ├─ leds [on|off] (при светодиодах)
-│  ├─ bl [on|off] (при подсветке)
 │  ├─ get/set leds (при светодиодах)
 │  ├─ get/set leds.brightness (при светодиодах)
 │  ├─ get/set leds.hb (при heartbeat LED)
@@ -234,8 +233,8 @@ help
 │  ├─ get pwrmgt.source (при поддержке)
 │  ├─ get pwrmgt.bootreason
 │  └─ get pwrmgt.bootmv (при поддержке)
-├─ batt
-│  ├─ battery
+├─ bat
+│  ├─ bat
 │  ├─ get/set adc.multiplier (при battery ADC)
 │  ├─ get/set battery.alert
 │  ├─ get/set battery.alert.interval
@@ -250,7 +249,8 @@ help
 │  ├─ bridge [on|off|ping|unpair|bonds]
 │  ├─ bridge logs [N|clear]
 │  ├─ get bridge.delay
-│  ├─ get bridge.mac
+│  └─ get bridge.mac
+├─ bridge.cfg (только repeater-bridge)
 │  ├─ set bridge.key <32-hex>
 │  ├─ get/set bridge.peer
 │  ├─ get/set bridge.priority
@@ -310,52 +310,46 @@ help
 - `log` — при `CONFIG_LOG`. Файла журнала у репиттера нет, поэтому `log erase`
   и выгрузка `log` в help отсутствуют.
 
-В дерево не входит `get/set autoshutdown` — порог авто-выключения по низкому
-заряду живёт только в полном локальном USB help (общая команда companion и
-серверных ролей, детали в [CLI_commands.md](CLI_commands.md)). Удалённо не
-выполняется: подстройка порога с чужого контакта может и обезвредить защиту
-(`0`), и выключить узел (`5000`).
+`get/set autoshutdown` в дерево не входит (группа `bat` занята на 157/158 байт), но по LoRa работает так же, как по USB. `set repeat` на платах с off-grid режимом тоже выполняется удалённо и сразу переводит узел на off-grid частоту. `leds [on|off]` и `bl [on|off]` работают удалённо, но в `help ui` не перечислены.
 
 Максимальный размер группы: 158 байт с NUL. `rf` LR2021 — 149/158,
-`mesh` — 156/158, `bridge` BLE — 150/158, ESP-NOW — 126/158.
+`mesh` — 143/158, `flood` — 100/158, `ui` — 153/158, `bat` — 157/158, `bridge` BLE — 88/158, ESP-NOW — 53/158, `bridge.cfg` — 88/158.
 
-### Вид `help mesh` на устройстве
+### Вид `help mesh` и `help flood` на устройстве
 
 ```text
 advert[.zerohop]
-get/set:
-repeat
-advert.interval
-loop.detect
-meshtimesync
-multi.acks
-flood.{advert.interval,max,max.advert,max.unscoped}
-backoff.multiplier
+get/set repeat
+get/set advert.interval
+get/set loop.detect
+get/set meshtimesync
+get/set multi.acks
+get/set backoff.multiplier
 ```
 
-`get/set:` относится ко всем следующим настройкам. Скобки после `flood.`
-перечисляют суффиксы: например, `get flood.max` или `set flood.max 3`.
-Ответ занимает 156 байт с NUL при пределе 158; имена не разрываются между строками.
+```text
+get/set flood.advert.interval
+get/set flood.max
+get/set flood.max.advert
+get/set flood.max.unscoped
+```
+
+У каждой настройки своя строка `get/set`. Одной группой `mesh` с такими строками было бы больше 158 байт, поэтому настройки `flood.*` вынесены в `help flood`.
 
 ### Вид `help ui` на устройстве — максимальная конфигурация
 
 ```text
-leds [on|off]
-bl [on|off]
-get/set:
-leds
-leds.brightness
-leds.hb
-leds.radio
-display.rotate
-bl.timeout
-input.rotate
-tz.offset
+get/set leds
+get/set leds.brightness
+get/set leds.hb
+get/set leds.radio
+get/set display.rotate
+get/set bl.timeout
+get/set input.rotate
+get/set tz.offset
 ```
 
-`get/set:` относится ко всем следующим настройкам, как в `help mesh`.
-Ответ занимает 124 байта с NUL при пределе 158; в прежнем виде
-(`get/set` у каждой строки) с `bl [on|off]` и `leds [on|off]` он вышел бы в 180.
+Ответ занимает 153 байта с NUL при пределе 158.
 
 ### help rf — максимальная конфигурация
 
@@ -378,35 +372,29 @@ tempradio f bw sf cr min
 
 Размер с NUL: 149/158 байт.
 
-### help bridge — BLE
+### help bridge и help bridge.cfg
+
+Группы есть только в роли repeater-bridge: `help bridge` — команды и `get`, `help bridge.cfg` — `set bridge.key` и настройки `get/set`.
+Одной группой с отдельной строкой `get/set` у каждой настройки BLE-вариант был бы 176 байт при пределе 158.
 
 ```text
+[help bridge — BLE, 88/158]
 bridge [on|off|ping|unpair|bonds]
 bridge logs [N|clear]
-get bridge.delay|mac
-set bridge.key <32-hex>
-get/set:
-bridge.peer
-bridge.priority
-bridge.type
-```
+get bridge.delay
+get bridge.mac
 
-Размер с NUL: 150/158 байт.
-
-### help bridge — ESP-NOW
-
-```text
+[help bridge — ESP-NOW, 53/158]
 bridge [on|off|ping]
 get bridge.delay
 get bridge.mac
-set bridge.key <32-hex>
-get/set:
-bridge.peer
-bridge.priority
-bridge.type
-```
 
-Размер с NUL: 126/158 байт.
+[help bridge.cfg — оба транспорта, 88/158]
+set bridge.key <32-hex>
+get/set bridge.peer
+get/set bridge.priority
+get/set bridge.type
+```
 
 `get/set tz.offset`: −12..+14 часов с шагом 0.25; `get` сохраняет точность
 четверти часа. Это только экранный offset, UTC и сетевые метки не меняются.
