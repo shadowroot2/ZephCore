@@ -1142,6 +1142,15 @@ Color TFT panels (T114, T096, Wireless Tracker) are wrapped as 1bpp displays for
 
 ### 8.2 Pages (Button UI)
 
+**Repeater and room server** (`ZEPHCORE_UI_SERVER`, `helpers/ui/ui_task.h`): Status, Radio, Backlight
+(boards with a frontlight supply), LEDs, Shutdown, and DFU on nRF52 and ESP32-S3 (a double press runs
+`start dfu`); a bridge adds Bridge and Bridge info after Radio. Everything a companion owns is not
+compiled in: the messages, feed and quick-reply code (and the `ui_state` they need), the SOS, tracking,
+NAV, off-grid, Bluetooth, WiFi and buzzer-mode pages and their key actions, the SOS hold gesture and the
+Doom easter egg. The button UI of these roles still reaches the mesh only through posted requests: 5 taps
+send a flood advert, the GPS tap and switch run `gps on|off`, the DFU page runs `start dfu`; all are
+applied on the main thread (`MESH_EVENT_UI_ACTION` in `server_main_common.cpp`).
+
 **Companion** (up to 17 pages): Messages, Public, Recent, Radio, Traffic,
 Bluetooth, WiFi (WiFi companion builds only), Advert, GPS, Tracking, SOS,
 Buzzer (if buzzer present), Backlight (e-paper frontlight boards),

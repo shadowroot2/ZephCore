@@ -53,7 +53,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
 
-#ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
+#if defined(CONFIG_ZEPHCORE_EASTER_EGG_DOOM) && !defined(ZEPHCORE_UI_SERVER)
 #include "doom_game.h"
 #endif
 #include <zephyr/drivers/gpio.h>
@@ -115,7 +115,7 @@ static bool splash_active;
 #define HEADLESS_GESTURE_ARM_WINDOW_MS 3000
 #if IS_ENABLED(CONFIG_ZEPHCORE_HEADLESS_SOS_ADVERT_GESTURE)
 #define ZEPHCORE_HEADLESS_ADVERT_GESTURE 1
-#else
+#elif !defined(ZEPHCORE_UI_SERVER)
 static uint32_t headless_sos_armed_until;
 #endif
 #endif
@@ -125,7 +125,7 @@ static struct k_work_delayable headless_single_action_work;
 #endif
 
 /* ========== Doom Easter Egg Activation ========== */
-#ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
+#if defined(CONFIG_ZEPHCORE_EASTER_EGG_DOOM) && !defined(ZEPHCORE_UI_SERVER)
 /*
  * Activation sequence: double-click + single-click INPUT_KEY_ENTER on page 0.
  * That's 3 presses total: press-press (double) then press (single).
@@ -181,9 +181,11 @@ static struct k_work_delayable render_work;
 static struct k_work_delayable splash_work;
 /* Deferred zero-hop advert — waits for possible double-press upgrade to flood */
 static struct k_work_delayable advert_defer_work;
+#ifndef ZEPHCORE_UI_SERVER
 /* Deferred feed step — a second press inside the window walks back. */
 static struct k_work_delayable feed_defer_work;
 #define FEED_DOUBLE_MS 500U
+#endif /* !ZEPHCORE_UI_SERVER */
 /* ZEPHCORE: GPS HOME press timing and the 5 s navigation repaint. */
 #define HOME_HOLD_MS 1000U
 /* Save confirm window runs from the hold trigger while the finger is still
@@ -200,6 +202,9 @@ static struct k_work_delayable feed_defer_work;
 	DT_PROP_OR(DT_COMPAT_GET_ANY_STATUS_OKAY(zephyr_input_longpress), long_delay_ms, 1000U)
 #define HOME_HOLD_DELAY_MS ((ENTER_FROM_HOLD) ? \
 	(HOME_SAVE_HOLD_MS - LONGPRESS_DELAY_MS) : HOME_HOLD_MS)
+#ifndef ZEPHCORE_UI_SERVER
+static bool nav_refresh_on;
+static struct k_work_delayable nav_refresh_work;
 /* T1000-E style SOS: tap arms a window, hold in the window starts SOS. */
 #define SOS_ARM_WINDOW_MS 3000U
 static uint32_t sos_arm_until;
@@ -207,17 +212,19 @@ static uint32_t sos_confirm_until; /* one-button SOS: second hold inside it send
 static uint32_t enter_press_at;
 static bool enter_captured;
 static bool home_press_active;
-static bool nav_refresh_on;
-static struct k_work_delayable nav_refresh_work;
 #if !ENTER_FROM_HOLD
 static struct k_work_delayable home_defer_work;
+#endif
 #endif
 
 static void schedule_render(void);
 static void schedule_render_auto(void);
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#ifndef ZEPHCORE_UI_SERVER
 static struct k_work_delayable home_hold_work;
+#endif
+#ifndef ZEPHCORE_UI_SERVER
 static void chat_list_next(void);
 static void chat_list_prev(void);
 
@@ -247,6 +254,7 @@ static void chat_close(void)
 	ui_request_render_now();
 }
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_COMPANION)
 /* The quick-reply picker over the open conversation: the non-empty presets
  * snapshotted into the state, "Отмена" always the last row. */
 static void qr_picker_open(void)
@@ -280,6 +288,7 @@ static void qr_picker_close(void)
 	get_state()->qr_open = false;
 	ui_request_render_now();
 }
+#endif
 
 /* Walk the picker rows with wrap; the last row is "Отмена". */
 static void qr_picker_step(int dir)
@@ -297,6 +306,7 @@ static void qr_picker_step(int dir)
 	ui_request_render_now();
 }
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_COMPANION)
 /* The hold takes the row: a preset goes out to the conversation, the
  * "Отмена" row just closes the picker. */
 static void qr_picker_select(void)
@@ -318,6 +328,7 @@ static void qr_picker_select(void)
 	buzzer_play(MELODY_ACK);
 #endif
 }
+#endif
 
 /* A hold on the feed is the choice of the highlighted conversation; inside
  * one it opens the quick-reply picker, and on the picker it takes the row. */
@@ -325,6 +336,7 @@ static void feed_hold(void)
 {
 	struct ui_state *s = get_state();
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_COMPANION)
 	if (s->qr_open) {
 		qr_picker_select();
 	} else if (s->chat_open) {
@@ -332,8 +344,15 @@ static void feed_hold(void)
 	} else {
 		chat_open_selected();
 	}
+#else
+	if (!s->chat_open) {
+		chat_open_selected();
+	}
+#endif
 }
 
+#endif /* !ZEPHCORE_UI_SERVER */
+#ifndef ZEPHCORE_UI_SERVER
 /* The first screen's SOS launch: 1 short + 1 long — the short arms a
  * window, the hold inside it starts the SOS. */
 static void sos_arm_launch(void)
@@ -391,8 +410,10 @@ static void home_defer_handler(struct k_work *work)
 	ui_request_render_now();
 }
 #endif
+#endif /* !ZEPHCORE_UI_SERVER */
 #endif
 
+#ifndef ZEPHCORE_UI_SERVER
 static void nav_refresh_work_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -418,8 +439,9 @@ void ui_home_refresh_set(bool on)
 		k_work_cancel_delayable(&nav_refresh_work);
 	}
 }
+#endif
 
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 /* Display-less boards (T1000-E, M3) keep their gesture map: none of the
  * GPS HOME press handling below is compiled for them. */
 static void action_home_key_short(void)
@@ -454,7 +476,7 @@ static void action_home_key_short(void)
 	ui_request_render_now();
 #endif
 }
-#endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
+#endif /* CONFIG_ZEPHCORE_UI_DISPLAY && !ZEPHCORE_UI_SERVER */
 
 static void action_flood_advert(unsigned int feedback_beeps);
 
@@ -476,7 +498,7 @@ static void headless_single_action_handler(struct k_work *work)
 	    ui_shutdown_in_progress()) {
 		return;
 	}
-#if !defined(ZEPHCORE_REPEATER)
+#if !defined(ZEPHCORE_UI_SERVER)
 	if (IS_ENABLED(CONFIG_ZEPHCORE_HEADLESS_SINGLE_TAP_TRACKING)) {
 		mesh_tracking_toggle();
 		return;
@@ -485,6 +507,7 @@ static void headless_single_action_handler(struct k_work *work)
 	action_flood_advert(1);
 }
 
+#ifndef ZEPHCORE_UI_SERVER
 static bool headless_single_action_claim_sos(void)
 {
 	atomic_val_t deadline = atomic_get(&headless_sos_deadline);
@@ -495,6 +518,7 @@ static bool headless_single_action_claim_sos(void)
 	headless_single_action_cancel();
 	return armed;
 }
+#endif
 #endif
 
 /* ========== Work Handlers ========== */
@@ -540,7 +564,7 @@ static void splash_work_handler(struct k_work *work)
 	}
 
 	/* Transition from splash to home page (first active page for this role) */
-#ifdef ZEPHCORE_REPEATER
+#ifdef ZEPHCORE_UI_SERVER
 	ui_pages_set(UI_PAGE_STATUS);
 #else
 	ui_pages_set(UI_PAGE_MESSAGES);
@@ -611,11 +635,13 @@ static void action_page_prev(void)
 }
 
 /* Forward declarations for page-enter dispatch */
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 static void action_sos(void);
 #endif
 static void action_gps_toggle(void);
+#ifndef ZEPHCORE_UI_SERVER
 static void action_buzzer_toggle(void);
+#endif /* !ZEPHCORE_UI_SERVER */
 static void action_leds_toggle(void);
 #if MC_DISPLAY_HAS_BACKLIGHT
 static void action_backlight_toggle(void);
@@ -624,14 +650,18 @@ static void action_backlight_toggle(void);
 static void action_bridge_toggle(void);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#ifndef ZEPHCORE_UI_SERVER
 static void action_ble_toggle(void);
+#endif /* !ZEPHCORE_UI_SERVER */
 static void action_enter_dfu(void);
 #endif
+#ifndef ZEPHCORE_UI_SERVER
 #ifdef CONFIG_ZEPHCORE_COMPANION_WIFI
 static void action_wifi_toggle(void);
 #endif
+#endif /* !ZEPHCORE_UI_SERVER */
 
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 /* Walk the conversation list, round and round. */
 static void chat_list_next(void)
 {
@@ -691,8 +721,9 @@ static void feed_page_next(void)
 	}
 	ui_request_render_now();
 }
-#endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
+#endif /* CONFIG_ZEPHCORE_UI_DISPLAY && !ZEPHCORE_UI_SERVER */
 
+#ifndef ZEPHCORE_UI_SERVER
 static void feed_defer_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -711,6 +742,7 @@ static void feed_defer_handler(struct k_work *work)
 	}
 #endif
 }
+#endif /* !ZEPHCORE_UI_SERVER */
 
 static void action_page_enter(void)
 {
@@ -720,6 +752,7 @@ static void action_page_enter(void)
 	LOG_DBG("ENTER on page %d", page);
 
 	switch (page) {
+#ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_BLUETOOTH:
 		/* Toggle BLE on/off */
 		action_ble_toggle();
@@ -730,6 +763,7 @@ static void action_page_enter(void)
 		action_wifi_toggle();
 		break;
 #endif
+#endif /* !ZEPHCORE_UI_SERVER */
 
 	case UI_PAGE_ADVERT:
 		/* Single press: defer 500ms then send zero-hop.
@@ -744,24 +778,25 @@ static void action_page_enter(void)
 		}
 		break;
 
+#ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_TRACKING:
-#if !defined(ZEPHCORE_REPEATER)
 		mesh_tracking_toggle();
-#endif
 		schedule_render();
 		break;
 
 	case UI_PAGE_SOS:
 		action_sos();
 		break;
+#endif
 
 	case UI_PAGE_GPS:
 		/* Toggle GPS (same as the KEY_C tap action) */
 		action_gps_toggle();
 		break;
 
+#ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_MESSAGES:
-#ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
+#if defined(CONFIG_ZEPHCORE_EASTER_EGG_DOOM) && !defined(ZEPHCORE_UI_SERVER)
 		/* Doom activation: 3 presses — double-click + single-click. */
 		{
 			uint32_t now_doom = k_uptime_get_32();
@@ -836,11 +871,14 @@ static void action_page_enter(void)
 					  K_MSEC(FEED_DOUBLE_MS));
 		}
 		break;
+#endif /* !ZEPHCORE_UI_SERVER */
 
+#ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_BUZZER:
 		/* Cycle notification mode (same as the KEY_D tap action) */
 		action_buzzer_toggle();
 		break;
+#endif /* !ZEPHCORE_UI_SERVER */
 
 #if MC_DISPLAY_HAS_BACKLIGHT
 	case UI_PAGE_BACKLIGHT:
@@ -860,6 +898,7 @@ static void action_page_enter(void)
 		break;
 #endif
 
+#ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_OFFGRID: {
 		/* Double-press confirmation (CONFIRM_WINDOW_MS window) */
 		struct ui_state *st_og = get_state();
@@ -880,6 +919,7 @@ static void action_page_enter(void)
 		schedule_render();
 		break;
 	}
+#endif
 
 	case UI_PAGE_DFU: {
 		/* Double-press confirmation (CONFIRM_WINDOW_MS window) */
@@ -936,7 +976,7 @@ static void action_flood_advert(unsigned int feedback_beeps)
 	schedule_render();
 }
 
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 static void action_sos(void)
 {
 	if (mesh_sos_cancel_if_active()) {
@@ -955,6 +995,7 @@ static void action_sos(void)
 }
 #endif
 
+#ifndef ZEPHCORE_UI_SERVER
 /* Cycles sound -> vibrate -> silent -> sound. Boards with no motor skip the
  * middle step, so they keep the plain on/off toggle they always had. */
 static void action_buzzer_toggle(void)
@@ -983,6 +1024,7 @@ static void action_buzzer_toggle(void)
 #endif
 	schedule_render();
 }
+#endif /* !ZEPHCORE_UI_SERVER */
 
 static void action_leds_toggle(void)
 {
@@ -1038,6 +1080,7 @@ static void action_gps_toggle(void)
 #endif
 }
 
+#ifndef ZEPHCORE_UI_SERVER
 #ifdef CONFIG_ZEPHCORE_COMPANION_WIFI
 static void action_wifi_toggle(void)
 {
@@ -1047,6 +1090,7 @@ static void action_wifi_toggle(void)
 	mesh_wifi_set_enabled_and_restart(enabled);
 }
 #endif
+#endif /* !ZEPHCORE_UI_SERVER */
 
 static void play_dfu_enter_melody(void)
 {
@@ -1060,6 +1104,7 @@ static void play_dfu_enter_melody(void)
 }
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#ifndef ZEPHCORE_UI_SERVER
 static void action_ble_toggle(void)
 {
 	struct ui_state *s = get_state();
@@ -1070,6 +1115,7 @@ static void action_ble_toggle(void)
 	mesh_ble_set_enabled(now_enabled);
 	schedule_render();
 }
+#endif /* !ZEPHCORE_UI_SERVER */
 
 static void action_enter_dfu(void)
 {
@@ -1192,7 +1238,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 	}
 #endif
 
-#ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
+#if defined(CONFIG_ZEPHCORE_EASTER_EGG_DOOM) && !defined(ZEPHCORE_UI_SERVER)
 	/* When Doom is running, intercept ALL input (presses AND releases) */
 	if (doom_game_is_running()) {
 		/* Double-click ENTER to exit: detect two presses within 500ms */
@@ -1238,7 +1284,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 
 	/* Only handle key press events (value=1), not releases (value=0) */
 	if (!evt->value) {
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 		/* ZEPHCORE: GPS HOME measures the press — short toggles
 		 * navigation, a hold of HOME_HOLD_MS arms the save confirm.
 		 * The first page reuses the measure for the SOS launch: the
@@ -1296,7 +1342,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 		mc_display_epd_full_reset();
 
-#ifdef ZEPHCORE_REPEATER
+#ifdef ZEPHCORE_UI_SERVER
 		ui_pages_set(UI_PAGE_STATUS);
 #else
 		ui_pages_set(UI_PAGE_MESSAGES);
@@ -1323,15 +1369,17 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 	case INPUT_KEY_1: {
 #if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #if defined(ZEPHCORE_HEADLESS_ADVERT_GESTURE)
+#ifndef ZEPHCORE_UI_SERVER
 		if (mesh_sos_cancel_if_active()) {
 			headless_single_action_cancel();
 			break;
 		}
+#endif
 		uint32_t deadline = k_uptime_get_32() + HEADLESS_GESTURE_ARM_WINDOW_MS;
 		atomic_set(&headless_sos_deadline, deadline ? deadline : 1);
 		k_work_reschedule(&headless_single_action_work,
 			K_MSEC(HEADLESS_GESTURE_ARM_WINDOW_MS));
-#else
+#elif !defined(ZEPHCORE_UI_SERVER)
 		headless_sos_armed_until = k_uptime_get_32() + HEADLESS_GESTURE_ARM_WINDOW_MS;
 #endif
 #else
@@ -1340,6 +1388,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		 * picker it steps the rows.  Everywhere else it is the
 		 * window; on two-button boards KEY_1 comes from the page
 		 * key and stays a window flip. */
+#ifndef ZEPHCORE_UI_SERVER
 		if (ENTER_FROM_HOLD && ui_pages_current() == UI_PAGE_PUBLIC &&
 		    get_state()->chat_open) {
 			if (get_state()->qr_open) {
@@ -1349,6 +1398,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 			}
 			break;
 		}
+#endif /* !ZEPHCORE_UI_SERVER */
 		action_page_next();
 #endif
 		break;
@@ -1359,10 +1409,12 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		action_leds_toggle();
 		break;
 
+#ifndef ZEPHCORE_UI_SERVER
 	case INPUT_KEY_D:
 		/* Cycle notification mode; no-op where UI_BUZZER=n */
 		action_buzzer_toggle();
 		break;
+#endif /* !ZEPHCORE_UI_SERVER */
 
 	case INPUT_KEY_C:
 		/* Toggle GPS */
@@ -1374,7 +1426,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		break;
 
 	case INPUT_KEY_H:
-#if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_REPEATER)
+#if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 		if (IS_ENABLED(CONFIG_ZEPHCORE_HEADLESS_SINGLE_TAP_TRACKING)) {
 			action_flood_advert(2);
 		} else {
@@ -1386,7 +1438,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 	/* ===== Longpress output ===== */
 	case INPUT_KEY_POWER:
 	case INPUT_KEY_F:
-#if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+#if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 #if defined(ZEPHCORE_HEADLESS_ADVERT_GESTURE)
 		if (headless_single_action_claim_sos()) {
 			mesh_send_sos();
@@ -1418,15 +1470,18 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 
 	case INPUT_KEY_LEFT:
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+#ifndef ZEPHCORE_UI_SERVER
 		/* 2 taps of the one button: cycle the waypoints on the NAV page. */
 		if (ENTER_FROM_HOLD && ui_pages_current() == UI_PAGE_GPS_HOME) {
 			mesh_wp_cycle();
 			break;
 		}
+#endif
 		/* 2 taps of the one button on the feed: step the list of
 		 * conversations or the picker rows back up — "Отмена" is
 		 * the way out of those — and inside a conversation go back
 		 * to the list. */
+#ifndef ZEPHCORE_UI_SERVER
 		if (ENTER_FROM_HOLD && ui_pages_current() == UI_PAGE_PUBLIC) {
 			if (get_state()->qr_open) {
 				qr_picker_step(-1);
@@ -1437,12 +1492,13 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 			}
 			break;
 		}
+#endif /* !ZEPHCORE_UI_SERVER */
 #endif
 		action_page_prev();
 		break;
 
 	case INPUT_KEY_ENTER:
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 		if (ui_pages_current() == UI_PAGE_GPS_HOME) {
 			/* The hold threshold fires while the key is still down. */
 			home_press_active = true;
@@ -1522,13 +1578,17 @@ int ui_init(void)
 	k_work_init_delayable(&render_work, render_work_handler);
 	k_work_init_delayable(&splash_work, splash_work_handler);
 	k_work_init_delayable(&advert_defer_work, advert_defer_handler);
+#ifndef ZEPHCORE_UI_SERVER
 	k_work_init_delayable(&feed_defer_work, feed_defer_handler);
+#endif /* !ZEPHCORE_UI_SERVER */
+#ifndef ZEPHCORE_UI_SERVER
 	k_work_init_delayable(&nav_refresh_work, nav_refresh_work_handler);
+#endif
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#ifndef ZEPHCORE_UI_SERVER
 #if !ENTER_FROM_HOLD
 	k_work_init_delayable(&home_defer_work, home_defer_handler);
 #endif
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	k_work_init_delayable(&home_hold_work, home_hold_handler);
 #endif
 #endif
@@ -1592,7 +1652,7 @@ int ui_init(void)
 static void ui_feed_add(const char *chat_name, uint8_t kind, const char *text,
 			uint32_t ts, bool own)
 {
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 	struct ui_state *s = get_state();
 	struct ui_chat *sel = NULL;
 	bool in_feed = ui_pages_current() == UI_PAGE_PUBLIC && s->chat_open;
@@ -1646,7 +1706,7 @@ static void ui_feed_add(const char *chat_name, uint8_t kind, const char *text,
 
 void ui_seed_chat(const char *name, uint8_t kind)
 {
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 	if (name == NULL || name[0] == '\0') {
 		return;
 	}
@@ -1684,7 +1744,7 @@ void ui_push_own_msg(const char *chat_name, bool is_group, const char *text,
 	 * it like any other, but it is not news to its reader — no buzz,
 	 * no queue count.  The conversation is open already, so the kind
 	 * only fills in if the chat were somehow missing. */
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 	ui_feed_add(chat_name, is_group ? UI_CHAT_KIND_GROUP
 					: UI_CHAT_KIND_DIRECT, text, ts, true);
 #else
@@ -1695,7 +1755,7 @@ void ui_push_own_msg(const char *chat_name, bool is_group, const char *text,
 void ui_own_msg_mark(const char *chat_name, uint32_t ts, uint8_t mark,
 		     uint8_t heard)
 {
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 	struct ui_state *s = get_state();
 	struct ui_chat *c = ui_chat_find(&s->chats, chat_name);
 
@@ -1789,7 +1849,7 @@ void ui_notify(enum ui_event event)
 	/* Wake display on non-message notifications (app connect/disconnect etc).
 	 * Message notifications use buzzer + LED flash instead of waking the display. */
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
-#ifndef ZEPHCORE_REPEATER
+#ifndef ZEPHCORE_UI_SERVER
 	if (!is_msg_event) {
 		mc_display_on();
 		schedule_render();
@@ -2214,6 +2274,7 @@ void ui_set_bridge_metrics(uint8_t priority, uint32_t forwarded, uint32_t skippe
 	schedule_render();
 }
 
+#ifndef ZEPHCORE_UI_SERVER
 void ui_set_offgrid_mode(bool enabled)
 {
 	struct ui_state *s = get_state();
@@ -2224,6 +2285,7 @@ void ui_set_offgrid_mode(bool enabled)
 		schedule_render_auto();
 	}
 }
+#endif /* !ZEPHCORE_UI_SERVER */
 
 /* Schedule a redraw for an automatic (non-interactive) state update, e.g. a
  * live radio value changing. Skips EPD panels, which only repaint on real

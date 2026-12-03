@@ -163,7 +163,7 @@ static uint32_t activity_last_sample_ms;
  * Companion: full page set matching Arduino UI.
  * Navigation walks this array instead of the raw enum. */
 
-#ifdef ZEPHCORE_REPEATER
+#ifdef ZEPHCORE_UI_SERVER
 static const enum ui_page active_pages[] = {
 	UI_PAGE_STATUS,
 	UI_PAGE_RADIO,
@@ -171,16 +171,14 @@ static const enum ui_page active_pages[] = {
 	UI_PAGE_BRIDGE,
 	UI_PAGE_BRIDGE_INFO,
 #endif
-#if defined(CONFIG_ZEPHCORE_UI_BUZZER)
-	UI_PAGE_BUZZER,
-#endif
-#if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 #if MC_DISPLAY_HAS_BACKLIGHT
 	UI_PAGE_BACKLIGHT,
 #endif
 	UI_PAGE_LEDS,
-#endif
 	UI_PAGE_SHUTDOWN,
+#if UI_UPDATE_AVAILABLE
+	UI_PAGE_DFU,
+#endif
 };
 #else
 static const enum ui_page active_pages[] = {
@@ -522,11 +520,13 @@ static uint16_t link_badge_color(void)
 }
 #endif
 
+#ifndef ZEPHCORE_UI_SERVER
 /* True when BLE itself has a client (not just some transport). */
 static bool ble_link_up(void)
 {
 	return (state.link_transports & UI_LINK_BLE) != 0;
 }
+#endif /* !ZEPHCORE_UI_SERVER */
 
 #if MC_DISPLAY_COLOR_PANEL
 static uint8_t clamp_activity_delta(uint32_t delta)
@@ -634,30 +634,44 @@ static void draw_activity_graph(int x, int y, int w, int h)
 static const char *tiny_page_title(enum ui_page p)
 {
 	switch (p) {
+#ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_MESSAGES:  return "MESSAGES";
 	case UI_PAGE_PUBLIC:    return "PUBLIC";
 	case UI_PAGE_RECENT:    return "RECENT";
+#endif /* !ZEPHCORE_UI_SERVER */
 	case UI_PAGE_RADIO:     return "RADIO";
 	case UI_PAGE_TRAFFIC:   return "TRAFFIC";
+#ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_BLUETOOTH: return "BLUETOOTH";
 	case UI_PAGE_WIFI:      return "WIFI";
+#endif /* !ZEPHCORE_UI_SERVER */
 	case UI_PAGE_ADVERT:    return "ADVERT";
 #if ZEPHCORE_HAS_GPS
 	case UI_PAGE_GPS:       return "GPS";
+#ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_TRACKING:  return "TRACKING";
 #endif
+#endif
+#ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_SOS:       return "SOS";
 #if ZEPHCORE_HAS_GPS
 	case UI_PAGE_GPS_HOME:  return "NAV";
 #endif
+#endif
+#ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_BUZZER:    return "BUZZER";
+#endif /* !ZEPHCORE_UI_SERVER */
 	case UI_PAGE_BACKLIGHT: return "BACKLIGHT";
 	case UI_PAGE_LEDS:      return "LEDS";
 	case UI_PAGE_SENSORS:   return "SENSORS";
+#ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_OFFGRID:   return "OFFGRID";
+#endif /* !ZEPHCORE_UI_SERVER */
 	case UI_PAGE_DFU:       return "DFU";
+#if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 	case UI_PAGE_BRIDGE:    return "BRIDGE";
 	case UI_PAGE_BRIDGE_INFO:return "BRG INFO";
+#endif /* CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE */
 	case UI_PAGE_SHUTDOWN:  return "SHUTDOWN";
 	case UI_PAGE_STATUS:    return "STATUS";
 	default:                return "";
@@ -685,6 +699,7 @@ static void render_tiny_title(void)
  * or, on an RGB565 panel, render_<page>_color(), which is compiled only when
  * a `tft` node exists (MC_DISPLAY_COLOR_PANEL).
  */
+#ifndef ZEPHCORE_UI_SERVER
 static void render_messages_mono(void)
 {
 	/* 3 centered rows: msg count, link status, offgrid status */
@@ -1061,6 +1076,8 @@ static void render_recent(void)
 	}
 }
 
+#endif /* !ZEPHCORE_UI_SERVER */
+
 static void render_radio_mono(void)
 {
 	char buf[32];
@@ -1276,6 +1293,7 @@ static void render_traffic(void)
 	render_traffic_mono();
 }
 
+#ifndef ZEPHCORE_UI_SERVER
 static void render_bluetooth_mono(void)
 {
 	if (!state.ble_enabled) {
@@ -1414,6 +1432,7 @@ static void render_wifi(void)
 	render_wifi_mono();
 }
 #endif /* CONFIG_ZEPHCORE_COMPANION_WIFI */
+#endif /* !ZEPHCORE_UI_SERVER */
 
 static void render_advert_mono(void)
 {
@@ -1473,6 +1492,7 @@ static void render_advert(void)
 }
 
 /* ZEPHCORE: safety and periodic location pages. */
+#ifndef ZEPHCORE_UI_SERVER
 static void render_sos_mono(void)
 {
 	uint32_t now = k_uptime_get_32();
@@ -1523,7 +1543,9 @@ static void render_sos(void)
 	render_sos_mono();
 }
 
+#endif /* !ZEPHCORE_UI_SERVER */
 #if ZEPHCORE_HAS_GPS
+#ifndef ZEPHCORE_UI_SERVER
 static void render_tracking_mono(void)
 {
 	char buf[32];
@@ -1582,6 +1604,8 @@ static void render_tracking(void)
 #endif
 	render_tracking_mono();
 }
+#endif /* !ZEPHCORE_UI_SERVER */
+
 
 /* Format seconds into compact time string: "3m20s", "1h05m", "12s" */
 static void fmt_duration(char *buf, size_t len, uint32_t secs)
@@ -1748,6 +1772,7 @@ static void render_gps(void)
 
 #endif
 
+#ifndef ZEPHCORE_UI_SERVER
 static void render_buzzer(void)
 {
 	char buf[24];
@@ -1763,6 +1788,7 @@ static void render_buzzer(void)
 	snprintf(buf, sizeof(buf), "Press for %s", zephcore_buzzer_mode_name(next));
 	draw_centered(y + 8, buf);
 }
+#endif /* !ZEPHCORE_UI_SERVER */
 
 #if MC_DISPLAY_HAS_BACKLIGHT
 /* The backlight window as the screens name it: "Backlight: 5s" or
@@ -1867,6 +1893,7 @@ static void render_leds(void)
 	render_leds_mono();
 }
 
+#if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 /* ZEPHCORE: repeater bridge status pages. */
 static const char *bridge_status_short(void)
 {
@@ -1967,7 +1994,9 @@ static void render_bridge_info(void)
 	snprintf(buf, sizeof(buf), "Skipped: %u", state.bridge_skipped);
 	mc_display_text(0, y, buf, false);
 }
+#endif /* CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE */
 
+#ifndef ZEPHCORE_UI_SERVER
 #if ZEPHCORE_HAS_GPS
 static void render_gps_home(void)
 {
@@ -2087,6 +2116,7 @@ static void render_gps_home(void)
 }
 
 #endif
+#endif /* !ZEPHCORE_UI_SERVER */
 
 static void render_sensors(void)
 {
@@ -2152,6 +2182,7 @@ static void render_sensors(void)
 	}
 }
 
+#ifndef ZEPHCORE_UI_SERVER
 static void render_offgrid_mono(void)
 {
 	char buf[24];
@@ -2217,6 +2248,7 @@ static void render_offgrid(void)
 #endif
 	render_offgrid_mono();
 }
+#endif /* !ZEPHCORE_UI_SERVER */
 
 static void render_dfu_mono(void)
 {
@@ -2418,34 +2450,48 @@ static void render_status(void)
 typedef void (*page_render_fn)(void);
 
 static const page_render_fn renderers[] = {
+#ifndef ZEPHCORE_UI_SERVER
 	[UI_PAGE_MESSAGES]  = render_messages,
 	[UI_PAGE_PUBLIC]    = render_public,
 	[UI_PAGE_RECENT]    = render_recent,
+#endif /* !ZEPHCORE_UI_SERVER */
 	[UI_PAGE_RADIO]     = render_radio,
 	[UI_PAGE_TRAFFIC]   = render_traffic,
+#ifndef ZEPHCORE_UI_SERVER
 	[UI_PAGE_BLUETOOTH] = render_bluetooth,
 #ifdef CONFIG_ZEPHCORE_COMPANION_WIFI
 	[UI_PAGE_WIFI]      = render_wifi,
 #endif
+#endif /* !ZEPHCORE_UI_SERVER */
 	[UI_PAGE_ADVERT]    = render_advert,
 #if ZEPHCORE_HAS_GPS
 	[UI_PAGE_GPS]       = render_gps,
+#ifndef ZEPHCORE_UI_SERVER
 	[UI_PAGE_TRACKING]  = render_tracking,
 #endif
+#endif
+#ifndef ZEPHCORE_UI_SERVER
 	[UI_PAGE_SOS]       = render_sos,
 #if ZEPHCORE_HAS_GPS
 	[UI_PAGE_GPS_HOME]  = render_gps_home,
 #endif
+#endif
+#ifndef ZEPHCORE_UI_SERVER
 	[UI_PAGE_BUZZER]    = render_buzzer,
+#endif /* !ZEPHCORE_UI_SERVER */
 #if MC_DISPLAY_HAS_BACKLIGHT
 	[UI_PAGE_BACKLIGHT] = render_backlight,
 #endif
 	[UI_PAGE_LEDS]      = render_leds,
 	[UI_PAGE_SENSORS]   = render_sensors,
+#ifndef ZEPHCORE_UI_SERVER
 	[UI_PAGE_OFFGRID]   = render_offgrid,
+#endif /* !ZEPHCORE_UI_SERVER */
 	[UI_PAGE_DFU]       = render_dfu,
+#if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 	[UI_PAGE_BRIDGE]    = render_bridge,
 	[UI_PAGE_BRIDGE_INFO] = render_bridge_info,
+#endif /* CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE */
 	[UI_PAGE_SHUTDOWN]  = render_shutdown,
 	[UI_PAGE_STATUS]    = render_status,
 };
@@ -2544,10 +2590,12 @@ void ui_pages_next(void)
 		current_page_idx = 0;
 	}
 	state.current_page = active_pages[current_page_idx];
+#ifndef ZEPHCORE_UI_SERVER
 	if (state.current_page != UI_PAGE_GPS_HOME) {
 		state.home_save_confirm = 0;
 	}
 	ui_home_refresh_set(state.current_page == UI_PAGE_GPS_HOME || state.nav_active);
+#endif
 }
 
 void ui_pages_prev(void)
@@ -2559,10 +2607,12 @@ void ui_pages_prev(void)
 		current_page_idx = ACTIVE_PAGE_COUNT - 1;
 	}
 	state.current_page = active_pages[current_page_idx];
+#ifndef ZEPHCORE_UI_SERVER
 	if (state.current_page != UI_PAGE_GPS_HOME) {
 		state.home_save_confirm = 0;
 	}
 	ui_home_refresh_set(state.current_page == UI_PAGE_GPS_HOME || state.nav_active);
+#endif
 }
 
 void ui_pages_set(enum ui_page page)
@@ -2573,10 +2623,12 @@ void ui_pages_set(enum ui_page page)
 		if (active_pages[i] == page) {
 			current_page_idx = i;
 			state.current_page = page;
+#ifndef ZEPHCORE_UI_SERVER
 			if (page != UI_PAGE_GPS_HOME) {
 				state.home_save_confirm = 0;
 			}
 			ui_home_refresh_set(page == UI_PAGE_GPS_HOME || state.nav_active);
+#endif
 			return;
 		}
 	}
@@ -2604,6 +2656,7 @@ void ui_pages_advert_sent(bool flood)
 	state.advert_was_flood = flood;
 }
 
+#ifndef ZEPHCORE_UI_SERVER
 void ui_pages_sos_waiting(void)
 {
 	state.sos_waiting_fix = true;
@@ -2661,3 +2714,4 @@ void ui_pages_set_home_wrong_way(bool active)
 	state.home_wrong_way_until = active ? k_uptime_get_32() + 3000U : 0;
 	ui_request_render();
 }
+#endif /* !ZEPHCORE_UI_SERVER */

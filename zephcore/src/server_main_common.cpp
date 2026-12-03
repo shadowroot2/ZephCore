@@ -97,7 +97,8 @@ static const struct gpio_dt_spec led1 = GPIO_DT_SPEC_GET(LED1_NODE, gpios);
 #define MESH_EVENT_INIT_ADVERT   BIT(MESH_EVENT_ROLE_BASE)      /* Deferred boot advert — send on main thread */
 #define MESH_EVENT_WAKE          BIT(MESH_EVENT_ROLE_BASE + 1)  /* Off-main state set; run loop() promptly */
 #define MESH_EVENT_BRIDGE_UI     BIT(MESH_EVENT_ROLE_BASE + 2)
-#define MESH_EVENT_ALL           (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | MESH_EVENT_CLI_RX | MESH_EVENT_MAINTENANCE | MESH_EVENT_GPS_ACTION | MESH_EVENT_TX_DRAIN | MESH_EVENT_INIT_ADVERT | MESH_EVENT_WAKE | MESH_EVENT_BRIDGE_UI)
+#define MESH_EVENT_UI_ACTION     BIT(MESH_EVENT_ROLE_BASE + 3)  /* Button action, run on the main thread */
+#define MESH_EVENT_ALL           (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | MESH_EVENT_CLI_RX | MESH_EVENT_MAINTENANCE | MESH_EVENT_GPS_ACTION | MESH_EVENT_TX_DRAIN | MESH_EVENT_INIT_ADVERT | MESH_EVENT_WAKE | MESH_EVENT_BRIDGE_UI | MESH_EVENT_UI_ACTION)
 
 /* Maintenance is deadline-driven: after every pass a one-shot is armed for the
  * mesh's soonest deadline. MAINTENANCE_BACKSTOP_MS caps the wait,
@@ -571,6 +572,41 @@ extern "C" void mesh_set_leds_disabled(bool disabled)
 	}
 }
 
+/* Button actions: the UI thread only records the request; mesh and GPS state
+ * change on the main thread (MESH_EVENT_UI_ACTION in the event loop). */
+#define UI_ACTION_FLOOD_ADVERT  BIT(0)
+#define UI_ACTION_ZEROHOP_ADVERT BIT(1)
+#define UI_ACTION_GPS_ON        BIT(2)
+#define UI_ACTION_GPS_OFF       BIT(3)
+#define UI_ACTION_DFU           BIT(4)
+static atomic_t pending_ui_actions;
+
+static void post_ui_action(atomic_val_t action)
+{
+	atomic_or(&pending_ui_actions, action);
+	k_event_post(&mesh_events, MESH_EVENT_UI_ACTION);
+}
+
+extern "C" void mesh_send_flood_advert(void)
+{
+	post_ui_action(UI_ACTION_FLOOD_ADVERT);
+}
+
+extern "C" void mesh_send_zerohop_advert(void)
+{
+	post_ui_action(UI_ACTION_ZEROHOP_ADVERT);
+}
+
+extern "C" void mesh_reboot_to_dfu(void)
+{
+	post_ui_action(UI_ACTION_DFU);
+}
+
+extern "C" void mesh_gps_set_enabled(bool enable)
+{
+	post_ui_action(enable ? UI_ACTION_GPS_ON : UI_ACTION_GPS_OFF);
+}
+
 static void refresh_ui_radio_state(void)
 {
 	if (!server_role) {
@@ -632,6 +668,34 @@ static void server_event_loop(void)
 		if (server_role && (events & MESH_EVENT_INIT_ADVERT)) {
 			LOG_INF("Sending deferred initial advertisement");
 			server_role->callbacks->sendSelfAdvertisement(500, true);
+		}
+
+		if (server_role && (events & MESH_EVENT_UI_ACTION)) {
+			const atomic_val_t actions = atomic_set(&pending_ui_actions, 0);
+			char reply[64];
+
+			if (actions & UI_ACTION_FLOOD_ADVERT) {
+				server_role->callbacks->sendSelfAdvertisement(500, true);
+			}
+			if (actions & UI_ACTION_ZEROHOP_ADVERT) {
+				server_role->callbacks->sendSelfAdvertisement(500, false);
+			}
+			if (actions & UI_ACTION_DFU) {
+				char dfu[] = "start dfu";
+
+				server_role->handle_command(dfu, reply);
+			}
+#if ZEPHCORE_HAS_GPS
+			char gps_on[] = "gps on";
+			char gps_off[] = "gps off";
+
+			if (actions & UI_ACTION_GPS_ON) {
+				server_role->handle_command(gps_on, reply);
+			}
+			if (actions & UI_ACTION_GPS_OFF) {
+				server_role->handle_command(gps_off, reply);
+			}
+#endif
 		}
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)

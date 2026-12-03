@@ -19,9 +19,21 @@
 extern "C" {
 #endif
 
-/* Update entry: nRF bootloader DFU, or the ESP32 BLE OTA window. */
+/* The server roles (repeater, room server) show the status pages only: no
+ * message feed, groups or companion screens. */
+#if defined(ZEPHCORE_REPEATER) || defined(ZEPHCORE_ROOM_SERVER)
+#define ZEPHCORE_UI_SERVER 1
+#endif
+
+/* Update entry: nRF bootloader DFU, or the ESP32 BLE OTA window. Repeaters and
+ * room servers with a display get the DFU page on the chips where "start dfu" exists (nRF52, ESP32-S3). */
 #if defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
     defined(CONFIG_SOC_FAMILY_NORDIC_NRF) && defined(CONFIG_ZEPHCORE_CLI_DFU)
+#define UI_UPDATE_DFU 1
+#define UI_DFU_ACTION_LABEL "Enter DFU Mode"
+#define UI_UPDATE_AVAILABLE 1
+#elif defined(ZEPHCORE_UI_SERVER) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
+    (defined(CONFIG_SOC_SERIES_NRF52) || defined(CONFIG_SOC_SERIES_ESP32S3))
 #define UI_UPDATE_DFU 1
 #define UI_DFU_ACTION_LABEL "Enter DFU Mode"
 #define UI_UPDATE_AVAILABLE 1

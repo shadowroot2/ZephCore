@@ -64,6 +64,27 @@ on with `set autoshutdown on` (2800 mV there) or `set autoshutdown <mV>`; `off` 
 voltage, temperature and uptime to `messages.group`, like the companion's notice without a
 position, and powers off as soon as it is on the air. A node that saved its choice keeps it.
 
+## Repeaters and room servers: no companion screens
+
+A room server with a display showed the companion's pages (messages, the group feed, SOS,
+tracking, navigation); it now shows the same status pages as a repeater. The quick-reply picker
+is built for companions only. SOS, tracking, `wp`, `nav` and `geo` were already companion-only in
+the CLI; the button UI of a repeater or room server no longer carries them either: the SOS hold
+gesture (arm and hold, one-button confirm, headless), the NAV and waypoint presses and the
+tracking toggle are built for companions only. A hold on the power key of a headless repeater now
+only shuts down. The message feed, the quick-reply picker and the messages, SOS, tracking, NAV and
+off-grid, Bluetooth and WiFi pages, the buzzer-mode page and key, and the Doom easter egg are no longer compiled into repeaters and room servers; repeaters and room servers with a
+display now have the LEDS page and, where the board has a backlight supply, the BACKLIGHT page, as on a companion (RAK4631 repeater: about
+30 KB smaller).
+
+## Repeater and room server buttons send adverts and switch the GPS
+
+On a repeater or room server the button gestures that did nothing now work: 5 taps send a flood
+advert, the GPS tap and the GPS hardware switch run `gps on` / `gps off` (saved in the prefs,
+as from the CLI), and the headless single-tap gesture sends an advert. Repeaters and room servers with a display on nRF52 and ESP32-S3 also get the
+DFU page (press twice to confirm), which does what `start dfu` does. The request is queued
+from the UI thread and runs on the main thread.
+
 ## Timezone defaults to UTC+5
 
 A node with no saved timezone starts at `tz.offset` 5 (it was 0, UTC). A saved choice, `0`

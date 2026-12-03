@@ -76,9 +76,10 @@
 - После RADIO размещена страница BRIDGE: включение/выключение, состояние, собственный адрес `MC:` и партнёр `PR:`.
 - Для компактного экрана статусы сокращены: `conn`, `wait`, `nopr`, `tout`, `err`, `off`.
 - Следующая страница — `BRG INFO`: приоритет, диапазон задержки, `Forwarded` и `Skipped`.
-- Добавлен экран Buzzer при наличии оборудования и экран LEDs для bridge.
-- Текущий порядок button UI bridge: статус → RADIO → BRIDGE → BRG INFO → BUZZER (если есть) → LEDS → выключение.
-- Обычный repeater не получает страницы и транспорт bridge. Его button UI: статус → RADIO → BUZZER (если есть) → выключение.
+- Repeater, room server и bridge получают экраны LEDS и BACKLIGHT; BACKLIGHT только на плате с экраном и собственным питанием подсветки (`disp_pwr_enable`).
+- Порядок button UI bridge: статус → RADIO → BRIDGE → BRG INFO → BACKLIGHT (если есть) → LEDS → выключение.
+- На repeater и room server 5 нажатий отправляют flood advert, тап GPS и аппаратный переключатель GPS выполняют `gps on` / `gps off`; запрос ставится в очередь из потока UI и выполняется в основном потоке.
+- Обычный repeater и room server не получают страницы и транспорт bridge. Их button UI: статус → RADIO → BACKLIGHT (если есть) → LEDS → выключение → DFU (nRF52 и ESP32-S3; два нажатия подтверждают, действие как у `start dfu`).
 - Порядок страниц companion: MSG → TRACKING → NAV (при GPS) → SOS → GPS → BUZZER (если есть) → LEDS → ADVERT → RECENT → RADIO → TRAFFIC → BLE → WiFi (если есть) → OFFGRID → Power off → Enter DFU (если есть). Экран SENSORS (батарея и env-сенсоры) убран из навигации.
 - Счётчики обновляются при обслуживании состояния UI, не обязательно синхронно с физической пересылкой каждого пакета.
 

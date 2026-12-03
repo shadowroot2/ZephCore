@@ -14,7 +14,9 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#include <helpers/ui/ui_task.h>
+
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 /* The conversation list, its feed and the emoji map are display-only: a
  * headless board has no screen to draw them and no RAM to carry them. */
 #include <helpers/ui/UiFeed.h>
@@ -81,7 +83,7 @@ struct ui_state {
 	} recent[4];
 	uint8_t  recent_count;
 
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 	/* PUBLIC feed: last incoming messages, newest first. Written from the
 	 * mesh thread, read by the UI task; see ui_chat_push() for the
 	 * publication order that makes that safe. A headless board has no
