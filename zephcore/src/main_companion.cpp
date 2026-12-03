@@ -4526,9 +4526,27 @@ static void geo_format_local(char *buf, size_t len, uint32_t epoch)
 
 #endif
 
-/* Geofence CLI (ADR 0011). geo save is local/app only — the remote allowlist
- * keeps it out; set geo.point is the remote coordinate path. */
+/* Geofence CLI (ADR 0011). A bare set geo.center takes the point from the GPS
+ * and is local/app only — the remote allowlist keeps it out; set geo.center
+ * <lat>,<lon> is the remote coordinate path. */
 #if ZEPHCORE_HAS_GPS
+static bool geo_save_cli(char *reply, const char *name)
+{
+	if (!gps_is_available()) {
+		strcpy(reply, "ERROR: GPS unavailable");
+	} else if (companion_home.nav_active) {
+		strcpy(reply, "ERROR: navigation is on");
+	} else if (companion_home.save_active) {
+		strcpy(reply, "ERROR: saving point");
+	} else if (companion_tracking.enabled) {
+		strcpy(reply, "ERROR: tracking is active; use tracking off");
+	} else {
+		companion_home_start_save(true);
+		snprintf(reply, CLI_REPLY_SIZE, "OK - %s: waiting for fix", name);
+	}
+	return true;
+}
+
 static bool handle_geo_cli(const char *line, char *reply)
 {
 	bool geo_on = (companion_geo.flags & GEO_FLAG_ENABLED) != 0;
@@ -4561,25 +4579,7 @@ static bool handle_geo_cli(const char *line, char *reply)
 		return true;
 	}
 	if (strcmp(line, "geo save") == 0) {
-		if (!gps_is_available()) {
-			strcpy(reply, "ERROR: GPS unavailable");
-			return true;
-		}
-		if (companion_home.nav_active) {
-			strcpy(reply, "ERROR: navigation is on");
-			return true;
-		}
-		if (companion_home.save_active) {
-			strcpy(reply, "ERROR: saving point");
-			return true;
-		}
-		if (companion_tracking.enabled) {
-			strcpy(reply, "ERROR: tracking is active; use tracking off");
-			return true;
-		}
-		companion_home_start_save(true);
-		strcpy(reply, "OK - geo save: waiting for fix");
-		return true;
+		return geo_save_cli(reply, "geo save");
 	}
 	if (strcmp(line, "geo log") == 0) {
 		char in_s[24] = "-", out_s[24] = "-", dur[16];
@@ -4629,14 +4629,17 @@ static bool handle_geo_cli(const char *line, char *reply)
 			 companion_mesh.prefs.geo_stat_out);
 		return true;
 	}
-	if (strcmp(line, "get geo.point") == 0) {
-		snprintf(reply, CLI_REPLY_SIZE, "geo.point: %.5f,%.5f (%s)",
+	if (strcmp(line, "get geo.center") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "geo.center: %.5f,%.5f (%s)",
 			 companion_mesh.prefs.geo_lat_e7 / 1e7,
 			 companion_mesh.prefs.geo_lon_e7 / 1e7,
 			 companion_mesh.prefs.geo_saved ? "saved" : "default");
 		return true;
 	}
-	if (strncmp(line, "set geo.point ", 14) == 0) {
+	if (strcmp(line, "set geo.center") == 0) {
+		return geo_save_cli(reply, "geo.center");
+	}
+	if (strncmp(line, "set geo.center ", 15) == 0) {
 		if (companion_home.save_active) {
 			/* The save's fix capture would overwrite the point just
 			 * set — order-dependent loss. */
@@ -4645,8 +4648,8 @@ static bool handle_geo_cli(const char *line, char *reply)
 		}
 		double lat, lon;
 
-		if (!geofence_parse_point(line + 14, &lat, &lon)) {
-			strcpy(reply, "usage: set geo.point <lat>,<lon>  e.g. set geo.point 43.241117,76.927301");
+		if (!geofence_parse_point(line + 15, &lat, &lon)) {
+			strcpy(reply, "usage: set geo.center [<lat>,<lon>]  e.g. set geo.center 43.241117,76.927301");
 			return true;
 		}
 		companion_mesh.prefs.geo_lat_e7 = (int32_t)llround(lat * 1e7);
@@ -4655,7 +4658,10 @@ static bool handle_geo_cli(const char *line, char *reply)
 		save_prefs_to_flash();
 		/* The FSM survives a zone change: the next fix resolves the
 		 * transition honestly instead of a reset swallowing it. */
-		snprintf(reply, CLI_REPLY_SIZE, "OK - geo.point %.5f,%.5f",
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		buzzer_play(MELODY_HOME_SAVED);
+#endif
+		snprintf(reply, CLI_REPLY_SIZE, "OK - geo.center %.5f,%.5f",
 			 companion_mesh.prefs.geo_lat_e7 / 1e7,
 			 companion_mesh.prefs.geo_lon_e7 / 1e7);
 		return true;

@@ -103,7 +103,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 	(DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
 	DT_HAS_COMPAT_STATUS_OKAY(quectel_lc76g) || \
 	DT_HAS_COMPAT_STATUS_OKAY(luatos_air530z))
-		"get/set geo.point (set geo.point 43.241117,76.927301)\r\n"
+		"get/set geo.center (set geo.center [43.241117,76.927301])\r\n"
 		"get/set geo.radius (meters 50..50000)\r\n"
 #endif
 #if !defined(CONFIG_ZEPHCORE_NO_GPS)

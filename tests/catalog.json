@@ -164,7 +164,7 @@
     },
     {
       "id": "UNIT-GEO-003",
-      "name": "set geo.point accepts exactly two in-range numbers",
+      "name": "set geo.center accepts exactly two in-range numbers",
       "source": "tests/unit/helper_tests.cpp"
     },
     {

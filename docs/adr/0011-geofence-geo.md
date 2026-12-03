@@ -9,7 +9,7 @@ Status: accepted (recorded 2026-11-05)
   to the tracking group as a hidden message (`sendGroupMessage` without `queueLocalAutomatedChannelMessage`),
   never shown in local outgoing; (3) one global radius, set in meters.
 - Follow-ups the same day: a `geo` help group placed after `nav`; remote coordinate edits only via
-  `set geo.point` (help shows a coordinate example); a return-to-zone message; all event messages LoRa-only
+  `set geo.center` (help shows a coordinate example); a return-to-zone message; all event messages LoRa-only
   (no vContact/BLE path); a `geo on|off` toggle available in every CLI, first in the group, pinning the GPS
   duty while on (GPS on, duty 500 s). 2026-11-06: the GPS duty ownership model was rewritten — tracking,
   nav, geo and sos are users of one GPS, the configured duty lives in `prefs.gps_interval` and only the
@@ -24,11 +24,11 @@ Status: accepted (recorded 2026-11-05)
 **Scope.** Own position vs a single geofence point. No per-contact radii and no group leash — those would be
 an ADR of their own.
 
-**Point.** `geo save` is local-CLI-only (like `wp save`: it starts the same wait-for-fix capture; the M3-MAMA
-profile opens both saves to remote CLI via `CONFIG_ZEPHCORE_REMOTE_POINT_SAVE_CLI`; the default
-coordinates are the home-slot defaults 43.241117 / 76.927301). `get/set geo.point <lat> <lon>` reads and
+**Point.** `geo save` and a bare `set geo.center` (the center was `geo.point`) start the same wait-for-fix capture as `wp save` and are open to remote CLI (`wp save` still needs
+`CONFIG_ZEPHCORE_REMOTE_POINT_SAVE_CLI`, the M3-MAMA profile); the default
+coordinates are the home-slot defaults 43.241117 / 76.927301). `get geo.center` and `set geo.center <lat>,<lon>` read and
 writes the point manually and is the only coordinate-edit path available over remote CLI; the help text shows
-an example (`set geo.point 43.241117,76.927301`).
+an example (`set geo.center 43.241117,76.927301`).
 
 **Radius.** One global `set geo.radius <m>` — the help text states meters. Guard 50..50000, default 3000.
 Radius is the zone size; the toggle below is the on/off switch.
@@ -51,11 +51,11 @@ fix after boot reports the zone state exactly once — `✅ Вернулся в 
 
 **CLI surface (2026-11-06).** The help line merges to `geo [on|off|save|log]`; the bare `geo`
 reply carries `INSIDE`/`OUTSIDE`/`NOFIX` plus the compact radius (`50m`, `2.5km`); `geo log`
-reports the persisted last in/out stamps; `set geo.point` takes `lat,lon` in one argument.
+reports the persisted last in/out stamps; `set geo.center` takes `lat,lon` in one argument.
 
-**Point save.** `geo save` runs the exact `wp save` pipeline (`companion_home_start_save` /
+**Point save.** `geo save` and a bare `set geo.center` run the exact `wp save` pipeline (`companion_home_start_save` /
 `companion_home_save_process` with a geo target flag): force a fix, capture it, return the GPS to what it
-was. One save at a time — `wp save` and `geo save` refuse each other.
+was. One save at a time — `wp save` and `geo save` refuse each other. Both saves play the save melody.
 
 **Events.** Evaluated per fresh fix (age <= 30 s) on the main-thread `MESH_EVENT_GPS_FIX` path next to
 `companion_nav_fix_process`; `dist = tracking_distance_m(own, geo point)`. No fix, no evaluation.
@@ -93,8 +93,8 @@ does not fit, so the maps link is never cut.
 **Help.** The `geo` group goes right after `nav` in LocalCLIHelp.h; the companion help lists the remote-allowed
 subset with the coordinate example.
 
-**Remote allowlist.** `geo`, `geo on`, `geo off`, `get geo.point`, `set geo.point ` — matched in code, not in
-the allowlist tables (those pointers cost DRAM). `geo save`, `get geo.radius` and `set geo.radius ` stay
+**Remote allowlist.** `geo`, `geo on`, `geo off`, `geo save`, `geo log`, `get geo.center`, `set geo.center`, `set geo.center ` — matched in code, not in
+the allowlist tables (those pointers cost DRAM). `get geo.radius` and `set geo.radius ` stay
 local/app only.
 
 **Prefs (prefs.json/zc only; the legacy PrefsCodec is frozen).** `geo_lat_e7`, `geo_lon_e7` (degrees x 1e7),

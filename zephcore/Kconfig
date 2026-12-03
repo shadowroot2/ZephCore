@@ -389,10 +389,10 @@ config ZEPHCORE_MAX_CONTACTS
 	  Maximum number of contacts that can be stored.
 
 config ZEPHCORE_REMOTE_POINT_SAVE_CLI
-	bool "Remote CLI accepts wp save and geo save"
+	bool "Remote CLI accepts wp save"
 	default n
 	help
-	  Let a remote CLI contact run the point saves (wp save, geo save).
+	  Let a remote CLI contact run the point saves (wp save).
 	  They stay local-only everywhere else; the M3-MAMA profile opts in.
 
 config ZEPHCORE_POWER_ANNOUNCE

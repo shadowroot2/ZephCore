@@ -83,7 +83,8 @@ help
 │  └─ get/set tracking.private
 ├─ geo                         (при GPS)
 │  ├─ geo [on|off|save|log]
-│  ├─ get/set geo.point
+│  ├─ get geo.center
+│  ├─ set geo.center [<lat>,<lon>]
 │  └─ get/set geo.radius
 ├─ wifi                         (только WiFi companion)
 │  ├─ get wifi.ip
@@ -109,6 +110,7 @@ help
 │  ├─ get/set leds.hb
 │  └─ get/set leds.radio
 ├─ power
+│  ├─ bat
 │  ├─ get/set adc.multiplier
 │  ├─ get/set autoshutdown
 │  ├─ get/set autoshutdown.emergency
@@ -152,16 +154,30 @@ help
 │  ├─ get/set owner.info
 │  └─ get public.key
 ├─ rf
-│  ├─ get freq | radio | tx
-│  ├─ get/set af | path.hash.mode | dutycycle
-│  └─ get/set extra.sf | int.thresh | radio.rxgain | radio.fem.rxgain
+│  ├─ get freq
+│  ├─ get radio
+│  ├─ get tx
+│  ├─ get/set af
+│  ├─ get/set path.hash.mode
+│  └─ get/set dutycycle
+├─ rf.adv
+│  ├─ get/set extra.sf
+│  ├─ get/set int.thresh
+│  ├─ get/set radio.rxgain
+│  └─ get/set radio.fem.rxgain
 ├─ cad
 │  ├─ get cad
-│  └─ set cad.auto | cad.offset | probe.interval | cad.busycap | cad.reset
+│  └─ set cad.auto | cad.busycap | cad.offset | cad.reset | probe.interval
 ├─ mesh
-│  ├─ advert | advert.zerohop
-│  ├─ get/set advert.interval | meshtimesync
-│  └─ get/set flood.advert.interval | flood.max | flood.max.advert | flood.max.unscoped
+│  ├─ advert
+│  ├─ advert.zerohop
+│  ├─ get/set advert.interval
+│  └─ get/set meshtimesync
+├─ flood
+│  ├─ get/set flood.advert.interval
+│  ├─ get/set flood.max
+│  ├─ get/set flood.max.advert
+│  └─ get/set flood.max.unscoped
 ├─ gps
 │  ├─ gps [on|off|setloc|advert]
 │  └─ get/set gps duty | lat | lon
@@ -170,30 +186,29 @@ help
 ├─ tracking                    (при GPS)
 │  ├─ tracking [on|off]
 │  ├─ get tracking.group
-│  └─ get/set tracking.interval
+│  └─ get tracking.interval
 ├─ wifi
-│  ├─ get wifi.status | wifi.ip | wifi.enabled
-│  └─ set wifi.enabled 0|1
+│  └─ get wifi.status | wifi.ip | wifi.enabled
 ├─ extra
 │  ├─ findme (при buzzer) | sos
-│  ├─ fall on|off | get/set fall.sens (1-5)
-│  └─ get/set v.contact
+│  └─ fall on|off | get/set fall.sens (1-5)
 ├─ ui
 │  ├─ buzz [on|off] (при buzzer) | leds [on|off] (при LED) | bl [on|off] (при подсветке)
-│  ├─ get/set display.rotate | input.rotate | bl.timeout
+│  ├─ get/set bl.timeout
 │  └─ get/set leds.hb | leds.radio
 ├─ power
+│  ├─ bat
 │  ├─ get adc.multiplier | autoshutdown
-│  └─ get/set autoshutdown.emergency | v.batteryalert
+│  └─ get autoshutdown.emergency
 ├─ stat
 │  └─ stats-packets | stats-radio | stats-core
 └─ sys
-   ├─ ver | board | uptime | tz | clock sync | time <epoch>
-   ├─ get dc.restarts | bootloader.ver | get/set tz.offset
+   ├─ ver | board | uptime | tz
+   ├─ get dc.restarts | bootloader.ver
    └─ reboot
 ```
 
-`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `set tracking.group`, `set tracking.private`, `get/set tracking.group.key`, `offgrid on|off`, `clear stats`, `shutdown`, `poweroff`, OTA/DFU и `erase`.
+`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `set autoshutdown.emergency`, `get/set display.rotate`, `get/set input.rotate`, `get/set v.contact`, `set wifi.enabled`, `clock sync`, `time <epoch>`, `get/set tz.offset`, `set tracking.interval`, `get/set v.batteryalert`, `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `set tracking.group`, `set tracking.private`, `get/set tracking.group.key`, `offgrid on|off`, `clear stats`, `shutdown`, `poweroff`, OTA/DFU и `erase`.
 
 ### Команды и описание
 
@@ -229,8 +244,8 @@ help
 - `nav telemetry [on|off]` — LoRa-телеметрия навигации в группу tracking (`tracking_group`, по умолчанию `#tracks`), по умолчанию выключена. При активной навигации шлёт в группу отчёт `📍 1-GPS HOME` + `📏 2.34 км  СВ  ↗️` со ссылкой на текущую позицию по первому фиксу и далее раз в `nav.telemetry.interval`, и сообщение о прибытии (`🏁 Прибыл!` с точкой, временем в пути, пройденным расстоянием и ссылкой на Google Maps) при подходе на 25 м. Отчёт уходит, только когда расстояние до точки изменилось на 50 м (правило движения tracking); при потере фикса — одно сообщение `🛰️ Связь со спутниками потеряна...`, отправка возобновляется по его восстановлении. Неверный маршрут и сохранение точки по LoRa не отправляются. Локально (USB/BLE).
 - `get/set nav.telemetry.interval <min>` — интервал LoRa-телеметрии в минутах (`nav.telemetry.interval: 10 min`), по умолчанию 10, минимум 5 — как у `tracking.interval`. Локально (USB/BLE).
 - `geo on|off` — геозона вокруг одной точки (тумблер, доступен во всех CLI). `on` держит GPS включённым с duty 500 с, пока geo — единственный пользователь GPS, и проверяет расстояние до точки по каждому свежему фиксу; `off` выключает GPS и возвращает `gps duty` из памяти, если GPS не используют tracking, nav или sos. Пользователи GPS (tracking, nav, geo, sos) проверяют друг друга перед выключением; tracking, nav и sos приоритетнее geo — при них `geo on|off` не трогает GPS и duty. Тумблер переживает перезагрузку: при `on` в prefs после ребута duty снова пинится, а первый фикс один раз сообщает состояние зоны — `✅ Вернулся в геозону` внутри или `🚪 Вышел из геозоны` за радиусом. При уходе за радиус (с первого фикса) и возврате (ниже радиуса − 50 м) в группу tracking уходит по LoRa и скрытно (не в исходящих, без vContact): `🚪 Вышел из геозоны` / `✅ Вернулся в геозону` с `📐 <радиус>`, `📏 <расстояние>` и ссылкой на Google Maps. Локального сигнала нет.
-- `geo save` — сохраняет текущий GPS-фикс как точку геозоны (тот же конвейер, что у `wp save`: ожидание фикса, тайм-аут 5 минут). Локально (USB/BLE), на M3-MAMA ещё и удалённо; запрещено при навигации, сохранении и активном tracking. `geo log` отдаёт время последних входа и выхода: `last in: 22.12.2006 17:44:22; out: 22.12.2006 17:50:03` (местное время по `tz.offset`; `-` пока событий не было) и статистику дня — `today: outside 2ч15м; in 3, out 3` (до часа — только минуты: `outside 8м`; время вне зоны с начала местных суток и счётчики входов/выходов; стартовый отчёт после перезагрузки не считается). Всё переживает перезагрузку.
-- `get/set geo.point <lat>,<lon>` — читает/пишет точку геозоны вручную (`geo.point: 43.24112,76.92730 (saved)` или `(default)`). Пример: `set geo.point 43.241117,76.927301`. Единственная правка координат, доступная из удалённого CLI.
+- `geo save` и `set geo.center` без аргументов — одно и то же: сохраняют текущий GPS-фикс как центр геозоны, со звуковым подтверждением (тот же конвейер, что у `wp save`: ожидание фикса, тайм-аут 5 минут). Доступны и удалённо; запрещено при навигации, сохранении и активном tracking. `geo log` отдаёт время последних входа и выхода: `last in: 22.12.2006 17:44:22; out: 22.12.2006 17:50:03` (местное время по `tz.offset`; `-` пока событий не было) и статистику дня — `today: outside 2ч15м; in 3, out 3` (до часа — только минуты: `outside 8м`; время вне зоны с начала местных суток и счётчики входов/выходов; стартовый отчёт после перезагрузки не считается). Всё переживает перезагрузку.
+- `get geo.center`, `set geo.center <lat>,<lon>` — читает/пишет центр геозоны вручную (`geo.center: 43.24112,76.92730 (saved)` или `(default)`), также со звуком. Пример: `set geo.center 43.241117,76.927301`. Единственная правка координат, доступная из удалённого CLI.
 - `get/set geo.radius <m>` — радиус зоны **в метрах**, одно глобальное значение (`geo.radius: 3000 m (50..50000)`), по умолчанию 3000, диапазон 50–50000. Смена радиуса пере-армит проверку. Локально (USB/BLE).
 - `tracking join [<token>|y]` — присоединение к приватной группе по слепку `ZJ1…` (имя+ключ). Без аргументов — повторно выдать слепок текущей группы (тот же ключ, без ротации) в ответ и в vContact; для публичной группы слепок безключевой. С токеном первый шаг показывает имя группы и маску ключа (для публичной — `Join "#семья" (public)?`) (`Join "семья" (key 0f3c…4f60)? To confirm use tracking join y`), подтверждение `tracking join y` создаёт группу и перезагружает узел — приложение переподключается и видит её. Слепок — скрэмбл с фиксированной маской + CRC-16 + base32: утаивание и контроль опечаток, не шифрование; целиком ключ в vContact не уходит. Только локально.
 - `tracking [on|off]` — без аргумента отдаёт текущее состояние (`tracking: on (5 min)`); on|off включает/выключает периодическую отправку координат. Замер раз в интервал: сдвиг ≥ 25 м за интервал (замер к замеру) — отчёт движения, меньше — дрейф GPS (только расстояние, скорость не участвует). На стоянке на третий интервал после последнего движения и далее каждый третий уходит `🅿️ 30м` с координатами (сколько не двигаюсь). Короткая стоянка без хартбита открывает следующий отчёт движения префиксом `🅿️ 20м` — длительность простоя; после хартбита — без префикса. Хартбит в отложенные не попадает (не отправился — пропущен); потеря фикса сохраняет состояние (стоял — простой продолжается, шёл — движение) и шлёт одно сообщение `🛰️ Связь со спутниками потеряна...` на каждый случай. При включении через удалённый LoRa CLI запуск, остановка и все периодические отправки выполняются без звука. При выключении в группу tracking отправляется итог маршрута (путь, время в движении и на стоянках, число остановок, средняя и максимальная скорость, точка финиша).

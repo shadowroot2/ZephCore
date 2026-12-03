@@ -200,6 +200,20 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	}
 	CHECK(std::strstr(companion_app_cli_help("help ui"), "buzz [on|off]\nleds [on|off]\nbl [on|off]\n") ==
 	      companion_app_cli_help("help ui"));
+	CHECK(!companion_remote_cli_command_allowed("set tracking.interval 10"));
+	CHECK(companion_remote_cli_command_allowed("get tracking.interval"));
+	CHECK(std::strcmp(companion_remote_cli_help("help cad"),
+	                  "get cad\nset cad.auto\nset cad.busycap\nset cad.offset\n"
+	                  "set cad.reset\nset probe.interval") == 0);
+	CHECK(std::strlen(companion_remote_cli_help("help rf.adv")) < 158);
+	CHECK(std::strstr(companion_remote_cli_help("help rf"), "get/set:") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help rf"), "extra.sf") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help rf.adv"), "get/set radio.fem.rxgain") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help mesh"), "advert\nadvert.zerohop\n") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help"), "id | rf | rf.adv | cad") != nullptr);
+	CHECK(std::strlen(companion_remote_cli_help("help flood")) < 158);
+	CHECK(std::strstr(companion_remote_cli_help("help mesh"), "flood") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help"), "mesh | flood | gps") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help ui"), "leds [on|off]\nbl [on|off]\n") != nullptr);
 	CHECK(std::strstr(companion_app_cli_help("help ui"), "get/set bl.timeout\n") != nullptr);
 	CHECK(!companion_remote_cli_command_allowed("bl on extra"));
@@ -210,14 +224,19 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(companion_remote_cli_help("help quick-reply") == nullptr);
 	CHECK(companion_remote_cli_help("help unknown") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help id"), "prv.key") == nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help extra"), "v.contact") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help extra"), "v.contact") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help ui"), "rotate") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help wifi"), "set wifi.enabled") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help power"), "set autoshutdown.emergency") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help power"), "get autoshutdown.emergency") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help extra"), "offgrid") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help wifi"), "wifi.ssid") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help stat"), "clear stats") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help sys"), "start ota") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help sys"), "start dfu") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help sys"), "erase") == nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help geo"), "geo save") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help geo"), "geo [on|off|save|log]") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help geo"), "geo.point") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help geo"), "43.241117") != nullptr);
 	const char *local_only[] = {
 		"get wifi.pwd", "set wifi.pwd secret", "set wifi.ssid network", "set wifi.clear",
@@ -228,7 +247,10 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		"nav telemetry", "nav telemetry on", "nav telemetry off",
 		"get nav.telemetry.interval", "set nav.telemetry.interval 10",
 		"get nav.interval", "set nav.interval 2",
-		"geo save",
+		"set autoshutdown.emergency 1", "get display.rotate", "set display.rotate 1",
+		"get input.rotate", "set input.rotate 1", "get v.contact", "set v.contact on",
+		"set wifi.enabled 0", "clock sync", "time 1700000000", "get tz.offset", "set tz.offset 5",
+		"get v.batteryalert", "set v.batteryalert 3400",
 		"get geo.radius", "set geo.radius 3000",
 		"get wifi.ssid", "clear stats",
 	};
@@ -236,11 +258,11 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		CHECK(!companion_remote_cli_command_allowed(command));
 	}
 	const char *remote_allowed[] = {
-		"set wifi.enabled 0", "get freq", "get radio", "get tx",
+		"get wifi.enabled", "get autoshutdown.emergency", "get freq", "get radio", "get tx",
 		"set af 3", "get adc.multiplier", "get autoshutdown", "reboot",
 		"buzz", "leds", "bl", "bl on", "bl off", "gps", "tracking", "nav", "wp list",
-		"geo", "geo on", "geo off", "geo log", "get geo.point",
-		"set geo.point 43.241117,76.927301",
+		"geo", "geo on", "geo off", "geo log", "geo save", "set geo.center", "bat", "get geo.center",
+		"set geo.center 43.241117,76.927301",
 	};
 	for (const char *command : remote_allowed) {
 		CHECK(companion_remote_cli_command_allowed(command));
@@ -607,7 +629,7 @@ TEST(geofence_msg, "UNIT-GEO-002", "Exit and return messages pin the template an
 	CHECK(std::strstr(buf, "https://maps.google.com/?q=43.24112,76.92730") != nullptr);
 	CHECK(std::strlen(buf) + 1 <= 100);
 }
-TEST(geofence_parse, "UNIT-GEO-003", "set geo.point accepts exactly two in-range numbers") {
+TEST(geofence_parse, "UNIT-GEO-003", "set geo.center accepts exactly two in-range numbers") {
 	double lat, lon;
 	CHECK(geofence_parse_point("43.24112,76.92730", &lat, &lon));
 	CHECK(lat > 43.241 && lat < 43.242 && lon > 76.927 && lon < 76.928);

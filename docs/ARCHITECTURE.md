@@ -1010,12 +1010,12 @@ the low-battery policy, both keeping their 8 s grace so the notice reaches the a
 
 **Geofence (`geo`, companion)**
 
-One saved point (`prefs.geo_lat_e7/geo_lon_e7`, via `geo save` or `set geo.point`) and one radius in meters
+One saved point (`prefs.geo_lat_e7/geo_lon_e7`, via `geo save`, a bare `set geo.center` or `set geo.center <lat>,<lon>`) and one radius in meters
 (`prefs.geo_radius_m`, default 3000, range 50..50000) guard the node itself (ADR 0011). `geo on` pins
 the GPS at 500 s when it is the only user (see the ownership rules above) and is refused only while a
 point save is running. The toggle persists (`prefs.geo_on`): a stored `on` re-pins the duty at boot and
-the first fix reports the zone state once (`geofence_boot_arm`). `geo save` is the `wp save` pipeline
-with a geo target. Evaluation is per fresh fix (age ≤ 30 s)
+the first fix reports the zone state once (`geofence_boot_arm`). `geo save` (also a bare `set geo.center`) is the `wp save` pipeline
+with a geo target; it and a coordinate `set geo.center` play the save melody. Evaluation is per fresh fix (age ≤ 30 s)
 on the main-thread fix event (`helpers/GeoFence.h`, host-tested): exit fires on the first fix
 beyond the radius, return on dropping below radius − 50 m (hysteresis clamped to radius/2 under
 100 m, so a minimum-radius zone keeps a return band), and each event fires once per state change.
