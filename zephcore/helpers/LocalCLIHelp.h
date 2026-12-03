@@ -248,7 +248,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set af\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"get/set autoshutdown\r\n"
+		"get/set autoshutdown on|off|<mV>\r\n"
 #endif
 		"get/set backoff.multiplier\r\n"
 		"get/set battery.alert on|off (default on)\r\n"
@@ -388,7 +388,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set allow.read.only\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"get/set autoshutdown\r\n"
+		"get/set autoshutdown on|off|<mV>\r\n"
 #endif
 		"get/set backoff.multiplier\r\n"
 		"get/set battery.alert on|off (default on)\r\n"

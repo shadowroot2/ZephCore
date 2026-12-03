@@ -189,19 +189,30 @@ bool PowerPolicy::handleCommand(const char *line, char *reply, size_t cap)
 		while (*arg == ' ') {
 			arg++;
 		}
-		/* Digits only, then nothing but whitespace. */
+		/* on, off, or digits; then nothing but whitespace. */
 		char *end = NULL;
-		long v = strtol(arg, &end, 10);
+		long v;
 
+		if (strncmp(arg, "on", 2) == 0) {
+			v = AUTO_SHUTDOWN_ON_MV;
+			end = (char *)arg + 2;
+		} else if (strncmp(arg, "off", 3) == 0) {
+			v = 0;
+			end = (char *)arg + 3;
+		} else {
+			v = strtol(arg, &end, 10);
+		}
 		while (*end == ' ' || *end == '\r' || *end == '\n' || *end == '\t') {
 			end++;
 		}
-		if (arg[0] < '0' || arg[0] > '9' || *end != '\0') {
-			snprintf(reply, cap, "ERROR: numbers only (0 = off, 1-5000 mV)");
+		const bool word = arg[0] == 'o';
+
+		if ((!word && (arg[0] < '0' || arg[0] > '9')) || *end != '\0') {
+			snprintf(reply, cap, "ERROR: on, off or 1-5000 mV");
 			return true;
 		}
 		if (v > 5000) {
-			snprintf(reply, cap, "ERROR: must be 0 (off) or 1-5000 mV");
+			snprintf(reply, cap, "ERROR: on, off or 1-5000 mV");
 			return true;
 		}
 		_prefs->auto_shutdown_mv = (uint16_t)v;

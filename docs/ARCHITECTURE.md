@@ -743,9 +743,11 @@ restart-reason message partially compensates) and bounded by
 
 **Low-battery policy** (`app/PowerPolicy.cpp`, companion and the server roles,
 UI or headless): the v-contact alert above (companion only) and auto-shutdown
-(`get|set autoshutdown <mV>`, 0 = off; default
+(`get|set autoshutdown <mV>`, 0 = off; companion default
 `CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS`, **3200 mV on nRF52**, 0 elsewhere
-because ESP32 cannot tell USB power from battery). Both sample every 30 s on the
+because ESP32 cannot tell USB power from battery; the server roles start with 0
+and, when it fires, post a notice in `messages.group` and power off once it is
+on the air). Both sample every 30 s on the
 housekeeping tick, act on the third low reading in a row, skip on external power,
 and treat anything under 2000 mV as "no battery" (a board without a cell reads
 0). A shutdown with an app connected sends a v-contact notice and waits a short

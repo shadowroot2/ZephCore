@@ -318,6 +318,24 @@ bool BatteryAlert::pollAlert(mesh::MainBoard& board, mesh::RTCClock& rtc, const 
 	return true;
 }
 
+void BatteryAlert::shutdownMessage(mesh::MainBoard& board, mesh::RTCClock& rtc,
+				   const char* node_name, uint16_t mv, mesh::GroupChannel& channel,
+				   uint8_t* data, size_t& len)
+{
+	char* text = envelope(rtc, channel, data);
+	char temperature[10] = "n/a";
+	float t = board.getMCUTemperature();
+	if (isfinite(t)) {
+		snprintf(temperature, sizeof(temperature), "%.1f°C", (double)t);
+	}
+	char uptime[16];
+	tracking_duration_str(uptime, sizeof(uptime), (uint64_t)k_uptime_get());
+	snprintf(text, 161, "%.31s: Отключение!\n🪫 %u%% %u.%02uV\n🌡️ %s\n⏱️ %s",
+		 node_name, battery_curve_lookup(&battery_curve_default, mv),
+		 mv / 1000U, (mv % 1000U) / 10U, temperature, uptime);
+	len = 5 + strlen(text);
+}
+
 void BatteryAlert::sent(mesh::RTCClock& rtc)
 {
 	if (stat_in_flight_) {

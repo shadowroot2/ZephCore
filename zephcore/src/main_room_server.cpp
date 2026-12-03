@@ -25,6 +25,8 @@ static const ServerRole room_role = {
 	.loop = [] { room_mesh.loop(); },
 	.handle_command = [](char *command, char *reply) { room_mesh.handleCommand(0, command, reply); },
 	.note_gps_time_sync = [] { room_mesh.noteGPSTimeSync(); },
+	.send_shutdown_notice = [](uint16_t mv) { return room_mesh.sendShutdownNotice(mv); },
+	.tx_pending = [] { return room_mesh.txPending(); },
 #endif
 };
 

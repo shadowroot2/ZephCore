@@ -176,8 +176,9 @@ static void refresh_ui_radio_state(void);
 
 /* Low-battery auto-shutdown — the same policy the companion runs
  * (app/PowerPolicy.cpp), wired into the shared server loop so every
- * unattended node protects its cell. A server has no app to hand a live
- * notice to, so the shutdown stores its reason and the next boot reports it.
+ * unattended node can protect its cell (off until `set autoshutdown`). The
+ * notice goes to the messages group like the companion's, and the power-off
+ * waits for it to be on the air; the reason is stored for the next boot.
  * The v-contact alert has no counterpart here and stays off. */
 static PowerPolicy *power_policy;
 /* File scope, not a function-local static: that would need the thread-safe
@@ -187,8 +188,18 @@ static PowerPolicy policy;
 
 static bool power_notify_shutdown(uint16_t battery_mv)
 {
-	ARG_UNUSED(battery_mv);
-	return false;
+	if (!server_role || !server_role->send_shutdown_notice ||
+	    !server_role->send_shutdown_notice(battery_mv)) {
+		return false;
+	}
+	/* The caller stores no reason when this returns true. */
+	zephcore_shutdown_reason_save(ZC_SHUTDOWN_LOW_VOLTAGE);
+	return true;
+}
+
+static bool power_shutdown_busy(void)
+{
+	return server_role && server_role->tx_pending && server_role->tx_pending();
 }
 
 static void power_prefs_dirty(void)
@@ -810,7 +821,7 @@ int server_main(const ServerRole &role)
 	 * constructed: the object lives at file scope (see below) so the link
 	 * needs no thread-safe-init guards. */
 	policy.begin(zephyr_board, *role.prefs,
-		     {power_notify_shutdown, nullptr, nullptr, power_prefs_dirty});
+		     {power_notify_shutdown, nullptr, nullptr, power_prefs_dirty, power_shutdown_busy});
 	power_policy = &policy;
 
 	/* Initialize mesh event object BEFORE begin() — radio callbacks post events */

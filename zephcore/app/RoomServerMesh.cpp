@@ -1039,6 +1039,21 @@ void RoomServerMesh::batteryAlertTick() {
   _battery.sent(*getRTCClock());
 }
 
+// ZEPHCORE: ours. The low-battery auto-shutdown notice, as the companion sends it.
+bool RoomServerMesh::sendShutdownNotice(uint16_t battery_mv) {
+  mesh::GroupChannel channel;
+  uint8_t data[BatteryAlert::DATA_SIZE];
+  size_t len;
+  _battery.shutdownMessage(_board, *getRTCClock(), _prefs.node_name, battery_mv, channel, data, len);
+  mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, len);
+  if (!pkt) {
+    LOG_WRN("Shutdown notice: no packet available");
+    return false;
+  }
+  sendFloodScoped(default_scope, pkt, 0, _prefs.path_hash_mode + 1);
+  return true;
+}
+
 // ZEPHCORE: ours. Deadline-driven maintenance.
 void RoomServerMesh::loop() {
   mesh::Mesh::loop();

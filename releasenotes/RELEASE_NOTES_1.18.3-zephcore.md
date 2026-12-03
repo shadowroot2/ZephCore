@@ -57,6 +57,13 @@ A fresh node, or one whose prefs are reset, starts with fall detection off;
 turn it on with `fall on`. A node that already saved its choice keeps it
 through the upgrade. Fall exists on the T1000-E and ThinkNode M3 only.
 
+## Repeater auto-shutdown: off by default, with a notice
+
+On repeaters and room servers `autoshutdown` now starts off (it was 3200 mV on nRF52); turn it
+on with `set autoshutdown on` (2800 mV there) or `set autoshutdown <mV>`; `off` turns it off. When it fires, the node posts `Отключение!` with the charge,
+voltage, temperature and uptime to `messages.group`, like the companion's notice without a
+position, and powers off as soon as it is on the air. A node that saved its choice keeps it.
+
 ## Timezone defaults to UTC+5
 
 A node with no saved timezone starts at `tz.offset` 5 (it was 0, UTC). A saved choice, `0`
