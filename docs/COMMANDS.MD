@@ -178,9 +178,8 @@ help
 │  └─ tempradio <freq> <bw> <sf> <cr> <minutes>
 ├─ region
 │  ├─ region
-│  ├─ region get|put|remove|list
-│  ├─ region def|load|save
-│  └─ region allowf|denyf|home|default
+│  ├─ region [def|get|put|remove|list|load|save]
+│  └─ region [allowf|denyf|home|default]
 ├─ cad (кроме SX127x)
 │  ├─ get cad
 │  ├─ get cad.stats
@@ -210,8 +209,7 @@ help
 │  └─ neighbor.remove <pubkey>
 ├─ gps
 │  ├─ gps (при GNSS)
-│  ├─ gps on|off (при GNSS)
-│  ├─ gps sync|setloc|advert (при GNSS)
+│  ├─ gps [on|off|sync|setloc|advert] (при GNSS)
 │  ├─ gps advert (без GNSS)
 │  ├─ get gps diag (при GNSS)
 │  ├─ get/set gps duty (при GNSS)
@@ -219,6 +217,7 @@ help
 │  ├─ get/set lat
 │  └─ get/set lon
 ├─ ui (при светодиодах или дисплее)
+│  ├─ leds [on|off] (при светодиодах)
 │  ├─ bl [on|off] (при подсветке)
 │  ├─ get/set leds (при светодиодах)
 │  ├─ get/set leds.brightness (при светодиодах)
@@ -230,7 +229,7 @@ help
 │  └─ get/set tz.offset (при дисплее)
 ├─ power
 │  ├─ power
-│  ├─ powersaving on|off (при поддержке)
+│  ├─ powersaving [on|off] (при поддержке)
 │  ├─ get pwrmgt.support
 │  ├─ get pwrmgt.source (при поддержке)
 │  ├─ get pwrmgt.bootreason
@@ -248,9 +247,8 @@ help
 │  ├─ sensor set <key> <value>
 │  └─ sensor list <start>
 ├─ bridge (только repeater-bridge)
-│  ├─ bridge [on|off]
-│  ├─ bridge ping|logs|unpair|bonds
-│  ├─ bridge logs N|clear
+│  ├─ bridge [on|off|ping|unpair|bonds]
+│  ├─ bridge logs [N|clear]
 │  ├─ get bridge.delay
 │  ├─ get bridge.mac
 │  ├─ set bridge.key <32-hex>
@@ -319,7 +317,7 @@ help
 (`0`), и выключить узел (`5000`).
 
 Максимальный размер группы: 158 байт с NUL. `rf` LR2021 — 149/158,
-`mesh` — 156/158, `bridge` BLE — 157/158, ESP-NOW — 133/158.
+`mesh` — 156/158, `bridge` BLE — 150/158, ESP-NOW — 126/158.
 
 ### Вид `help mesh` на устройстве
 
@@ -342,6 +340,7 @@ backoff.multiplier
 ### Вид `help ui` на устройстве — максимальная конфигурация
 
 ```text
+leds [on|off]
 bl [on|off]
 get/set:
 leds
@@ -355,8 +354,8 @@ tz.offset
 ```
 
 `get/set:` относится ко всем следующим настройкам, как в `help mesh`.
-Ответ занимает 110 байт с NUL при пределе 158; в прежнем виде
-(`get/set` у каждой строки) с `bl [on|off]` он вышел бы в 165.
+Ответ занимает 124 байта с NUL при пределе 158; в прежнем виде
+(`get/set` у каждой строки) с `bl [on|off]` и `leds [on|off]` он вышел бы в 180.
 
 ### help rf — максимальная конфигурация
 
@@ -382,8 +381,7 @@ tempradio f bw sf cr min
 ### help bridge — BLE
 
 ```text
-bridge [on|off]
-bridge ping|unpair|bonds
+bridge [on|off|ping|unpair|bonds]
 bridge logs [N|clear]
 get bridge.delay|mac
 set bridge.key <32-hex>
@@ -393,13 +391,12 @@ bridge.priority
 bridge.type
 ```
 
-Размер с NUL: 157/158 байт.
+Размер с NUL: 150/158 байт.
 
 ### help bridge — ESP-NOW
 
 ```text
-bridge [on|off]
-bridge ping
+bridge [on|off|ping]
 get bridge.delay
 get bridge.mac
 set bridge.key <32-hex>
@@ -409,7 +406,7 @@ bridge.priority
 bridge.type
 ```
 
-Размер с NUL: 133/158 байт.
+Размер с NUL: 126/158 байт.
 
 `get/set tz.offset`: −12..+14 часов с шагом 0.25; `get` сохраняет точность
 четверти часа. Это только экранный offset, UTC и сетевые метки не меняются.

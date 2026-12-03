@@ -333,6 +333,14 @@ void CommonCLI::scheduleReboot(uint8_t type)
  * not fold the input buffer: a value can be the second token (`password
  * <value>`). */
 void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, char* reply) {
+	/* "leds [on|off]": the short form of get/set leds, as on a companion. */
+	if (strcmp(command, "leds") == 0) {
+		command = "get leds";
+	} else if (strcmp(command, "leds on") == 0) {
+		command = "set leds on";
+	} else if (strcmp(command, "leds off") == 0) {
+		command = "set leds off";
+	}
 	if (handleRadioCmd(sender_timestamp, command, reply)) {  // is a radio CLI command?
 		return;
 	}

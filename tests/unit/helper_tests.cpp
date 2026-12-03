@@ -109,14 +109,14 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(!repeater_cli_ota_command("start dfu"));
 	CHECK(std::strstr(repeater_remote_cli_help("help"), "bridge.cfg") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help bridge"), "set bridge.key") != nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help bridge"), "bridge [on|off]\n") ==
+	CHECK(std::strstr(repeater_remote_cli_help("help bridge"), "bridge [on|off|ping|unpair|bonds]\n") ==
 	      repeater_remote_cli_help("help bridge"));
 	CHECK(std::strstr(repeater_remote_cli_help("help bridge"),
 	                  "get/set:\nbridge.peer\nbridge.priority\nbridge.type") != nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help bridge", false), "bridge unpair") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help bridge", false), "bridge logs") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help bridge", false), "bridge bonds") == nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help bridge", false), "bridge ping") != nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help bridge", false), "bridge [on|off|ping]\n") != nullptr);
 	CHECK(repeater_remote_cli_help("help bridge.cfg") == nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help"), "uplink") != nullptr);
 	const char *groups_help = repeater_remote_cli_help("help");
@@ -137,11 +137,10 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(std::strstr(access_help, "get/set guest.password") != nullptr);
 	CHECK(std::strstr(access_help, "setperm") != nullptr);
 	CHECK(std::strcmp(repeater_remote_cli_help("help ui"),
-	                  "bl [on|off]\nget/set:\nleds\nleds.brightness\nleds.hb\nleds.radio\n"
+	                  "leds [on|off]\nbl [on|off]\nget/set:\nleds\nleds.brightness\nleds.hb\nleds.radio\n"
 	                  "display.rotate\nbl.timeout\ninput.rotate\ntz.offset") == 0);
 	const char *gps_help = repeater_remote_cli_help("help gps");
-	CHECK(std::strstr(gps_help, "gps on|off\n") != nullptr);
-	CHECK(std::strstr(gps_help, "gps sync|setloc|advert") != nullptr);
+	CHECK(std::strstr(gps_help, "gps [on|off|sync|setloc|advert]\n") != nullptr);
 	CHECK(std::strstr(gps_help, "\nget gps\n") == nullptr);
 	CHECK(std::strcmp(repeater_remote_cli_help("help log"), "log start\nlog stop") == 0);
     CHECK(std::strstr(repeater_remote_cli_help("help rf"), "set freq") == nullptr);

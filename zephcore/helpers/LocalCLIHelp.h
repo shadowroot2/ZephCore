@@ -156,6 +156,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"discover.neighbors\r\n"
 		"neighbors\r\n"
 		"neighbor.remove <pubkey>\r\n"
+		CLI_BL_SWITCH_HELP
 #if !defined(CONFIG_ZEPHCORE_NO_GPS) && \
 	(DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
     DT_HAS_COMPAT_STATUS_OKAY(u_blox_m8) || \
@@ -165,18 +166,18 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
     DT_HAS_COMPAT_STATUS_OKAY(luatos_air530z))
 		"gps [on|off|sync|setloc|advert]\r\n"
 #endif
+		"leds [on|off]\r\n"
 		"password <value>\r\n"
 		"power\r\n"
-		"powersaving on|off\r\n"
-		CLI_BL_SWITCH_HELP
+		"powersaving [on|off]\r\n"
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
-		"bridge on|off|ping|logs|keygen (keygen: local)\r\n"
+		"bridge [on|off|ping|logs|keygen] (keygen: local)\r\n"
 		"bridge unpair (bond reset after disconnect)\r\n"
 		"bridge bonds\r\n"
-		"bridge logs N|clear\r\n"
+		"bridge logs [N|clear]\r\n"
 #endif
-		"region def|get|put|remove|list|load|save\r\n"
-		"region allowf|denyf|home|default\r\n"
+		"region [def|get|put|remove|list|load|save]\r\n"
+		"region [allowf|denyf|home|default]\r\n"
 		"sensor get <key>\r\nsensor set <key> <value>\r\nsensor list <start>\r\n"
 		"setperm <permissions> <pubkey>\r\n"
 		"tempradio <freq> <bw> <sf> <cr> <minutes>\r\n"
@@ -248,22 +249,22 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set af\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"get/set autoshutdown on|off|<mV>\r\n"
+		"get/set autoshutdown [on|off|<mV>]\r\n"
 #endif
 		"get/set backoff.multiplier\r\n"
-		"get/set battery.alert on|off (default on)\r\n"
+		"get/set battery.alert [on|off] (default on)\r\n"
 		"get/set battery.alert.interval <hours> (1..168, default 12)\r\n"
 		"get/set battery.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
-		"get/set battery.stats on|off (default off)\r\n"
+		"get/set battery.stats [on|off] (default off)\r\n"
 		CLI_BACKLIGHT_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
-		"get/set bridge.peer <MAC> public|random\r\n"
+		"get/set bridge.peer <MAC> [public|random]\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 		"get/set bridge.priority (0..7)\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE) && defined(CONFIG_SOC_FAMILY_ESPRESSIF_ESP32)
-		"get/set bridge.type ble|esp-now\r\n"
+		"get/set bridge.type [ble|esp-now]\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE) && !defined(CONFIG_SOC_FAMILY_ESPRESSIF_ESP32)
 		"get/set bridge.type ble\r\n"
@@ -299,7 +300,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set multi.acks\r\n"
 		"get/set name\r\n"
 #if defined(CONFIG_BOARD_HELTEC_WIFI_LORA32_V43)
-		"get/set output.power 22|28|default (nominal dBm)\r\n"
+		"get/set output.power [22|28|default] (nominal dBm)\r\n"
 #endif
 		"get/set owner.info\r\n"
 		"get/set path.hash.mode\r\n"
@@ -354,17 +355,18 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"CLI room server:\r\n"
 		"ver\r\nboard\r\nbat (V, %, uptime, alert settings)\r\nuptime\r\nadvert\r\nadvert.zerohop\r\n"
 		"clock\r\nclock sync\r\n"
+		CLI_BL_SWITCH_HELP
 #if !defined(CONFIG_BOARD_RPI_PICO)
 #if !defined(CONFIG_ZEPHCORE_NO_GPS)
-		"gps on|off|setloc|advert\r\n"
+		"gps [on|off|setloc|advert]\r\n"
 #else
 		"gps setloc|advert\r\n"
 #endif
 #endif
-		"password <value>\r\npower\r\npowersaving on|off\r\n"
-		CLI_BL_SWITCH_HELP
-		"region def|get|put|remove|list|load|save\r\n"
-		"region allowf|denyf|home|default\r\n"
+		"leds [on|off]\r\n"
+		"password <value>\r\npower\r\npowersaving [on|off]\r\n"
+		"region [def|get|put|remove|list|load|save]\r\n"
+		"region [allowf|denyf|home|default]\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
 		"sensor get <key>\r\nsensor set <key> <value>\r\n"
 		"sensor list start\r\n"
@@ -388,13 +390,13 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set allow.read.only\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"get/set autoshutdown on|off|<mV>\r\n"
+		"get/set autoshutdown [on|off|<mV>]\r\n"
 #endif
 		"get/set backoff.multiplier\r\n"
-		"get/set battery.alert on|off (default on)\r\n"
+		"get/set battery.alert [on|off] (default on)\r\n"
 		"get/set battery.alert.interval <hours> (1..168, default 12)\r\n"
 		"get/set battery.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
-		"get/set battery.stats on|off (default off)\r\n"
+		"get/set battery.stats [on|off] (default off)\r\n"
 		CLI_BACKLIGHT_HELP
 		"get/set display.rotate\r\nget/set dutycycle\r\nget/set extra.sf\r\n"
 		"get/set flood.advert.interval\r\nget/set flood.max\r\n"

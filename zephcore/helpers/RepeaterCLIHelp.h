@@ -125,14 +125,14 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 	REMOTE_HELP_STRING(find,
 		"discover.neighbors\nneighbors\nneighbor.remove <pubkey>");
 	REMOTE_HELP_STRING(region,
-		"region\nregion get|put|remove|list\nregion def|load|save\n"
-		"region allowf|denyf|home|default");
+		"region\nregion [def|get|put|remove|list|load|save]\n"
+		"region [allowf|denyf|home|default]");
 	REMOTE_HELP_STRING(access,
 		"password <value>\nget/set guest.password\n"
 		"setperm <permissions> <pubkey>");
 	REMOTE_HELP_STRING(gps,
 #if REPEATER_HELP_HAS_GNSS
-		"gps\ngps on|off\ngps sync|setloc|advert\nget gps diag\n"
+		"gps\ngps [on|off|sync|setloc|advert]\nget gps diag\n"
 		"get/set gps duty\nget/set gps standby\n"
 #else
 		"gps advert\n"
@@ -140,6 +140,9 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"get/set lat\nget/set lon");
 #if REPEATER_HELP_HAS_UI
 	REMOTE_HELP_STRING(ui,
+#if REPEATER_HELP_HAS_LEDS
+		"leds [on|off]\n"
+#endif
 #if REPEATER_HELP_HAS_DISPLAY && MC_DISPLAY_HAS_BACKLIGHT
 		"bl [on|off]\n"
 #endif
@@ -167,7 +170,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 	REMOTE_HELP_STRING(power,
 		"power\n"
 #if defined(CONFIG_ZEPHCORE_CLI_POWERSAVING)
-		"powersaving on|off\n"
+		"powersaving [on|off]\n"
 #endif
 		"get pwrmgt.support\n"
 #if defined(CONFIG_ZEPHCORE_CLI_PWRMGT)
@@ -224,11 +227,11 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		);
 #if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 	REMOTE_HELP_STRING(bridge_ble_help,
-		"bridge [on|off]\nbridge ping|unpair|bonds\nbridge logs [N|clear]\n"
+		"bridge [on|off|ping|unpair|bonds]\nbridge logs [N|clear]\n"
 		"get bridge.delay|mac\nset bridge.key <32-hex>\n"
 		"get/set:\nbridge.peer\nbridge.priority\nbridge.type");
 	REMOTE_HELP_STRING(bridge_espnow_help,
-		"bridge [on|off]\nbridge ping\nget bridge.delay\nget bridge.mac\n"
+		"bridge [on|off|ping]\nget bridge.delay\nget bridge.mac\n"
 		"set bridge.key <32-hex>\nget/set:\nbridge.peer\nbridge.priority\nbridge.type");
 #endif
 #if defined(CONFIG_ZEPHCORE_REPEATER_UPLINK) && defined(CONFIG_MQTT_LIB)

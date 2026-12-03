@@ -32,9 +32,8 @@ help
 │  └─ tempradio <freq> <bw> <sf> <cr> <minutes>
 ├─ region
 │  ├─ region
-│  ├─ region get|put|remove|list
-│  ├─ region def|load|save
-│  └─ region allowf|denyf|home|default
+│  ├─ region [def|get|put|remove|list|load|save]
+│  └─ region [allowf|denyf|home|default]
 ├─ cad (кроме SX127x)
 │  ├─ get cad
 │  ├─ get cad.stats
@@ -64,8 +63,7 @@ help
 │  └─ neighbor.remove <pubkey>
 ├─ gps
 │  ├─ gps (при GNSS)
-│  ├─ gps on|off (при GNSS)
-│  ├─ gps sync|setloc|advert (при GNSS)
+│  ├─ gps [on|off|sync|setloc|advert] (при GNSS)
 │  ├─ gps advert (без GNSS)
 │  ├─ get gps diag (при GNSS)
 │  ├─ get/set gps duty (при GNSS)
@@ -73,6 +71,7 @@ help
 │  ├─ get/set lat
 │  └─ get/set lon
 ├─ ui (при светодиодах или дисплее)
+│  ├─ leds [on|off] (при светодиодах)
 │  ├─ bl [on|off] (при подсветке)
 │  ├─ get/set leds (при светодиодах)
 │  ├─ get/set leds.brightness (при светодиодах)
@@ -84,7 +83,7 @@ help
 │  └─ get/set tz.offset (при дисплее)
 ├─ power
 │  ├─ power
-│  ├─ powersaving on|off (при поддержке)
+│  ├─ powersaving [on|off] (при поддержке)
 │  ├─ get pwrmgt.support
 │  ├─ get pwrmgt.source (при поддержке)
 │  ├─ get pwrmgt.bootreason
@@ -102,9 +101,8 @@ help
 │  ├─ sensor set <key> <value>
 │  └─ sensor list <start>
 ├─ bridge (только repeater-bridge)
-│  ├─ bridge [on|off]
-│  ├─ bridge ping|logs|unpair|bonds
-│  ├─ bridge logs N|clear
+│  ├─ bridge [on|off|ping|unpair|bonds]
+│  ├─ bridge logs [N|clear]
 │  ├─ get bridge.delay
 │  ├─ get bridge.mac
 │  ├─ set bridge.key <32-hex>
@@ -146,7 +144,7 @@ help
 ```
 
 Команды батареи вынесены в отдельную группу `help batt`. При ESP-NOW `help bridge`
-показывает только `bridge [on|off]`, `bridge ping`, чтение и настройку моста;
+показывает только `bridge [on|off|ping]`, чтение и настройку моста;
 `bridge logs`, `bridge bonds` и `bridge unpair` доступны только при BLE.
 Группа `log` показывается только при `CONFIG_LOG`; `log erase` не указан,
 поскольку файл журнала в репиттере не реализован.
@@ -202,6 +200,7 @@ help
 - `get/set battery.stats on|off (default off)` — включает ежедневную статистику заряда: напряжение в начале и конце каждых 4 часов местного дня, в 00:00 одним сообщением уходит в `messages.group`.
 - `get/set display.rotate` — читает/задаёт разворот дисплея на 180°; только поддерживаемые дисплеи.
 - `get/set bl.timeout` — читает/задаёт окно авто-гашения подсветки после последнего нажатия, секунды (0..3600); `0` — подсветка не включается вовсе. По умолчанию 10 с. Только платы с отдельной подсветкой (e-paper frontlight); экран BACKLIGHT перед LEDS переключает on/off (со звуковым подтверждением, как LEDS) и при включении возвращает последнее выбранное окно.
+- `leds [on|off]` — короткая форма `get leds` / `set leds on|off`, как у компаньена: без аргумента выводит `> on` / `> off`; `on|off` включает или выключает все светодиоды узла сразу и сохраняет выбор. Локально (USB) и удалённо (`help ui`).
 - `bl [on|off]` — без аргумента выводит состояние подсветки с окном в секундах (`> on (5 sec)` / `> off (5 sec)`; при `off` — окно, которое вернёт `bl on`), как `leds`; `off` выключает подсветку, как экран BACKLIGHT: сохраняет текущее окно и ставит `bl.timeout` в 0; `on` возвращает последнее выбранное окно (если его нет — штатное окно платы, 10 с) и сразу зажигает подсветку. Ответ `OK - bl on (5 sec)` / `OK - bl off (5 sec)`, состояние переживает перезагрузку. Пока подсветка выключена, уведомления миганием подсветки не зажигают её. Доступно локально (USB) и удалённо (`help ui`). Только платы с отдельной подсветкой.
 - `get/set dutycycle` — читает/задаёт ограничение доли времени передачи: 1..100%.
 - `get/set extra.sf` — читает/задаёт дополнительные SF для одновременного приёма на LR2021; не для SX1262.
@@ -289,8 +288,7 @@ tempradio f bw sf cr min
 ### help bridge — BLE
 
 ```text
-bridge [on|off]
-bridge ping|unpair|bonds
+bridge [on|off|ping|unpair|bonds]
 bridge logs [N|clear]
 get bridge.delay|mac
 set bridge.key <32-hex>
@@ -300,13 +298,12 @@ bridge.priority
 bridge.type
 ```
 
-Размер с NUL: 157/158 байт.
+Размер с NUL: 150/158 байт.
 
 ### help bridge — ESP-NOW
 
 ```text
-bridge [on|off]
-bridge ping
+bridge [on|off|ping]
 get bridge.delay
 get bridge.mac
 set bridge.key <32-hex>
@@ -316,4 +313,4 @@ bridge.priority
 bridge.type
 ```
 
-Размер с NUL: 133/158 байт.
+Размер с NUL: 126/158 байт.

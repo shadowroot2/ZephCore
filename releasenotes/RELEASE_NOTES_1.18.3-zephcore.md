@@ -85,6 +85,12 @@ as from the CLI), and the headless single-tap gesture sends an advert. Repeaters
 DFU page (press twice to confirm), which does what `start dfu` does. The request is queued
 from the UI thread and runs on the main thread.
 
+## `leds on|off` on repeaters and room servers
+
+Repeaters, room servers and bridges accept `leds`, `leds on` and `leds off`, the short form of
+`get leds` / `set leds on|off` a companion already has. They are listed in the USB help and in
+`help ui`.
+
 ## Timezone defaults to UTC+5
 
 A node with no saved timezone starts at `tz.offset` 5 (it was 0, UTC). A saved choice, `0`
@@ -104,7 +110,10 @@ alphabetical block; `geo.point` and `geo.radius` moved into that block. On repea
 servers the commands end with `tempradio` and `time`, then come all `get`, all `set` and all `get/set`
 lines, each alphabetical; the neighbor commands follow `clock sync`, `password <value>`, `power` and
 `powersaving` follow `gps`, `sensor` comes before `setperm`, and the tail runs `stats-*`, `clear stats`, `start dfu` and `reboot`;
-`gps` is one line there. The app CLI groups list commands before
+`gps` is one line there. On repeaters and room servers `bl [on|off]` comes before `gps`, followed by `leds [on|off]`, and every list of alternatives in the USB help is written in
+brackets, as `gps [on|off|sync|setloc|advert]` already was (`region [def|get|put|remove|list|load|save]`, `powersaving [on|off]`,
+`get/set battery.stats [on|off]`). The remote (LoRa) help writes its alternatives the same way (`gps [on|off|sync|setloc|advert]`,
+`region [def|get|put|remove|list|load|save]`, `powersaving [on|off]`, `bridge [on|off|ping|unpair|bonds]`). The app CLI groups list commands before
 their settings and the settings alphabetically, `wifi` reads `get`, `set`, then
 `get/set`, and the quick-reply group is now `help quick-reply`, right after
 `mesh`; the `reply get|set` commands themselves are unchanged. Every help lists `buzz`,
