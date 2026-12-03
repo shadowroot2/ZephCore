@@ -147,14 +147,15 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 		"ver\r\n"
 		"board\r\n"
-		"power\r\n"
 		"bat (V, %, uptime, alert settings)\r\n"
 		"uptime\r\n"
 		"advert\r\n"
 		"advert.zerohop\r\n"
 		"clock\r\n"
 		"clock sync\r\n"
-		"time <epoch>\r\n"
+		"discover.neighbors\r\n"
+		"neighbors\r\n"
+		"neighbor.remove <pubkey>\r\n"
 #if !defined(CONFIG_ZEPHCORE_NO_GPS) && \
 	(DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
     DT_HAS_COMPAT_STATUS_OKAY(u_blox_m8) || \
@@ -162,31 +163,39 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
     DT_HAS_COMPAT_STATUS_OKAY(quectel_lcx6g) || \
     DT_HAS_COMPAT_STATUS_OKAY(quectel_lc76g) || \
     DT_HAS_COMPAT_STATUS_OKAY(luatos_air530z))
-		"gps\r\n"
-		"gps on|off|sync|setloc|advert\r\n"
+		"gps [on|off|sync|setloc|advert]\r\n"
 #endif
-		CLI_BL_SWITCH_HELP
 		"password <value>\r\n"
+		"power\r\n"
+		"powersaving on|off\r\n"
+		CLI_BL_SWITCH_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 		"bridge on|off|ping|logs|keygen (keygen: local)\r\n"
 		"bridge unpair (bond reset after disconnect)\r\n"
 		"bridge bonds\r\n"
 		"bridge logs N|clear\r\n"
 #endif
-		"neighbors\r\n"
-		"neighbor.remove <pubkey>\r\n"
-		"discover.neighbors\r\n"
-		"get acl\r\n"
 		"region def|get|put|remove|list|load|save\r\n"
 		"region allowf|denyf|home|default\r\n"
-		"tempradio <freq> <bw> <sf> <cr> <minutes>\r\n"
+		"sensor get <key>\r\nsensor set <key> <value>\r\nsensor list <start>\r\n"
 		"setperm <permissions> <pubkey>\r\n"
-		"stats-packets\r\n"
-		"stats-radio\r\n"
-		"stats-core\r\n"
-		"clear stats\r\n"
-		"get role\r\n"
-		"get public.key\r\n"
+		"tempradio <freq> <bw> <sf> <cr> <minutes>\r\n"
+		"time <epoch>\r\n"
+		"get acl\r\n"
+		"get bootloader.ver\r\n"
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
+		"get bridge.delay\r\n"
+		"get bridge.mac\r\n"
+#endif
+		"get cad\r\n"
+		"get cad.auto\r\n"
+		"get cad.busycap\r\n"
+		"get cad.offset\r\n"
+		"get cad.stats\r\n"
+		"get dc.restarts\r\n"
+#if IS_ENABLED(CONFIG_ZEPHCORE_RADIO_LR2021)
+		"get freqerr\r\n"
+#endif
 #if !defined(CONFIG_ZEPHCORE_NO_GPS) && \
 	(DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
     DT_HAS_COMPAT_STATUS_OKAY(u_blox_m8) || \
@@ -194,50 +203,40 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
     DT_HAS_COMPAT_STATUS_OKAY(quectel_lcx6g) || \
     DT_HAS_COMPAT_STATUS_OKAY(quectel_lc76g) || \
     DT_HAS_COMPAT_STATUS_OKAY(luatos_air530z))
-		"get gps diag\r\n"
 		"get gps\r\n"
+		"get gps diag\r\n"
 #endif
-		"get dc.restarts\r\n"
-		"get cad\r\n"
-		"get cad.stats\r\n"
-		"get cad.auto\r\n"
-		"get cad.offset\r\n"
-		"get cad.busycap\r\n"
-		"get probe.interval\r\n"
-		"get bootloader.ver\r\n"
 #if IS_ENABLED(CONFIG_ZEPHCORE_LOOP_WAKE_STATS)
 		"get loop.wakes\r\n"
 #endif
-		"get txdelay\r\n"
-#if IS_ENABLED(CONFIG_ZEPHCORE_RADIO_LR2021)
-		"get freqerr\r\n"
-#endif
-		"get pwrmgt.support\r\n"
-		"get pwrmgt.source\r\n"
-		"get pwrmgt.bootreason\r\n"
-		"get pwrmgt.bootmv\r\n"
-		"get pm\r\n"
 #if IS_ENABLED(CONFIG_ZEPHCORE_MEM_STATS)
 		"get mem [<n>]\r\n"
 #endif
+		"get pm\r\n"
+		"get probe.interval\r\n"
+		"get public.key\r\n"
 #if IS_ENABLED(CONFIG_ZEPHCORE_POWER_DIAG)
 		"get pwr [<n>]\r\n"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
-		"get bridge.delay\r\n"
-		"get bridge.mac\r\n"
-#endif
+		"get pwrmgt.bootmv\r\n"
+		"get pwrmgt.bootreason\r\n"
+		"get pwrmgt.source\r\n"
+		"get pwrmgt.support\r\n"
+		"get role\r\n"
+		"get txdelay\r\n"
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK) && IS_ENABLED(CONFIG_MQTT_LIB)
 		"get uplink.status\r\n"
 #endif
-		"set cad.auto\r\n"
-		"set cad.offset\r\n"
-		"set probe.interval\r\n"
-		"set cad.busycap\r\n"
-		"set cad.reset\r\n"
+		"set adc.multiplier full\r\n"
+		"set adc.multiplier target <mV>\r\n"
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 		"set bridge.key <32-hex>\r\n"
 #endif
+		"set cad.auto\r\n"
+		"set cad.busycap\r\n"
+		"set cad.offset\r\n"
+		"set cad.reset\r\n"
+		"set probe.interval\r\n"
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK) && IS_ENABLED(CONFIG_MQTT_LIB)
 		"set uplink.mqtt.password <password>\r\n"
 #endif
@@ -245,8 +244,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"set uplink.wifi.psk <password>\r\n"
 #endif
 		"get/set adc.multiplier\r\n"
-		"set adc.multiplier target <mV>\r\n"
-		"set adc.multiplier full\r\n"
 		"get/set advert.interval\r\n"
 		"get/set af\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
@@ -338,11 +335,13 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK) && IS_ENABLED(CONFIG_MQTT_LIB)
 		"get/set uplink.wifi.ssid\r\n"
 #endif
-		"powersaving on|off\r\n"
-		"sensor get <key>\r\nsensor set <key> <value>\r\nsensor list <start>\r\n"
 #if IS_ENABLED(CONFIG_LOG)
 		"log start\r\nlog stop\r\n"
 #endif
+		"stats-packets\r\n"
+		"stats-radio\r\n"
+		"stats-core\r\n"
+		"clear stats\r\n"
 		"start dfu\r\n"
 		"reboot\r\n"
 		"shutdown y\r\n"
@@ -351,11 +350,8 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 	static_assert(sizeof(repeater) <= REPEATER_CLI_TX_BUF_SIZE);
 	static const char room_server[] =
 		"CLI room server:\r\n"
-		"setperm <permissions> <pubkey>\r\n"
-		"region def|get|put|remove|list|load|save\r\n"
-		"region allowf|denyf|home|default\r\n"
-		"ver\r\nboard\r\nbat (V, %, uptime, alert settings)\r\nadvert\r\nadvert.zerohop\r\n"
-		"clock sync\r\ntime <epoch>\r\n"
+		"ver\r\nboard\r\nbat (V, %, uptime, alert settings)\r\nuptime\r\nadvert\r\nadvert.zerohop\r\n"
+		"clock\r\nclock sync\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
 #if !defined(CONFIG_ZEPHCORE_NO_GPS)
 		"gps on|off|setloc|advert\r\n"
@@ -363,20 +359,29 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"gps setloc|advert\r\n"
 #endif
 #endif
+		"password <value>\r\npower\r\npowersaving on|off\r\n"
 		CLI_BL_SWITCH_HELP
+		"region def|get|put|remove|list|load|save\r\n"
+		"region allowf|denyf|home|default\r\n"
+#if !defined(CONFIG_BOARD_RPI_PICO)
+		"sensor get <key>\r\nsensor set <key> <value>\r\n"
+		"sensor list start\r\n"
+#endif
+		"setperm <permissions> <pubkey>\r\n"
+		"tempradio <freq> <bw> <sf> <cr> <minutes>\r\n"
+		"time <epoch>\r\n"
+		"get acl\r\n"
+		"get cad\r\n"
+		"get dc.restarts\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
 #if !defined(CONFIG_ZEPHCORE_NO_GPS)
 		"get gps diag\r\n"
 #endif
-		"neighbors\r\nneighbor.remove <pubkey>\r\n"
 #endif
-		"tempradio <freq> <bw> <sf> <cr> <minutes>\r\n"
-		"password <value>\r\n"
-		"stats-packets\r\nstats-radio\r\nstats-core\r\nclear stats\r\n"
-		"get acl\r\nget public.key\r\nget role\r\n"
-		"get dc.restarts\r\nget cad\r\n"
-		"set cad.auto\r\nset cad.offset\r\nset probe.interval\r\n"
-		"set cad.busycap\r\nset cad.reset\r\n"
+		"get public.key\r\n"
+		"get role\r\n"
+		"set cad.auto\r\nset cad.busycap\r\nset cad.offset\r\nset cad.reset\r\n"
+		"set probe.interval\r\n"
 		"get/set adc.multiplier\r\nget/set advert.interval\r\nget/set af\r\n"
 		"get/set allow.read.only\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
@@ -405,10 +410,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set prv.key\r\nget/set radio\r\nget/set radio.fem.rxgain\r\n"
 		"get/set radio.rxgain\r\nget/set repeat\r\nget/set rxduty\r\n"
 		"get/set tx\r\nget/set tz.offset (hours)\r\n"
-#if !defined(CONFIG_BOARD_RPI_PICO)
-		"sensor get <key>\r\nsensor set <key> <value>\r\n"
-		"sensor list start\r\n"
-#endif
+		"stats-packets\r\nstats-radio\r\nstats-core\r\nclear stats\r\n"
 #if defined(CONFIG_SOC_SERIES_NRF52) || defined(CONFIG_SOC_RP2040)
 		"start dfu\r\n"
 #endif

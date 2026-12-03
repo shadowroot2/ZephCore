@@ -1007,6 +1007,11 @@ void RoomServerMesh::handleCommand(uint32_t sender_timestamp, char* command, cha
     }
   } else if (memcmp(command, "set repeat on", 13) == 0) {
     strcpy(reply, "ERR - repeat now deprecated");  // a room server never forwards (upstream 8579c667, 481f72ca)
+  } else if (strcmp(command, "uptime") == 0 || strcmp(command, "get uptime") == 0) {
+    char formatted[32];
+    BatteryAlert::formatUptime((uint64_t)k_uptime_get(), formatted, sizeof(formatted));
+    snprintf(reply, sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE,
+             "uptime: %s", formatted);
   } else if (_battery.handleCommand(command, reply, _board)) {
     // ZEPHCORE: bat and battery.* are answered by BatteryAlert.
   } else {
@@ -1136,11 +1141,6 @@ bool RoomServerMesh::setFemRxGain(bool enable) {
 
 bool RoomServerMesh::configSideDetectors(const uint8_t* sfs, uint8_t num) {
   return getRadioDriver(_radio).configSideDetectors(sfs, num);
-}
-
-/* A room server keeps no neighbour table (it is not a repeater). */
-void RoomServerMesh::formatNeighborsReply(char* reply) {
-  strcpy(reply, "not supported");
 }
 
 uint32_t RoomServerMesh::getDutyCycleTimeoutRestarts() const {

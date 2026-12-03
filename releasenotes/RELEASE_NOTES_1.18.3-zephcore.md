@@ -66,9 +66,12 @@ says so.
 
 ## CLI help in a fixed order
 
-USB `help` lists the commands first and then every `get/set` setting in one
-alphabetical block, on companions, repeaters and room servers alike; `geo.point`
-and `geo.radius` moved into that block. The app CLI groups list commands before
+USB `help` on a companion lists the commands first and then every `get/set` setting in one
+alphabetical block; `geo.point` and `geo.radius` moved into that block. On repeaters and room
+servers the commands end with `tempradio` and `time`, then come all `get`, all `set` and all `get/set`
+lines, each alphabetical; the neighbor commands follow `clock sync`, `password <value>`, `power` and
+`powersaving` follow `gps`, `sensor` comes before `setperm`, and the tail runs `stats-*`, `clear stats`, `start dfu` and `reboot`;
+`gps` is one line there. The app CLI groups list commands before
 their settings and the settings alphabetically, `wifi` reads `get`, `set`, then
 `get/set`, and the quick-reply group is now `help quick-reply`, right after
 `mesh`; the `reply get|set` commands themselves are unchanged. Every help lists `buzz`,
