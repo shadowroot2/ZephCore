@@ -668,6 +668,11 @@
       "source": "tests/unit/prefs_codec_tests.cpp"
     },
     {
+      "id": "UNIT-PREFS-013",
+      "name": "Fresh prefs carry the ShadoW 868 profile: 867.935 MHz, 62.5 kHz, SF8, CR 4/8",
+      "source": "tests/unit/prefs_codec_tests.cpp"
+    },
+    {
       "id": "UNIT-RATE-001",
       "name": "Rate window threshold expiry and reset",
       "source": "tests/unit/policy_tests.cpp"

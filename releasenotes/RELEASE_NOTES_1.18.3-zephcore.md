@@ -116,6 +116,13 @@ A channel or contact deleted in the app (`set channel` with another or an empty 
 now disappears from the screen's chat list with its messages; until now it stayed there
 until the next reboot. A conversation open on screen is closed when the list shrinks.
 
+## Radio presets: the ShadoW profiles are back
+
+A node with no saved radio settings (a fresh one, or after a prefs reset) starts on 867.935 MHz, 62.5 kHz, SF8, CR 4/8;
+the 433 builds on 434.030 MHz with the same bandwidth, SF and CR. The port onto the author's 1.18 had replaced them with
+869.618 MHz, SF7, CR 4/5. Repeaters, room servers and observers take the same profile; an observer used to start on CR 4/5, now it uses CR 4/8 like the rest.
+A node that saved its radio settings keeps them through the upgrade.
+
 ## Timezone defaults to UTC+5
 
 A node with no saved timezone starts at `tz.offset` 5 (it was 0, UTC). A saved choice, `0`

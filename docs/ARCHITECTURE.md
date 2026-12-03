@@ -593,8 +593,8 @@ sleep.
 
 | Parameter | Default | Notes |
 |-----------|---------|-------|
-| Frequency | 869.618 MHz | EU 869.4-869.65 MHz band (500mW ERP allowed) |
-| Bandwidth | 62 kHz | |
+| Frequency | 867.935 MHz | ShadoW 868 profile; 434.030 MHz with `CONFIG_ZEPHCORE_DEFAULT_LORA_433` |
+| Bandwidth | 62.5 kHz | |
 | Spreading Factor | 8 | |
 | Coding Rate | 4/8 | |
 | Preamble | 16 symbols | |

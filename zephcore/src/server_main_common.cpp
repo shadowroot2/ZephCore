@@ -924,7 +924,7 @@ int server_main(const ServerRole &role)
 	/* Load persisted prefs and bind the radio to _prefs BEFORE begin() — the
 	 * radio reads freq/bw/sf/cr through this pointer during Mesh::begin() →
 	 * Dispatcher::begin() → Radio::begin().  Without this, the radio would
-	 * configure on NodePrefs defaults (869.618 MHz) regardless of saved
+	 * configure on NodePrefs defaults regardless of saved
 	 * settings: CLI readback looked correct but the hardware stayed on EU.
 	 * Every role binds this way; begin() refuses to start without it. */
 	data_store.loadPrefs(*role.prefs);

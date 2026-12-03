@@ -357,3 +357,11 @@ TEST(prefs_tz_text, "UNIT-PREFS-012", "Timezone offset text: exact decimal hours
         CHECK(std::strlen(l) <= 8);
     }
 }
+
+TEST(prefs_radio_profile, "UNIT-PREFS-013", "Fresh prefs carry the ShadoW 868 profile: 867.935 MHz, 62.5 kHz, SF8, CR 4/8") {
+    NodePrefs p = defaults();
+    CHECK(p.freq == 867.935f);
+    CHECK(p.bw == 62.5f);
+    CHECK(p.sf == 8);
+    CHECK(p.cr == 8);
+}
