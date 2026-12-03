@@ -284,7 +284,7 @@ static inline const char *companion_app_cli_help(const char *line)
 static inline const char *companion_remote_cli_help(const char *line)
 {
 	if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
-		return "Groups: id | rf | rf.adv | cad | mesh | flood | gps"
+		return "Groups: id | rf | rf.adv | cad | advert | flood | gps"
 #if COMPANION_HAS_GPS
 		       " | nav | tracking | geo"
 #endif
@@ -308,8 +308,8 @@ static inline const char *companion_remote_cli_help(const char *line)
 		return "get cad\nset cad.auto\nset cad.busycap\nset cad.offset\n"
 		       "set cad.reset\nset probe.interval";
 	}
-	if (strcmp(line, "help mesh") == 0) {
-		return "advert\nadvert.zerohop\nget/set advert.interval\nget/set meshtimesync";
+	if (strcmp(line, "help advert") == 0) {
+		return "advert\nadvert.zerohop\nget/set advert.interval";
 	}
 	if (strcmp(line, "help flood") == 0) {
 		return "get/set flood.advert.interval\nget/set flood.max\n"
@@ -375,10 +375,10 @@ static inline const char *companion_remote_cli_help(const char *line)
 		       "get autoshutdown.emergency";
 	}
 	if (strcmp(line, "help stat") == 0) {
-		return "stats-packets\nstats-radio\nstats-core";
+		return "stats-packets\nstats-radio\nstats-core\nget dc.restarts";
 	}
 	if (strcmp(line, "help sys") == 0) {
-		return "ver\nboard\nuptime\ntz\nget dc.restarts\nget bootloader.ver\nreboot";
+		return "ver\nboard\nuptime\ntz\nget/set meshtimesync\nreboot";
 	}
 	return nullptr;
 }
@@ -429,7 +429,7 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 #if COMPANION_HAS_GPS
 		"gps", "gps on", "gps off",
 #endif
-		"get dc.restarts", "get bootloader.ver", "get owner.info", "get advert.interval",
+		"get dc.restarts", "get owner.info", "get advert.interval",
 		"get meshtimesync", "get flood.advert.interval", "get flood.max",
 		"get flood.max.advert", "get flood.max.unscoped",
 		"get lat", "get lon",

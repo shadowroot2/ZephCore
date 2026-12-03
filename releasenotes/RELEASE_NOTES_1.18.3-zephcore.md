@@ -100,8 +100,8 @@ and `help ui` has its own `get/set` line, the `get/set` bridge settings of a rep
 (they still work).
 
 The remote `help` of a companion changes the same way: `help rf` lists one setting per line (`get freq`, `get radio`, `get tx`, `get/set af`, ...) and its advanced settings (`extra.sf`, `int.thresh`, `radio.rxgain`, `radio.fem.rxgain`) moved into the new `help rf.adv`,
-`help mesh` has a `get/set` line per setting, and the `flood.*` settings moved into the new `help flood`.
-`set tracking.interval` and `get/set v.batteryalert` no longer run from a remote contact (`get tracking.interval` still does). `bat` runs remotely and is the first line of `help power`. `clock sync`, `time <epoch>` and `get/set tz.offset` no longer run from a remote contact and are gone from the remote `help sys`. `set autoshutdown.emergency`, `set wifi.enabled` and `get/set` of `display.rotate`, `input.rotate` and `v.contact` no longer run from a remote contact either (`get autoshutdown.emergency` and `get wifi.enabled` still do).
+`help mesh` is now `help advert`, with a `get/set` line per setting (`meshtimesync` moved to `help sys`, after `tz`), and the `flood.*` settings moved into the new `help flood`.
+`set tracking.interval` and `get/set v.batteryalert` no longer run from a remote contact (`get tracking.interval` still does). `bat` runs remotely and is the first line of `help power`. `clock sync`, `time <epoch>` and `get/set tz.offset` no longer run from a remote contact and are gone from the remote `help sys`; `get bootloader.ver` no longer runs remotely either, and `get dc.restarts` moved from `help sys` to the end of `help stat`. `set autoshutdown.emergency`, `set wifi.enabled` and `get/set` of `display.rotate`, `input.rotate` and `v.contact` no longer run from a remote contact either (`get autoshutdown.emergency` and `get wifi.enabled` still do).
 
 ## Geofence: `geo.center`
 

@@ -168,11 +168,10 @@ help
 ├─ cad
 │  ├─ get cad
 │  └─ set cad.auto | cad.busycap | cad.offset | cad.reset | probe.interval
-├─ mesh
+├─ advert
 │  ├─ advert
 │  ├─ advert.zerohop
-│  ├─ get/set advert.interval
-│  └─ get/set meshtimesync
+│  └─ get/set advert.interval
 ├─ flood
 │  ├─ get/set flood.advert.interval
 │  ├─ get/set flood.max
@@ -201,14 +200,15 @@ help
 │  ├─ get adc.multiplier | autoshutdown
 │  └─ get autoshutdown.emergency
 ├─ stat
-│  └─ stats-packets | stats-radio | stats-core
+│  ├─ stats-packets | stats-radio | stats-core
+│  └─ get dc.restarts
 └─ sys
    ├─ ver | board | uptime | tz
-   ├─ get dc.restarts | bootloader.ver
+   ├─ get/set meshtimesync
    └─ reboot
 ```
 
-`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `set autoshutdown.emergency`, `get/set display.rotate`, `get/set input.rotate`, `get/set v.contact`, `set wifi.enabled`, `clock sync`, `time <epoch>`, `get/set tz.offset`, `set tracking.interval`, `get/set v.batteryalert`, `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `set tracking.group`, `set tracking.private`, `get/set tracking.group.key`, `offgrid on|off`, `clear stats`, `shutdown`, `poweroff`, OTA/DFU и `erase`.
+`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `get bootloader.ver`, `set autoshutdown.emergency`, `get/set display.rotate`, `get/set input.rotate`, `get/set v.contact`, `set wifi.enabled`, `clock sync`, `time <epoch>`, `get/set tz.offset`, `set tracking.interval`, `get/set v.batteryalert`, `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `set tracking.group`, `set tracking.private`, `get/set tracking.group.key`, `offgrid on|off`, `clear stats`, `shutdown`, `poweroff`, OTA/DFU и `erase`.
 
 ### Команды и описание
 

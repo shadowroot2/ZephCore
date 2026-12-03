@@ -194,7 +194,8 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
         CHECK(std::strlen(reply) <= 172);
     }
 	for (const char *command : app_commands) {
-		const char *reply = companion_remote_cli_help(command);
+		const char *reply = companion_remote_cli_help(
+			std::strcmp(command, "help mesh") == 0 ? "help advert" : command);
 		CHECK(reply != nullptr);
 		CHECK(std::strlen(reply) < 158);
 	}
@@ -205,15 +206,23 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(std::strcmp(companion_remote_cli_help("help cad"),
 	                  "get cad\nset cad.auto\nset cad.busycap\nset cad.offset\n"
 	                  "set cad.reset\nset probe.interval") == 0);
+	CHECK(std::strstr(companion_remote_cli_help("help stat"), "stats-core\nget dc.restarts") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help sys"), "dc.restarts") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help sys"), "tz\nget/set meshtimesync\nreboot") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help advert"), "meshtimesync") == nullptr);
+	CHECK(companion_remote_cli_command_allowed("get meshtimesync"));
+	CHECK(companion_remote_cli_command_allowed("set meshtimesync 1"));
+	CHECK(std::strstr(companion_remote_cli_help("help sys"), "bootloader") == nullptr);
 	CHECK(std::strlen(companion_remote_cli_help("help rf.adv")) < 158);
 	CHECK(std::strstr(companion_remote_cli_help("help rf"), "get/set:") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help rf"), "extra.sf") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help rf.adv"), "get/set radio.fem.rxgain") != nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help mesh"), "advert\nadvert.zerohop\n") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help advert"), "advert\nadvert.zerohop\n") != nullptr);
+	CHECK(companion_remote_cli_help("help mesh") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help"), "id | rf | rf.adv | cad") != nullptr);
 	CHECK(std::strlen(companion_remote_cli_help("help flood")) < 158);
-	CHECK(std::strstr(companion_remote_cli_help("help mesh"), "flood") == nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help"), "mesh | flood | gps") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help advert"), "flood") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help"), "advert | flood | gps") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help ui"), "leds [on|off]\nbl [on|off]\n") != nullptr);
 	CHECK(std::strstr(companion_app_cli_help("help ui"), "get/set bl.timeout\n") != nullptr);
 	CHECK(!companion_remote_cli_command_allowed("bl on extra"));
@@ -249,7 +258,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		"get nav.interval", "set nav.interval 2",
 		"set autoshutdown.emergency 1", "get display.rotate", "set display.rotate 1",
 		"get input.rotate", "set input.rotate 1", "get v.contact", "set v.contact on",
-		"set wifi.enabled 0", "clock sync", "time 1700000000", "get tz.offset", "set tz.offset 5",
+		"set wifi.enabled 0", "get bootloader.ver", "clock sync", "time 1700000000", "get tz.offset", "set tz.offset 5",
 		"get v.batteryalert", "set v.batteryalert 3400",
 		"get geo.radius", "set geo.radius 3000",
 		"get wifi.ssid", "clear stats",
