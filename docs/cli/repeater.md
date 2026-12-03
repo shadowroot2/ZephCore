@@ -122,6 +122,7 @@ help
 │  ├─ stats-packets
 │  ├─ stats-radio
 │  ├─ stats-core
+│  ├─ stats-charge
 │  ├─ clear stats
 │  ├─ get pm (при ESP32 light sleep)
 │  ├─ get mem [<n>]
@@ -175,6 +176,7 @@ help
 - `stats-packets` — выводит статистику пакетов.
 - `stats-radio` — выводит статистику радио.
 - `stats-core` — выводит системную статистику.
+- `stats-charge` — выводит накопленную за сегодня статистику заряда (включается `battery.stats on`): по строке на 4-часовое окно, `[00-04] 3.98V -> 3.94V`.
 - `clear stats` — сбрасывает статистику.
 - `get role` — выводит фактическую роль устройства.
 - `get public.key` — выводит открытый ключ.

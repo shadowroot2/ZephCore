@@ -190,7 +190,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"sensor get <key>\nsensor set <key> <value>\nsensor list <start>");
 #endif
 	REMOTE_HELP_STRING(stat,
-		"stats-packets\nstats-radio\nstats-core\nclear stats"
+		"stats-packets\nstats-radio\nstats-core\nstats-charge\nclear stats"
 #if REPEATER_HELP_HAS_PM
 		"\nget pm"
 #endif

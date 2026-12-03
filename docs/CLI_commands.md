@@ -164,6 +164,7 @@ Regions control which flood packets the repeater forwards. The region tree is hi
 | `clear stats` | Reset all statistics counters. Local-only on companion |
 | `send.heard <ts>` | *(ZephCore only, companion)* One-shot heard-count for a channel send with that message timestamp: `> <n>` is how many neighbours repeated the flood, `0` — nobody did yet, `-1` — unknown timestamp or the measurement already expired. Query a few seconds after the send (5 is a good window); the stored send and its count are consumed. Also `get send.heard <ts>`. Local-only |
 | `stats-core` | *(USB only)* Display core mesh statistics |
+| `stats-charge` | *(repeaters and room servers)* The battery voltage collected today by `battery.stats on`: one line per 4-hour window with readings, `[00-04] 3.98V -> 3.94V` (first -> last), without the group message's name and header (the message itself uses the shorter `00-04 3.98->3.94V`). `stats-charge: off (set battery.stats on)` while it is off, `stats-charge: no data yet` before the first reading. Not cleared by `clear stats` |
 | `stats-radio` | *(USB only)* Display radio statistics |
 | `stats-packets` | *(USB only)* Display packet statistics |
 | `log start` | Enable additional RX/TX lines in Zephyr logging when `CONFIG_LOG=y` |

@@ -268,6 +268,7 @@ help
 │  ├─ stats-packets
 │  ├─ stats-radio
 │  ├─ stats-core
+│  ├─ stats-charge
 │  ├─ clear stats
 │  ├─ get pm (при ESP32 light sleep)
 │  ├─ get mem [<n>]

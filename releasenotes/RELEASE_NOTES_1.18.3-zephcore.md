@@ -96,6 +96,7 @@ alert to a group as a repeater does, configured with `battery.alert`, `battery.a
 through the local day (`tz.offset`) and, at 00:00, posts it to `messages.group` as one message:
 `🔋 Заряд:` and a line per 4 hours, `00-04 3.98->3.94V` (first and last reading of the window;
 windows without readings are left out). The statistics live in RAM and start over after each post or reboot.
+`stats-charge` prints the day collected so far, without the name and header, as `[00-04] 3.98V -> 3.94V`.
 
 ## The button wakes the board from Power OFF again
 

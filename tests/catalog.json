@@ -28,6 +28,11 @@
       "source": "tests/unit/battery_stat_tests.cpp"
     },
     {
+      "id": "UNIT-BATSTAT-004",
+      "name": "The day so far is listed without the prefix and header",
+      "source": "tests/unit/battery_stat_tests.cpp"
+    },
+    {
       "id": "UNIT-BATTERY-001",
       "name": "Battery endpoints interpolation multicell scaling and monotonicity",
       "source": "tests/unit/helper_tests.cpp"

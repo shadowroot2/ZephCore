@@ -342,6 +342,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"stats-packets\r\n"
 		"stats-radio\r\n"
 		"stats-core\r\n"
+		"stats-charge\r\n"
 		"clear stats\r\n"
 		"start dfu\r\n"
 		"reboot\r\n"
@@ -411,7 +412,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set prv.key\r\nget/set radio\r\nget/set radio.fem.rxgain\r\n"
 		"get/set radio.rxgain\r\nget/set repeat\r\nget/set rxduty\r\n"
 		"get/set tx\r\nget/set tz.offset (hours)\r\n"
-		"stats-packets\r\nstats-radio\r\nstats-core\r\nclear stats\r\n"
+		"stats-packets\r\nstats-radio\r\nstats-core\r\nstats-charge\r\nclear stats\r\n"
 #if defined(CONFIG_SOC_SERIES_NRF52) || defined(CONFIG_SOC_RP2040)
 		"start dfu\r\n"
 #endif

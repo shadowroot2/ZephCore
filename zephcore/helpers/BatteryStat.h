@@ -71,6 +71,28 @@ public:
 
 	void done() { count_ = 0; }
 
+	/* The day so far, one line per bucket with samples, joined by '\n'.
+	 * False when nothing was sampled yet. */
+	bool today(char *out, size_t cap) const
+	{
+		size_t n = 0;
+		bool any = false;
+
+		out[0] = '\0';
+		for (unsigned b = 0; b < BUCKETS && active_; b++) {
+			if (!seen_[b]) {
+				continue;
+			}
+			char line[LINE_MAX];
+
+			format_line(line, sizeof(line), b, true);
+			n = append(out, cap, n, any ? "\n" : "");
+			n = append(out, cap, n, line);
+			any = true;
+		}
+		return any;
+	}
+
 private:
 	static constexpr size_t LINE_MAX = 40;
 
@@ -90,6 +112,20 @@ private:
 		snprintf(out, cap, "%u.%02u", (unsigned)(mv / 1000U), (unsigned)((mv % 1000U) / 10U));
 	}
 
+	/* The report line is short to fit one group message; `today` is a CLI reply. */
+	void format_line(char *out, size_t cap, unsigned b, bool wide) const
+	{
+		char from[10], to[10];
+
+		volts(from, sizeof(from), first_[b]);
+		volts(to, sizeof(to), last_[b]);
+		if (wide) {
+			snprintf(out, cap, "[%02u-%02u] %sV -> %sV", b * 4U, (b + 1U) * 4U, from, to);
+		} else {
+			snprintf(out, cap, "%02u-%02u %s->%sV", b * 4U, (b + 1U) * 4U, from, to);
+		}
+	}
+
 	void roll()
 	{
 		count_ = 0;
@@ -97,12 +133,7 @@ private:
 			if (!seen_[b]) {
 				continue;
 			}
-			char from[10], to[10];
-
-			volts(from, sizeof(from), first_[b]);
-			volts(to, sizeof(to), last_[b]);
-			snprintf(lines_[count_++], LINE_MAX, "%02u-%02u %s->%sV",
-				 b * 4U, (b + 1U) * 4U, from, to);
+			format_line(lines_[count_++], LINE_MAX, b, false);
 		}
 		memset(seen_, 0, sizeof(seen_));
 	}

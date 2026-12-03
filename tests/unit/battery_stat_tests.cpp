@@ -79,3 +79,17 @@ TEST(battery_stat_one_message, "UNIT-BATSTAT-003",
 	}
 	CHECK(lines == 6);
 }
+
+TEST(battery_stat_today, "UNIT-BATSTAT-004",
+     "The day so far is listed without the prefix and header") {
+	BatteryStat stat;
+	char text[BatteryStat::TEXT_MAX + 1];
+
+	CHECK(!stat.today(text, sizeof(text)));
+	stat.sample(DAY0 + H(1, 0), 3300);
+	stat.sample(DAY0 + H(6, 0), 3290);
+	stat.sample(DAY0 + H(6, 30), 3280);
+	CHECK(stat.today(text, sizeof(text)));
+	CHECK(std::string(text) == "[00-04] 3.30V -> 3.30V\n[04-08] 3.29V -> 3.28V");
+	CHECK(!stat.reportPending());
+}

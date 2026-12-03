@@ -89,6 +89,14 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 			 prefs_.stat_enabled ? "on" : "off");
 		return true;
 	}
+	if (strcmp(command, "stats-charge") == 0) {
+		if (!prefs_.stat_enabled) {
+			strcpy(reply, "stats-charge: off (set battery.stats on)");
+		} else if (!stat_.today(reply, CLI_REMOTE_REPLY_SIZE - 3)) {
+			strcpy(reply, "stats-charge: no data yet");
+		}
+		return true;
+	}
 	if (strcmp(command, "get battery.stats") == 0) {
 		sprintf(reply, "battery.stats: %s (daily at 00:00, %s)",
 			prefs_.stat_enabled ? "on" : "off", prefs_.group_name);
