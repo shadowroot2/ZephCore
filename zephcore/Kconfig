@@ -14,7 +14,7 @@ config ESP32_WIFI_NET_ALLOC_SPIRAM
 # WiFi companion on an ESP32-S3 without PSRAM: the WiFi heap is the system heap,
 # and Espressif's ADD_SIZE reservation (51 KB for WiFi alone) is sized for its
 # default 10 static / 32 dynamic RX and 32 TX buffers. Bound the buffers and size
-# the heap from measurement instead (72 KB, HEAP_MEM_POOL_SIZE in
+# the heap from measurement instead (68 KB, HEAP_MEM_POOL_SIZE in
 # wifi_companion.conf): measured 2026-09-24 on a XIAO ESP32-S3 built without
 # PSRAM, peak 61.6 KB under devdocs/tools/mem_load.py, and heap exhaustion under
 # a ~10k frames/s flood recovers (devdocs/lld/08-connectivity.md §13). Saves
@@ -120,6 +120,14 @@ source "$(ZEPHYR_BASE)/subsys/logging/Kconfig.template.log_config"
 
 menu "ZephCore"
 
+config ZEPHCORE_NO_GPS
+	bool "Build without GPS features"
+	default n
+	help
+	  Kill switch for everything GPS: the gps/lat/lon CLI family, nav, geo,
+	  tracking and the GPS screens disappear from the build (companion and
+	  server roles alike). Use for nodes that go out without a GNSS module.
+
 config ZEPHCORE_QSPI_RDID_PROBE
 	bool "QSPI flash bring-up probe"
 	help
@@ -162,6 +170,21 @@ config ZEPHCORE_ROLE_REPEATER
 	  LoRa mesh repeater with USB serial CLI interface.
 	  No BLE stack. Has ACL authentication, region filtering,
 	  neighbor tracking, and full CLI command set.
+
+config ZEPHCORE_ROLE_REPEATER_BRIDGE
+	bool "Repeater Bridge (ESP-NOW / BLE)"
+	depends on SOC_FAMILY_ESPRESSIF_ESP32 || SOC_FAMILY_NORDIC_NRF
+	select NETWORKING if SOC_FAMILY_ESPRESSIF_ESP32
+	select WIFI if SOC_FAMILY_ESPRESSIF_ESP32
+	select WIFI_ESP32 if SOC_FAMILY_ESPRESSIF_ESP32
+	select BT
+	select BT_PERIPHERAL
+	select BT_CENTRAL
+	select BT_SMP
+	select BT_GATT_CLIENT
+	help
+	  Repeater with an encrypted ESP-NOW or BLE backhaul to another bridge.
+	  Only group/flood packets and adverts cross the bridge.
 
 config ZEPHCORE_ROLE_OBSERVER
 	bool "Observer (listen-only, WiFi+MQTT)"
@@ -207,6 +230,18 @@ config ZEPHCORE_ROLE_KISS_MODEM
 	  console.
 
 endchoice
+
+config ZEPHCORE_ROLE_REPEATER_BASE
+	bool
+	default y if ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_REPEATER_BRIDGE
+
+config ZEPHCORE_ESPNOW_BRIDGE
+	bool
+	default y if ZEPHCORE_ROLE_REPEATER_BRIDGE && SOC_FAMILY_ESPRESSIF_ESP32
+
+config ZEPHCORE_BLE_REPEATER_BRIDGE
+	bool
+	default y if ZEPHCORE_ROLE_REPEATER_BRIDGE
 
 config ZEPHCORE_COMPANION_USB
 	bool "Enable USB CDC companion transport"
@@ -254,11 +289,19 @@ config ZEPHCORE_COMPANION_SERIAL
 	  On by default for a board without Bluetooth that names the chosen node
 	  (the LoRa-E5 mini): the UART is then its only companion link.
 
-if ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
+config ZEPHCORE_COMPANION_SERIAL_POLLING
+	bool "Poll the plain-UART companion transport"
+	depends on ZEPHCORE_COMPANION_SERIAL
+	default n
+	help
+	  Use uart_poll_in()/uart_poll_out() for bridges which do not provide
+	  reliable UART interrupts. Native USB CDC is unaffected.
+
+if ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
 
 config ZEPHCORE_REPEATER_UPLINK
 	bool "Enable repeater WiFi+MQTT uplink"
-	depends on ZEPHCORE_ROLE_REPEATER && SOC_FAMILY_ESPRESSIF_ESP32
+	depends on ZEPHCORE_ROLE_REPEATER_BASE && SOC_FAMILY_ESPRESSIF_ESP32
 	default n
 	help
 	  Adds observer-style WiFi station and MQTT packet publishing to
@@ -332,7 +375,7 @@ config ZEPHCORE_PACKET_POOL_SIZE
 	  queue. A forwarder's two radios share the one pool and hold forwards
 	  for the other side's slot draw, so it gets more.
 
-endif # ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
+endif # ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
 
 config ZEPHCORE_TIMESYNC_QUORUM
 	int "Mesh time sync: consensus quorum"
@@ -369,6 +412,21 @@ config ZEPHCORE_MAX_CONTACTS
 	help
 	  Maximum number of contacts that can be stored.
 
+config ZEPHCORE_REMOTE_POINT_SAVE_CLI
+	bool "Remote CLI accepts wp save"
+	default n
+	help
+	  Let a remote CLI contact run the point saves (wp save).
+	  They stay local-only everywhere else; the M3-MAMA profile opts in.
+
+config ZEPHCORE_POWER_ANNOUNCE
+	bool "Announce power on and power off on the tracking group"
+	default n
+	help
+	  Send a short notice to the tracking group when the node powers on
+	  (right after the boot advert) and just before it powers off. The
+	  M3-MAMA profile opts in.
+
 config ZEPHCORE_MAX_CHANNELS
 	int "Maximum number of channels"
 	default 40
@@ -377,10 +435,12 @@ config ZEPHCORE_MAX_CHANNELS
 
 config ZEPHCORE_OFFLINE_QUEUE_SIZE
 	int "Offline message queue size"
-	default 256
+	default 128
 	help
-	  Size of the offline message queue for incoming messages.
-	  Arduino MeshCore uses 256 for both T1000-E and Wio Tracker.
+	  Size of the offline message queue for messages waiting for the app.
+	  173 bytes of DRAM per slot. Arduino MeshCore uses 256; 128 is still
+	  more undelivered messages than a reconnect drains comfortably and
+	  frees 22 KB on DRAM-bound companions. Boards may override.
 
 config ZEPHCORE_ACK_TABLE_SIZE
 	int "ACK tracking table size"
@@ -407,6 +467,12 @@ config ZEPHCORE_ADVERT_PATH_TABLE_SIZE
 	  Size of recently-heard advert path table.
 
 menu "BLE Configuration"
+
+config ZEPHCORE_BLE_BOOT_DIAG
+	bool "Print BLE boot diagnostics"
+	default n
+	help
+	  Print low-level BLE initialization checkpoints with printk().
 
 config ZEPHCORE_BLE_PASSKEY
 	int "BLE pairing passkey (6 digits)"
@@ -465,6 +531,24 @@ config ZEPHCORE_BLE_ADV_SLOW_INTERVAL
 	help
 	  Advertising interval in 0.625ms units.
 	  338 = 211.25ms (Apple-compliant, used after 60s fast window).
+
+config ZEPHCORE_CLI_DFU
+	bool
+	default y if SOC_SERIES_NRF52 || SOC_SERIES_ESP32S3
+	help
+	  The board adapter implements a software jump to the DFU bootloader.
+
+config ZEPHCORE_CLI_PWRMGT
+	bool
+	default y if SOC_SERIES_NRF52
+	help
+	  The board adapter implements power-source and boot-voltage queries.
+
+config ZEPHCORE_CLI_POWERSAVING
+	bool
+	default y if SOC_FAMILY_NORDIC_NRF || (PM && SOC_FAMILY_ESPRESSIF_ESP32)
+	help
+	  The server loop implements the runtime powersaving preference.
 
 config ZEPHCORE_BLE_DFU
 	bool "Buttonless BLE DFU (legacy Nordic/Adafruit OTA jump)"
@@ -555,7 +639,7 @@ config ZEPHCORE_HOUSEKEEPING_INTERVAL_MS
 
 config ZEPHCORE_MAINTENANCE_BACKSTOP_MS
 	int "Repeater / room server maintenance backstop (ms)"
-	depends on ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
+	depends on ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
 	default 60000
 	range 15000 600000
 	help
@@ -711,8 +795,16 @@ config ZEPHCORE_RADIO_SX127X
 
 endchoice
 
+config ZEPHCORE_DEFAULT_LORA_433
+	bool "Use the 433 MHz LoRa default profile"
+	default n
+	help
+	  Use 434.030 MHz, 62.5 kHz bandwidth, SF8 and coding rate 4/8 for
+	  fresh preferences. Saved radio preferences take precedence.
+
 config ZEPHCORE_DEFAULT_TX_POWER_DBM
 	int "Default TX power (dBm)"
+	default 17 if ZEPHCORE_DEFAULT_LORA_433
 	default 22
 	range -9 22
 	help
@@ -782,6 +874,14 @@ config ZEPHCORE_VBAT_MV_MULTIPLIER
 	    };
 
 	  Formula: mv = (raw * multiplier) / 4096
+
+config ZEPHCORE_AHT_TEMP_OFFSET_MILLIC
+	int "AHT temperature calibration offset (milli-Celsius)"
+	default 0
+	range -20000 20000
+	help
+	  Calibration added to AHT10/AHT20 temperature readings. Boards whose
+	  sensor placement causes a known thermal offset set this in board.conf.
 
 config ZEPHCORE_LED_PWM
 	def_bool $(dt_alias_enabled,heartbeat-pwm-led) || $(dt_alias_enabled,lora-tx-pwm-led)
@@ -1014,6 +1114,15 @@ config ZEPHCORE_RTC_AUTODISCOVER
 
 menu "GPS Configuration"
 
+config ZEPHCORE_GPS_SATELLITE_TELEMETRY
+	bool "Report GPS satellite count as self luminosity"
+	default n
+	help
+	  Expose the existing satellite count on the self luminosity channel.
+	  Requires location and environment telemetry permissions; a real
+	  board-local light sensor takes precedence.
+
+
 config ZEPHCORE_GPS_POLL_INTERVAL_SEC
 	int "GPS poll interval in seconds"
 	default 300
@@ -1080,7 +1189,7 @@ config ZEPHCORE_GPS_NMEA_DUMP
 config ZEPHCORE_GPS_NAV_MODE
 	int "GNSS navigation dynamic model (CASIC $PCAS11)"
 	range -1 7
-	default 1 if ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
+	default 1 if ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
 	default 3
 	help
 	  Dynamic model sent to CASIC-family GNSS modules (Quectel L76K/L76KB,
@@ -1106,7 +1215,7 @@ config ZEPHCORE_GPS_SAT_DIAG
 	# this on for every GNSS-less repeater target.
 	depends on GNSS
 	select GNSS_SATELLITES
-	default y if ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_FORWARDER
+	default y if ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_FORWARDER
 	help
 	  Tally tracked satellites per constellation from GSV sentences and
 	  report them in "get gps" as sys=G<n>/R<n>/E<n>/B<n>/?<n>
@@ -1223,7 +1332,7 @@ menu "WiFi OTA Update"
 
 config ZEPHCORE_WIFI_OTA
 	bool "WiFi OTA firmware update"
-	depends on ZEPHCORE_ROLE_REPEATER
+	depends on ZEPHCORE_ROLE_REPEATER_BASE
 	help
 	  Enable WiFi AP + HTTP server for OTA firmware updates.
 	  Auto-enabled for ESP32 repeater builds via wifi_ota.conf.
@@ -1291,6 +1400,21 @@ config ZEPHCORE_UI_MULTI_TAP
 	  based on tap count. Supports 1-4 tap levels via devicetree.
 	  Single-tap has ~400ms latency (waits for window to expire).
 
+config ZEPHCORE_HEADLESS_SOS_ADVERT_GESTURE
+	bool "Enable headless SOS/advert button gesture"
+	depends on ZEPHCORE_UI_BUTTONS && !ZEPHCORE_UI_DISPLAY
+	help
+	  A single tap opens the delayed-action/SOS hold window. By default the
+	  delayed action is Advert. While a manual SOS is waiting for GPS, that
+	  single tap cancels it instead.
+
+config ZEPHCORE_HEADLESS_SINGLE_TAP_TRACKING
+	bool "Use Tracking as the headless single-tap action"
+	depends on ZEPHCORE_HEADLESS_SOS_ADVERT_GESTURE
+	help
+	  Keep the single-tap plus hold SOS gesture, but run Tracking instead of
+	  Advert when its hold window expires. The two-tap action becomes Advert.
+
 config ZEPHCORE_UI_BUZZER
 	bool "Enable buzzer"
 	default y if $(dt_nodelabel_enabled,buzzer)
@@ -1322,6 +1446,25 @@ config ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS
 	  Time in milliseconds before the display turns off
 	  after the last user interaction. Set to 0 to disable.
 
+config ZEPHCORE_UI_CHAT_COUNT
+	int "Conversations kept in the feed's list"
+	default 12
+	depends on ZEPHCORE_UI_DISPLAY
+	help
+	  How many conversations the message feed keeps at once, each with
+	  its own ring of messages.  Every conversation costs about 1.7 KB
+	  times the ring size in RAM; a board tight on DRAM can lower it.
+
+config ZEPHCORE_NAV_HOLD_BACKLIGHT
+	bool "Keep the display backlight on while navigating"
+	default y
+	depends on ZEPHCORE_UI_DISPLAY
+	help
+	  Pin the display (and its backlight) on for the whole navigation
+	  session: the auto-off timer stays disarmed until nav off or the
+	  arrival auto-STOP. A board that wants its frontlight to follow
+	  the usual auto-off during nav (T-Echo, battery) sets this to n.
+
 config ZEPHCORE_UI_TIME_SOURCE_FRESH_HOURS
 	int "Clock source tag freshness window (hours)"
 	default 12
@@ -1334,15 +1477,23 @@ config ZEPHCORE_UI_TIME_SOURCE_FRESH_HOURS
 	  (no freshness expiry). Drift on a 50 ppm crystal is ~4 s/day,
 	  so this is a trust/freshness signal, not an accuracy limit.
 
+config ZEPHCORE_UI_TIMEZONE_OFFSET_MINUTES
+	int "UI timezone offset from UTC (minutes)"
+	default 300
+	range -1439 1439
+	help
+	  Applied only while rendering local UI clocks. Protocol timestamps stay UTC.
+
 config ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
 	int "Low-battery auto-shutdown threshold (mV, 0 = disabled)"
 	default 3200 if SOC_SERIES_NRF52
 	default 0
 	help
-	  Companion only. When the battery falls below this voltage the device
-	  shows a brief "Low Battery / Shutting Down" notice (3 s on OLED;
-	  e-paper persists without delay) and enters System OFF to protect the
-	  cell from over-discharge. The check piggybacks the existing periodic
+	  Companion and the server roles (repeater, room server). When the
+	  battery falls below this voltage the device shows a brief
+	  "Low Battery / Shutting Down" notice (3 s on OLED; e-paper persists
+	  without delay) and enters System OFF to protect the cell from
+	  over-discharge. The check piggybacks the existing periodic
 	  housekeeping tick (no extra polling) and is skipped while externally
 	  powered (USB/charger) via MainBoard::isExternalPowered().
 
@@ -1354,11 +1505,25 @@ config ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
 	  tunable at runtime over the USB CLI ("set autoshutdown <mv>" /
 	  "get autoshutdown", 0 = off or 1-5000 mV), persisted to flash.
 
-	  Defaults ON (3300) for nRF52 only: that is where isExternalPowered()
+	  Defaults ON (3200) for nRF52 only: that is where isExternalPowered()
 	  reads VBUS, so the "plugged in" gate actually works. ESP32 / MG24 /
 	  nRF54L stay at 0 (off) — isExternalPowered() is a stub there, so a
 	  USB/mains-powered node could otherwise self-shutdown on a low ADC
 	  reading. Set explicitly per board to enable once VBUS detect exists.
+
+	  A companion with an app connected announces the power-off and waits a
+	  short grace; a server has nobody to tell and stores the reason for the
+	  next boot instead.
+
+config ZEPHCORE_UI_FEED_COUNT
+	int "Messages kept in the PUBLIC feed"
+	default 10
+	range 3 32
+	depends on ZEPHCORE_ROLE_COMPANION && ZEPHCORE_UI_DISPLAY
+	help
+	  How many incoming messages the PUBLIC screen keeps in RAM, newest
+	  first. Each entry costs about 214 bytes, so this is the lever when a
+	  RAM-bound companion needs room.
 
 config ZEPHCORE_UI_CONFIRM_WINDOW_MS
 	int "Double-press confirmation window (ms)"

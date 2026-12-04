@@ -9,6 +9,7 @@
 #include <helpers/MeshTimeSync.h>
 #include <helpers/NodePrefs.h>
 #include "RepeaterDataStore.h"
+#include "BatteryAlert.h"
 
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/ClientACL.h>
@@ -72,6 +73,7 @@ class RoomServerMesh : public mesh::Mesh, public CommonCLICallbacks {
   // ZEPHCORE: our board handle and datastore instead of FILESYSTEM* _fs.
   mesh::MainBoard& _board;
   RepeaterDataStore* _store;
+  BatteryAlert _battery;
   uint32_t last_millis;
   uint64_t uptime_millis;
   unsigned long next_local_advert, next_flood_advert;
@@ -121,6 +123,7 @@ class RoomServerMesh : public mesh::Mesh, public CommonCLICallbacks {
   int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
 
   void timeSyncTick();  // ZEPHCORE
+  void batteryAlertTick();  // ZEPHCORE
   uint32_t msUntilNextPush();  // ZEPHCORE
   void handleRegionLoadLine(uint32_t sender_timestamp, char* command, char* reply);  // ZEPHCORE
 
@@ -221,7 +224,6 @@ public:
   void setTxPower(int8_t power_dbm) override;
   bool setRxBoostedGain(bool enable) override;
 
-  void formatNeighborsReply(char *reply) override;  // ZEPHCORE: defined in the .cpp
   void formatStatsReply(char *reply) override;
   void formatRadioStatsReply(char *reply) override;
   void formatPacketStatsReply(char *reply) override;
@@ -245,6 +247,11 @@ public:
   bool configSideDetectors(const uint8_t* sfs, uint8_t num) override;
   MeshTimeSync* getMeshTimeSync() override { return &_timesync; }
   void noteGPSTimeSync() { _timesync.noteGPSSync((uint32_t)(k_uptime_get() / 1000)); }
+
+  /* Auto-shutdown: queue the notice in the messages group; false when no
+   * packet could be had. txPending(): packets are still waiting or on the air. */
+  bool sendShutdownNotice(uint16_t battery_mv);
+  bool txPending() const { return _mgr->getOutboundTotal() > 0 || _radio->isTxActive(); }
   float getContentionEstimate() const override {
     return getContentionTracker().getContentionEstimate();
   }

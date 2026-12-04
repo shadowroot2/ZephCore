@@ -49,9 +49,13 @@ public:
 
 	bool isWarmedUp() const { return _finalized_count >= WARMUP_PACKETS; }
 
+	/* Dupe observation window; covers SF12 2-hop. Public: a heard-verdict
+	 * (TrackingBacklog.h) may only ask once the window has closed, or a
+	 * repeat landing inside it is lost to extractDupeCount(). */
+	static constexpr uint32_t WINDOW_MS = 10000;
+
 private:
 	static constexpr int RING_SIZE = 24;              /* max concurrent tracked retransmits */
-	static constexpr uint32_t WINDOW_MS = 10000;      /* dupe observation window; covers SF12 2-hop */
 	static constexpr int EMA_SHIFT = 3;               /* alpha = 1/8 */
 	static constexpr int WARMUP_PACKETS = 4;          /* min samples before EMA is trusted */
 	static constexpr uint32_t STALE_MS = 300000;      /* 5 min: reset EMA if no traffic */
@@ -70,6 +74,7 @@ private:
 		uint32_t first_seen_ms;
 		uint8_t dupe_count;
 		bool active;
+		bool folded; /* sample folded into the EMA; the count stays answerable */
 	};
 
 	Entry _ring[RING_SIZE];

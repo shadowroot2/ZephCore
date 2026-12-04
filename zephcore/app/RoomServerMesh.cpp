@@ -2,6 +2,7 @@
 
 // ZEPHCORE: platform includes and helpers.
 #include <mesh/Utils.h>
+#include "PowerPolicy.h"
 #include <Serial.h>
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/TxtDataHelpers.h>
@@ -786,6 +787,7 @@ RoomServerMesh::RoomServerMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh:
 // ZEPHCORE: ours. Zephyr storage and radio setup.
 void RoomServerMesh::begin(RepeaterDataStore* store) {
   _store = store;
+  _battery.begin(_store, *getRTCClock());
 
   /* Prefs and identity are loaded by the caller (main_room_server.cpp) before
    * begin() — the radio reads freq/bw/sf/cr through _prefs during
@@ -1064,6 +1066,16 @@ void RoomServerMesh::handleCommand(uint32_t sender_timestamp, char* command, cha
     }
   } else if (memcmp(command, "set repeat on", 13) == 0) {
     strcpy(reply, "ERR - repeat now deprecated");  // a room server never forwards (upstream 8579c667, 481f72ca)
+  } else if (strcmp(command, "uptime") == 0 || strcmp(command, "get uptime") == 0) {
+    char formatted[32];
+    BatteryAlert::formatUptime((uint64_t)k_uptime_get(), formatted, sizeof(formatted));
+    snprintf(reply, sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE,
+             "uptime: %s", formatted);
+  } else if (_battery.handleCommand(command, reply, _board)) {
+    // ZEPHCORE: bat and battery.* are answered by BatteryAlert.
+  } else if (server_power_command(command, reply,
+                                  sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE)) {
+    // ZEPHCORE: get/set autoshutdown.
   } else {
     _cli.handleCommand(sender_timestamp, command, reply);
   }
@@ -1073,9 +1085,41 @@ bool RoomServerMesh::saveFilter(ClientInfo* client) {
   return client->isAdmin();    // only save Admins
 }
 
+// ZEPHCORE: ours.
+void RoomServerMesh::batteryAlertTick() {
+  mesh::GroupChannel channel;
+  uint8_t data[BatteryAlert::DATA_SIZE];
+  size_t len;
+  if (!_battery.poll(_board, *getRTCClock(), _prefs.node_name,
+                     tz_offset_minutes(_prefs.tz_offset), channel, data, len)) return;
+  mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, len);
+  if (!pkt) {
+    LOG_WRN("Battery alert: no packet available");
+    return;
+  }
+  sendFloodScoped(default_scope, pkt, 0, _prefs.path_hash_mode + 1);
+  _battery.sent(*getRTCClock());
+}
+
+// ZEPHCORE: ours. The low-battery auto-shutdown notice, as the companion sends it.
+bool RoomServerMesh::sendShutdownNotice(uint16_t battery_mv) {
+  mesh::GroupChannel channel;
+  uint8_t data[BatteryAlert::DATA_SIZE];
+  size_t len;
+  _battery.shutdownMessage(_board, *getRTCClock(), _prefs.node_name, battery_mv, channel, data, len);
+  mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, len);
+  if (!pkt) {
+    LOG_WRN("Shutdown notice: no packet available");
+    return false;
+  }
+  sendFloodScoped(default_scope, pkt, 0, _prefs.path_hash_mode + 1);
+  return true;
+}
+
 // ZEPHCORE: ours. Deadline-driven maintenance.
 void RoomServerMesh::loop() {
   mesh::Mesh::loop();
+  batteryAlertTick();
 
   /* Room server: round-robin push of unsynced posts to logged-in clients. */
   if (millisHasNowPassed(next_push) && acl.getNumClients() > 0) {
@@ -1175,11 +1219,6 @@ bool RoomServerMesh::setFemRxGain(bool enable) {
 
 bool RoomServerMesh::configSideDetectors(const uint8_t* sfs, uint8_t num) {
   return getRadioDriver(_radio).configSideDetectors(sfs, num);
-}
-
-/* A room server keeps no neighbour table (it is not a repeater). */
-void RoomServerMesh::formatNeighborsReply(char* reply) {
-  strcpy(reply, "not supported");
 }
 
 uint32_t RoomServerMesh::getDutyCycleTimeoutRestarts() const {
@@ -1303,6 +1342,10 @@ uint32_t RoomServerMesh::msUntilNextPush() {
 uint32_t RoomServerMesh::msUntilNextMaintenance() {
   uint32_t now = (uint32_t)_ms->getMillis();
   uint32_t next = mesh::Mesh::msUntilNextMaintenance();
+
+  if (_battery.armed()) {
+    next = mesh::maintenanceSooner(next, _battery.msUntilCheck());
+  }
 
   /* Advert timers.  0 means "disabled" for both. */
   if (next_flood_advert) {

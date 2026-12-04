@@ -8,6 +8,7 @@
 #include <helpers/BaseChatMesh.h>
 #include <helpers/BaseSerialInterface.h>
 #include <helpers/MeshTimeSync.h>
+#include <helpers/SendFeedbackIndex.h>
 #include <helpers/TransportKeyStore.h>
 #include <ZephyrDataStore.h>
 #include <NodePrefs.h>
@@ -89,6 +90,7 @@ typedef void (*PinChangeCallback)(uint32_t new_pin);
 #define COMPANION_CLI_PREFIX_ROOM 3
 typedef void (*CompanionCLICallback)(const char *command, uint32_t sender_timestamp,
 	uint8_t reply_hdr_used, char *reply);
+typedef const char *(*CompanionCLIHelpCallback)(const char *command);
 
 class CompanionMesh : public BaseChatMesh, public DataStoreHost {
 public:
@@ -117,10 +119,19 @@ public:
 	void setRadioReconfigureCallback(RadioReconfigureCallback cb) { _radio_reconfig_cb = cb; }
 	void setPinChangeCallback(PinChangeCallback cb) { _pin_change_cb = cb; }
 	void setCLICallback(CompanionCLICallback cb) { _cli_exec_cb = cb; }
+	void setCLIHelpCallback(CompanionCLIHelpCallback cb) { _cli_help_cb = cb; }
+	void setRemoteCLIHelpCallback(CompanionCLIHelpCallback cb) { _remote_cli_help_cb = cb; }
+
+	/* Heard-count for a channel send made from this companion (CLI
+	 * `send.heard <ts>`): sums the retransmit dupes ContentionTracker
+	 * recorded for the matching send, or -1 when the timestamp is unknown
+	 * or the measurement already expired. One-shot: the entries and the
+	 * dupe counts are consumed. */
+	int queryChannelSendHeard(uint32_t ts);
 
 	/* The companion CLI (upstream MyMesh::handleCommand). Front-ends: the app's
-	 * CMD_RUN_CLI_COMMAND, the USB text console and the v-contact chat (all
-	 * local, sender_timestamp 0), and TXT_TYPE_CLI_COMMAND from a contact with
+	 * CMD_RUN_CLI_COMMAND and USB text console (local, sender_timestamp 0),
+	 * and TXT_TYPE_CLI_COMMAND from a contact with
 	 * flag 0x10. False for an unknown command. */
 	bool handleCommand(const char *command, uint32_t sender_timestamp, char *reply);
 
@@ -181,9 +192,12 @@ public:
 			const char *text, bool delivered);
 
 	/* A channel message sent from the device UI, queued for the app as
-	 * "<marker> <node_name>: <text>"; the marker says whether a repeat was heard. */
+	 * "<marker> <node_name>: <text>"; the marker is "(>>N)" with the
+	 * number of neighbours that repeated the message. */
 	void queueLocalSentChannelMessage(uint8_t channel_idx, uint32_t timestamp,
-			const char *text, bool heard_repeat);
+			const char *text, int repeaters);
+	void queueLocalAutomatedChannelMessage(const mesh::GroupChannel &channel,
+			uint32_t timestamp, const char *text);
 
 	/* DataStoreHost interface */
 	bool onContactLoaded(const ContactInfo &c) override;
@@ -323,6 +337,8 @@ private:
 		bool active;
 	};
 	AckEntry _ack_table[ACK_TABLE_SIZE];
+
+	SendFeedbackIndex _send_feedback;
 
 	AdvertPath _advert_paths[ADVERT_PATH_TABLE_SIZE];
 
@@ -483,8 +499,12 @@ private:
 
 	void queueMessage(const ContactInfo &contact, uint8_t txt_type, mesh::Packet *pkt,
 		 uint32_t sender_timestamp, const uint8_t *extra, int extra_len, const char *text);
+	void queueLocalChannelMessage(uint8_t channel_idx, uint32_t timestamp,
+		 const char *text, const char *marker);
 
 	CompanionCLICallback _cli_exec_cb;
+	CompanionCLIHelpCallback _cli_help_cb;
+	CompanionCLIHelpCallback _remote_cli_help_cb;
 
 	/* ---- V-contact state (app/VContact.cpp) ---- */
 	/* _vcontact_lastmod == 0: not activated yet. The clock was invalid when it

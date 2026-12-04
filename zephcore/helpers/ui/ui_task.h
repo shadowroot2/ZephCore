@@ -19,6 +19,35 @@
 extern "C" {
 #endif
 
+/* The server roles (repeater, room server) show the status pages only: no
+ * message feed, groups or companion screens. */
+#if defined(ZEPHCORE_REPEATER) || defined(ZEPHCORE_ROOM_SERVER)
+#define ZEPHCORE_UI_SERVER 1
+#endif
+
+/* Update entry: nRF bootloader DFU, or the ESP32 BLE OTA window. Repeaters and
+ * room servers with a display get the DFU page on the chips where "start dfu" exists (nRF52, ESP32-S3). */
+#if defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
+    defined(CONFIG_SOC_FAMILY_NORDIC_NRF) && defined(CONFIG_ZEPHCORE_CLI_DFU)
+#define UI_UPDATE_DFU 1
+#define UI_DFU_ACTION_LABEL "Enter DFU Mode"
+#define UI_UPDATE_AVAILABLE 1
+#elif defined(ZEPHCORE_UI_SERVER) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
+    (defined(CONFIG_SOC_SERIES_NRF52) || defined(CONFIG_SOC_SERIES_ESP32S3))
+#define UI_UPDATE_DFU 1
+#define UI_DFU_ACTION_LABEL "Enter DFU Mode"
+#define UI_UPDATE_AVAILABLE 1
+#elif defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
+    defined(CONFIG_ZEPHCORE_BLE_OTA)
+#define UI_UPDATE_DFU 0
+#define UI_DFU_ACTION_LABEL "BLE OTA"
+#define UI_UPDATE_AVAILABLE 1
+#else
+#define UI_UPDATE_DFU 0
+#define UI_DFU_ACTION_LABEL ""
+#define UI_UPDATE_AVAILABLE 0
+#endif
+
 /* UI notification events (from mesh/BLE layer) */
 enum ui_event {
 	UI_EVENT_NONE = 0,
@@ -74,6 +103,11 @@ void ui_led_heartbeat_init(void);
  * @param event  The UI event type
  */
 void ui_notify(enum ui_event event);
+
+void ui_request_render(void); /* ZEPHCORE: explicit event-driven repaint */
+void ui_request_render_now(void); /* ZEPHCORE: skip the repaint debounce */
+void ui_home_refresh_set(bool on); /* ZEPHCORE: 5 s repaint while navigating */
+void ui_show_dfu_mode(void);
 
 /**
  * Update the message count shown on the messages page.
@@ -158,6 +192,11 @@ void ui_clear_recent(void);
  */
 void ui_set_gps_available(bool available);
 
+/** Physical GPS switch state, when the board exposes gps-switch in DT. */
+void ui_set_gps_switch(bool present, bool enabled);
+bool ui_gps_switch_present(void);
+bool ui_gps_switch_is_on(void);
+
 /**
  * Set GPS enabled state (for display page).
  */
@@ -192,6 +231,9 @@ void ui_set_link_transports(uint8_t mask);
  */
 void ui_set_wifi(uint8_t state, const char *ssid, const char *ip, uint16_t port);
 
+/** Persisted WiFi enable state shown by the WiFi page. */
+void ui_set_wifi_enabled(bool enabled);
+
 /**
  * Set notification mode (for display page).
  */
@@ -202,10 +244,21 @@ void ui_set_buzzer_mode(uint8_t mode);
  */
 void ui_set_leds_disabled(bool disabled);
 
+void ui_set_bridge_enabled(bool enabled);
+void ui_set_bridge_connected(bool connected);
+void ui_set_bridge_status(const char *status);
+void ui_set_bridge_addresses(const char *local, const char *peer);
+void ui_set_bridge_metrics(uint8_t priority, uint32_t forwarded, uint32_t skipped);
+
+bool ui_leds_disabled(void);
+
 /**
  * Enable or disable the heartbeat LED.
  */
 void ui_set_heartbeat_led(bool enabled);
+
+void ui_led_set_ble_connected(bool connected);
+void ui_led_set_ble_enabled(bool enabled);
 
 /**
  * Flash the heartbeat LED immediately on message receipt.
@@ -213,11 +266,17 @@ void ui_set_heartbeat_led(bool enabled);
  */
 void ui_led_flash_msg(void);
 
+void ui_led_force_tx(void);
+void ui_led_confirm_state(bool enabled);
+
 /**
  * Flash the heartbeat LED 3 times as a visual shutdown indicator.
  * Used when the buzzer is muted — gives visual feedback on power-off.
  */
 void ui_led_flash_shutdown(void);
+
+void ui_shutdown(void);
+bool ui_request_manual_shutdown(void);
 
 /**
  * Set offgrid mode (client repeat) state for display page.
@@ -229,6 +288,17 @@ void ui_set_offgrid_mode(bool enabled);
  * provider() must return millivolts (0 if no battery hardware).
  */
 void ui_set_battery_provider(uint16_t (*mv)(void), uint8_t (*pct)(void));
+
+/**
+ * Register the external-power provider used by charging indicators.
+ */
+void ui_set_power_source_provider(bool (*provider)(void));
+
+/**
+ * True while USB/charger power is present: the charge-usb-detect GPIO when
+ * the board has one, the registered external-power provider otherwise.
+ */
+bool ui_external_power_present(void);
 
 /**
  * Lazy battery refresh: re-read the ADC only if cached value is stale.
@@ -244,6 +314,8 @@ void ui_refresh_battery(void);
  * main loop still has a notice to deliver. Nothing without a display.
  */
 void ui_show_low_battery(bool hold);
+
+bool ui_shutdown_in_progress(void);
 
 /**
  * Drop the battery-refresh freshness timestamp. The next
@@ -261,10 +333,21 @@ void ui_invalidate_battery_cache(void);
  * @param path_len   Hop count (OUT_PATH_UNKNOWN = direct/unknown)
  * @param from_name  Sender display name
  * @param text       Message text
+ * @param ts         Sender timestamp (unix seconds, 0 = unknown)
  * @param msg_count  Updated offline queue message count
  */
+/* Put a conversation the node already knows about into the list without
+ * recording a message: the channels and contacts are there at boot, before
+ * anything arrives.  `kind` is a UI_CHAT_KIND_* — it sorts the list and
+ * picks the marker the row wears. */
+void ui_seed_chat(const char *name, uint8_t kind);
+
+/* Take a conversation out of the list: its channel or contact was deleted. */
+void ui_forget_chat(const char *name);
+
 void ui_notify_contact_msg(uint8_t path_len, const char *from_name,
-			   const char *text, uint16_t msg_count);
+			   const char *text, uint32_t ts, uint16_t msg_count,
+			   uint8_t kind);
 
 /**
  * Notify UI of a received channel message.
@@ -275,9 +358,40 @@ void ui_notify_contact_msg(uint8_t path_len, const char *from_name,
  * @param ts            Sender timestamp (epoch)
  * @param path_len      Hop count (OUT_PATH_UNKNOWN = direct/unknown)
  * @param msg_count     Updated offline queue message count
+ * @param kind          UI_CHAT_KIND_* of the conversation
  */
 void ui_notify_channel_msg(const char *channel_name, const char *text,
-			   uint32_t ts, uint8_t path_len, uint16_t msg_count);
+			   uint32_t ts, uint8_t path_len, uint16_t msg_count,
+			   uint8_t kind);
+
+/**
+ * Notify UI of a message the node itself just sent into a conversation.
+ * Same shape as a received one, but it is not news to its reader: no
+ * message buzz and no queue-count bump.
+ *
+ * @param chat_name  Conversation name (channel or contact)
+ * @param is_group   True for a channel conversation
+ * @param text       Message text ("<sender>: " prefix splits to the head row)
+ * @param ts         Send timestamp (unix seconds)
+ */
+void ui_push_own_msg(const char *chat_name, bool is_group, const char *text,
+		     uint32_t ts);
+
+/**
+ * Stamp the outcome of an own message sent at `ts` into the feed: mark is
+ * UI_MSG_MARK_DELIVERED, UI_MSG_MARK_FAILED or UI_MSG_MARK_HEARD (heard =
+ * neighbours that repeated the message).  The message is found in the
+ * named conversation and the screen repaints.
+ */
+void ui_own_msg_mark(const char *chat_name, uint32_t ts, uint8_t mark,
+		     uint8_t heard);
+
+/**
+ * Match a mesh ACK against the button-UI's own pending sends (quick
+ * replies).  On a match the send is stamped delivered and out_pubkey
+ * receives the recipient's key prefix for the caller's own lookup.
+ */
+bool ui_send_try_match_ack(uint32_t ack, uint8_t out_pubkey[6]);
 
 /**
  * Notify UI that an outbound packet was transmitted.

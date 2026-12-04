@@ -31,7 +31,12 @@ bool ZephyrSensorManager::querySensors(uint8_t requester_permissions, CayenneLPP
 	}
 
 	if (requester_permissions & TELEM_PERM_ENVIRONMENT) {
+		float charge_power;
+		if (env_charge_power_read(&charge_power)) {
+			telemetry.addPower(TELEM_CHANNEL_SELF, charge_power);
+		}
 		uint8_t next_available_channel = TELEM_CHANNEL_SELF + 1;
+		bool local_luminosity = false;
 
 		for (int i = 0; i < env_sensor_count(); i++) {
 			struct env_sensor_reading r;
@@ -42,6 +47,7 @@ bool ZephyrSensorManager::querySensors(uint8_t requester_permissions, CayenneLPP
 				continue;  /* the channel stays taken: numbering stays stable */
 			}
 			if (r.fields & ENV_F_LUMINOSITY) {
+				local_luminosity |= board_local;
 				float lum = r.luminosity < 0.0f ? 0.0f : r.luminosity;
 
 				telemetry.addLuminosity(ch, (uint32_t)(lum > 65535.0f ? 65535.0f : lum));
@@ -68,6 +74,16 @@ bool ZephyrSensorManager::querySensors(uint8_t requester_permissions, CayenneLPP
 				telemetry.addPower(ch, r.power_w);
 			}
 		}
+
+#if defined(CONFIG_ZEPHCORE_GPS_SATELLITE_TELEMETRY) && defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BASE)
+		if (!local_luminosity && (requester_permissions & TELEM_PERM_LOCATION)) {
+			struct gps_state_info info;
+			gps_get_state_info(&info);
+			telemetry.addLuminosity(TELEM_CHANNEL_SELF, info.satellites);
+		}
+#else
+		(void)local_luminosity;
+#endif
 	}
 	return true;
 }

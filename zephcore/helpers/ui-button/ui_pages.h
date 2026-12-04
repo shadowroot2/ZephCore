@@ -14,13 +14,29 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+#include <helpers/ui/ui_task.h>
+
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
+/* The conversation list, its feed and the emoji map are display-only: a
+ * headless board has no screen to draw them and no RAM to carry them. */
+#include <helpers/ui/UiFeed.h>
+#endif
+#include <zephyr/devicetree.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+/* ZEPHCORE: one action button — KEY_ENTER is the zephyr,input-longpress
+ * long-code, so a short ENTER is already a hold and no double press exists. */
+#define ENTER_IS_A_HOLD(node) || (DT_PROP_BY_IDX(node, long_codes, 0) == INPUT_KEY_ENTER)
+#define ENTER_FROM_HOLD (0 DT_FOREACH_STATUS_OKAY(zephyr_input_longpress, ENTER_IS_A_HOLD))
+
 /* ========== Page Definitions ========== */
 enum ui_page {
 	UI_PAGE_MESSAGES = 0,   /* MSG count + connection status */
+	UI_PAGE_PUBLIC,         /* ZEPHCORE: incoming message feed, newest first */
 	UI_PAGE_RECENT,         /* Recently heard contacts */
 	UI_PAGE_RADIO,          /* LoRa params (freq, SF, BW, CR, power, noise) */
 	UI_PAGE_TRAFFIC,        /* TX/RX packet activity graph */
@@ -29,10 +45,16 @@ enum ui_page {
 	UI_PAGE_ADVERT,         /* Send broadcast advert */
 	UI_PAGE_GPS,            /* GPS status / position */
 	UI_PAGE_BUZZER,         /* Buzzer mute toggle */
+	UI_PAGE_BACKLIGHT,      /* Backlight window toggle (e-paper frontlight) */
 	UI_PAGE_LEDS,           /* LED enable/disable toggle */
 	UI_PAGE_SENSORS,        /* Environment sensor data */
 	UI_PAGE_OFFGRID,        /* Offgrid mode (client repeat) toggle */
 	UI_PAGE_DFU,            /* BLE DFU bootloader entry */
+	UI_PAGE_TRACKING,       /* Periodic #tracks location reporting */
+	UI_PAGE_SOS,            /* Send SOS group message */
+	UI_PAGE_GPS_HOME,       /* ZEPHCORE: saved point + navigation */
+	UI_PAGE_BRIDGE,         /* Repeater bridge backhaul toggle */
+	UI_PAGE_BRIDGE_INFO,    /* Repeater bridge priority and forwarding stats */
 	UI_PAGE_SHUTDOWN,       /* Hibernate / power off */
 	UI_PAGE_STATUS,         /* Repeater status (uptime, time, packets) */
 	UI_PAGE_COUNT
@@ -61,6 +83,28 @@ struct ui_state {
 	} recent[4];
 	uint8_t  recent_count;
 
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
+	/* PUBLIC feed: last incoming messages, newest first. Written from the
+	 * mesh thread, read by the UI task; see ui_chat_push() for the
+	 * publication order that makes that safe. A headless board has no
+	 * screen to show it and no RAM to spare for it. */
+	struct ui_chat_list chats;	/* channels first, then direct chats */
+	uint8_t  chat_sel;		/* list index in display order */
+	bool     chat_open;		/* inside the selected conversation */
+	struct ui_feed_cursor chat_view; /* row at the top of its feed */
+	/* The quick-reply picker over an open conversation: the non-empty
+	 * presets in slot order, then "Отмена" as the last row. */
+	bool     qr_open;
+	uint8_t  qr_sel;		/* picker row, wraps over all rows */
+	uint8_t  qr_count;		/* preset rows shown */
+	int8_t   qr_slot[7];		/* picker row -> quick_reply slot */
+	/* One preset's text.  7 is QUICK_REPLY_SLOTS and 61 is
+	 * QUICK_REPLY_LEN in NodePrefs.h (30 Cyrillic characters + NUL),
+	 * spelled out — that header is C++-only and this one is included
+	 * from C. */
+	char     qr_text[7][61];
+#endif
+
 	/* Radio page */
 	uint32_t lora_freq_hz;
 	uint8_t  lora_sf;
@@ -83,6 +127,7 @@ struct ui_state {
 
 #ifdef CONFIG_ZEPHCORE_COMPANION_WIFI
 	/* WiFi page */
+	bool     wifi_enabled;     /* persisted wifi.enabled preference */
 	uint8_t  wifi_state;       /* enum ui_wifi_state */
 	uint16_t wifi_port;        /* TCP port of the app socket */
 	char     wifi_ssid[33];
@@ -92,6 +137,8 @@ struct ui_state {
 	/* GPS page */
 	bool     gps_available;    /* true = GNSS hardware detected at boot */
 	bool     gps_enabled;      /* GPS hardware on/off */
+	bool     gps_switch_present;
+	bool     gps_switch_on;
 	bool     gps_has_fix;
 	uint8_t  gps_satellites;
 	int32_t  gps_lat_mdeg;    /* latitude in milli-degrees */
@@ -101,11 +148,23 @@ struct ui_state {
 	uint32_t gps_last_fix_age_s;  /* seconds since last fix (UINT32_MAX=never) */
 	uint32_t gps_next_search_s;   /* seconds until next search (0=now/off) */
 
+	/* Tracking page */
+	bool     tracking_enabled;
+	uint16_t tracking_interval_minutes;
+
 	/* Buzzer page */
 	uint8_t  buzzer_mode;      /* ZEPHCORE_BUZZER_{OFF,ON,VIBRATE} */
 
 	/* LEDs page */
 	bool     leds_disabled;    /* true = LEDs off */
+	bool     bridge_enabled;   /* true = repeater bridge backhaul active */
+	bool     bridge_connected; /* true = bridge transport link is ready */
+	char     bridge_local_mac[18];
+	char     bridge_peer_mac[18];
+	char     bridge_status[10];
+	uint8_t  bridge_priority;
+	uint32_t bridge_forwarded;
+	uint32_t bridge_skipped;
 
 	/* Sensors page */
 
@@ -118,9 +177,17 @@ struct ui_state {
 	/* Transient feedback (shown briefly after action) */
 	uint32_t advert_sent_time;   /* uptime ms when advert was sent (0=idle) */
 	bool     advert_was_flood;   /* true if last advert was flood */
+	uint32_t sos_sent_time;      /* uptime ms when SOS was queued (0=idle) */
+	bool     sos_waiting_fix;    /* SOS is waiting for a GPS fix */
+	bool     sos_send_failed;    /* last SOS queue attempt failed */
 	uint32_t offgrid_confirm_time; /* uptime ms when offgrid toggle confirm started (0=idle) */
 	uint32_t dfu_confirm_time;   /* uptime ms when DFU confirm started (0=idle) */
 	uint32_t shutdown_confirm_time; /* uptime ms when shutdown confirm started (0=idle) */
+	int home_status;             /* HOME_STATUS_* */
+	uint32_t home_status_until;  /* HOME_STATUS_SAVED expiry (0 = none) */
+	uint32_t home_save_confirm;  /* uptime ms when save confirm started (0=idle) */
+	bool nav_active;
+	uint32_t home_wrong_way_until; /* "Wrong WAY!" while uptime < this (0=idle) */
 };
 
 /**
@@ -128,6 +195,24 @@ struct ui_state {
  * @param flood true if flood advert, false if zero-hop
  */
 void ui_pages_advert_sent(bool flood);
+
+/** SOS status feedback for the SOS page. */
+void ui_pages_sos_waiting(void);
+void ui_pages_sos_sent(bool success);
+void ui_pages_sos_clear(void);
+void ui_pages_set_tracking(bool enabled, uint16_t interval_minutes);
+/* How many text rows the PUBLIC feed shows per page (the N/M counter takes
+ * the last row).  Used to step the feed cursor by one page. */
+int ui_pages_feed_page_rows(void);
+
+/* GPS HOME page state (ZEPHCORE). */
+#define HOME_STATUS_IDLE    0
+#define HOME_STATUS_WAITING 1
+#define HOME_STATUS_SAVED   2
+#define HOME_STATUS_NOFIX   3
+void ui_pages_set_home_status(int status);
+void ui_pages_set_nav_active(bool active);
+void ui_pages_set_home_wrong_way(bool active);
 
 /**
  * Get the global UI state for updating from main app.

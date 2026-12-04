@@ -6,6 +6,7 @@
 #include "CompanionMesh.h"
 #include <mesh/Utils.h>
 #include <helpers/TxtDataHelpers.h>
+#include <helpers/TrackingMessage.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,8 +20,11 @@
 #endif
 #include <adapters/gps/ZephyrGPSManager.h>
 #include <helpers/time_sync.h>
+#include <helpers/CompanionCLIHelp.h>
+#include <helpers/CommonCLI.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON) || IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_JOYSTICK)
 #include <ui_task.h>
+#include <UiFeed.h>
 #define ZEPHCORE_HAS_UI_TASK 1
 #endif
 #include <joystick_ui_hooks.h>
@@ -32,10 +36,14 @@ LOG_MODULE_REGISTER(zephcore_companion, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 /* UI notification helper => path_len extraction + uniform call through ui_task.h */
 #if ZEPHCORE_HAS_UI_TASK
 static void notify_contact_msg_ui(
-	const ContactInfo &contact, mesh::Packet *pkt, const char *text, int queue_count
+	const ContactInfo &contact, mesh::Packet *pkt, const char *text,
+	uint32_t sender_timestamp, int queue_count
 ){
 	uint8_t path_len = (pkt && pkt->isRouteFlood()) ? pkt->path_len : OUT_PATH_UNKNOWN;
-	ui_notify_contact_msg(path_len, contact.name, text, (uint16_t)queue_count);
+	ui_notify_contact_msg(path_len, contact.name, text, sender_timestamp,
+			      (uint16_t)queue_count,
+			      contact.type == ADV_TYPE_ROOM ? UI_CHAT_KIND_ROOM
+							    : UI_CHAT_KIND_DIRECT);
 }
 #endif
 
@@ -83,6 +91,8 @@ CompanionMesh::CompanionMesh(mesh::Radio &radio, mesh::MillisecondClock &ms, mes
 	memset(_send_scope.key, 0, sizeof(_send_scope.key));
 	_send_scope_force_unscoped = false;
 	_cli_exec_cb = nullptr;
+	_cli_help_cb = nullptr;
+	_remote_cli_help_cb = nullptr;
 	memset(_vcontact_pubkey, 0, sizeof(_vcontact_pubkey));
 	_vcontact_lastmod = 0;
 	memset(_vcontact_recent_ts, 0, sizeof(_vcontact_recent_ts));
@@ -784,6 +794,12 @@ ContactInfo *CompanionMesh::processAck(const uint8_t *data)
 			return lookupContactByPubKey(recipient_pubkey, 6);
 		}
 	}
+	{
+		uint8_t recipient_pubkey[6];
+		if (ui_send_try_match_ack(ack_crc, recipient_pubkey)) {
+			return lookupContactByPubKey(recipient_pubkey, 6);
+		}
+	}
 	return checkConnectionsAck(data);
 }
 
@@ -803,7 +819,7 @@ void CompanionMesh::onMessageRecv(const ContactInfo &contact, mesh::Packet *pkt,
 	queueMessage(contact, TXT_TYPE_PLAIN, pkt, sender_timestamp, nullptr, 0, text);
 	pushMsgWaiting();
 #if ZEPHCORE_HAS_UI_TASK
-	notify_contact_msg_ui(contact, pkt, text, _offline_queue_count);
+	notify_contact_msg_ui(contact, pkt, text, sender_timestamp, _offline_queue_count);
 #endif
 }
 
@@ -908,10 +924,35 @@ void CompanionMesh::queueLocalSentContactMessage(const ContactInfo &contact,
 }
 
 void CompanionMesh::queueLocalSentChannelMessage(uint8_t channel_idx,
-	uint32_t timestamp, const char *text, bool heard_repeat)
+	uint32_t timestamp, const char *text, int repeaters)
+{
+	/* "(>>N)": how many neighbours repeated the message on its way out. */
+	char marker[12];
+
+	if (repeaters < 0) {
+		repeaters = 0;
+	}
+	snprintf(marker, sizeof(marker), "(>>%d) ", repeaters);
+	queueLocalChannelMessage(channel_idx, timestamp, text, marker);
+}
+
+void CompanionMesh::queueLocalAutomatedChannelMessage(
+	const mesh::GroupChannel &channel, uint32_t timestamp, const char *text)
+{
+	int channel_idx = findChannelIdx(channel);
+	if (channel_idx < 0 || channel_idx >= MAX_GROUP_CHANNELS) {
+		LOG_WRN("local channel mirror: destination not found");
+		return;
+	}
+	queueLocalChannelMessage((uint8_t)channel_idx, timestamp, text, "(>>) ");
+}
+
+void CompanionMesh::queueLocalChannelMessage(uint8_t channel_idx,
+	uint32_t timestamp, const char *text, const char *marker)
 {
 	if (!text) return;
 	uint8_t frame[MAX_FRAME_SIZE];
+	const size_t frame_limit = sizeof(_offline_queue[0].buf);
 	int i = 0;
 
 	if (_app_target_ver >= 3) {
@@ -930,25 +971,18 @@ void CompanionMesh::queueLocalSentChannelMessage(uint8_t channel_idx,
 	put_le32(&frame[i], timestamp);
 	i += 4;
 
-	/* Channel wire-text is "<sender_name>: <body>" — the same prefix
-	 * BaseChatMesh::sendGroupMessage applied over LoRa.  Prepend a
-	 * heard/unheard marker so the phone app can distinguish whether the
-	 * mesh propagated our flood. */
-	const char *marker = heard_repeat ? "(>>\xe2\x9c\x93) "    /* (>>✓) UTF-8 */
-									  : "(>>\xe2\x9c\x97) ";   /* (>>✗) UTF-8 */
-	int n = snprintf((char *)&frame[i], sizeof(frame) - i, "%s%s: ", marker, prefs.node_name);
+	int n = snprintf((char *)&frame[i], frame_limit - i, "%s%s: ", marker, prefs.node_name);
 	if (n < 0) n = 0;
-	if ((size_t)n > sizeof(frame) - i) n = sizeof(frame) - i;
+	if ((size_t)n >= frame_limit - i) n = frame_limit - i - 1;
 	i += n;
 	size_t text_len = strlen(text);
-	if (i + text_len > sizeof(frame)) {
-		text_len = sizeof(frame) - i;
+	if (i + text_len > frame_limit) {
+		text_len = frame_limit - i;
 	}
 	memcpy(&frame[i], text, text_len);
 	i += text_len;
 
-	LOG_DBG("queueLocalSentChannelMessage: frame_len=%d channel_idx=%d heard=%d",
-		i, channel_idx, (int)heard_repeat);
+	LOG_DBG("queueLocalChannelMessage: frame_len=%d channel_idx=%d", i, channel_idx);
 	addToOfflineQueue(frame, i);
 	pushMsgWaiting();
 }
@@ -973,6 +1007,28 @@ void CompanionMesh::onCLICommandRecv(const ContactInfo &contact, mesh::Packet *p
 {
 	markConnectionActive(contact);  // in case this is from a server, and we have a connection
 	if (contact.isRemoteCLIAllowed()) {
+		const char *command = text;
+		char *help_reply = reply;
+		uint8_t prefix_len = 0;
+		char normalized[MAX_TEXT_LEN + 1];
+
+		while (*command == ' ') command++;
+		if (strlen(command) > 4 && command[2] == '|') {
+			memcpy(help_reply, command, 3);
+			help_reply += 3;
+			command += 3;
+			prefix_len = 3;
+		}
+		if (command[0] >= 'A' && command[0] <= 'Z') {
+			snprintf(normalized, sizeof(normalized), "%s", command);
+			normalized[0] = (char)(normalized[0] - 'A' + 'a');
+			command = normalized;
+		}
+		const char *help = _remote_cli_help_cb ? _remote_cli_help_cb(command) : nullptr;
+		if (help != nullptr) {
+			snprintf(help_reply, CLI_REMOTE_REPLY_SIZE - prefix_len, "%s", help);
+			return;
+		}
 		if (!handleCommand(text, sender_timestamp, reply)) {
 			strcat(reply, "Unknown command");  // reply may have cmd prefix from 'text'
 		}
@@ -980,43 +1036,6 @@ void CompanionMesh::onCLICommandRecv(const ContactInfo &contact, mesh::Packet *p
 		queueMessage(contact, TXT_TYPE_CLI_COMMAND, pkt, sender_timestamp, nullptr, 0, text);
 		pushMsgWaiting();
 	}
-}
-
-/* Over the air, a contact with flag 0x10 reaches the commands upstream's
- * companion handles (MyMesh::handleCommand and CommonRadioPrefs) and nothing
- * else: the ZephCore-only commands (start ota/dfu, erase, prv.key, clkreboot,
- * v.contact, autoshutdown, ...) stay local. */
-static bool isUpstreamCompanionCommand(const char *cmd)
-{
-	static const char *const exact[] = {
-		"get radio", "get freq", "get af", "get dutycycle", "get int.thresh", "get cad",
-		"get radio.rxgain", "get tx", "get rxdelay", "get agc.reset.interval",
-		"get path.hash.mode", "get multi.acks", "get txdelay", "get direct.txdelay",
-		"reboot", "poweroff", "shutdown", "get name", "get wifi.pwd", "set wifi.clear",
-		"get wifi.ssid", "get wifi.enabled", "get wifi.status", "get wifi.ip",
-		"board", "ver", "get tz.offset", "get adc.multiplier",
-		"get ble.name", "set ble.name", "get buzzer",
-		"gps", "gps fix", "gps period", "gps fix_stats", "gps diag", "gps firstfix",
-		"gps guard", "gps fence", "gps ref",  /* CONFIG_ZEPHCORE_GPS_GUARD */
-	};
-	static const char *const prefix[] = {
-		"set radio ", "set af ", "set dutycycle ", "set int.thresh ", "set cad ",
-		"set radio.rxgain ", "get tx ", "set tx ", "set rxdelay ", "set agc.reset.interval ",
-		"set path.hash.mode ", "set multi.acks ", "set txdelay ", "set direct.txdelay ",
-		"set name ", "set pin ", "set wifi.ssid ", "set wifi.pwd ", "set wifi.enabled ",
-		"set tz.offset ", "set adc.multiplier ", "set ble.name ",
-		"set buzzer ",
-		/* upstream's CommonGpsPrefs, matched by prefix as there */
-		"gps once", "gps on", "gps off", "gps period ", "gps sync", "gps firstfix ",
-		"gps guard ", "gps fence ",
-	};
-	for (const char *e : exact) {
-		if (strcmp(cmd, e) == 0) return true;
-	}
-	for (const char *p : prefix) {
-		if (strncmp(cmd, p, strlen(p)) == 0) return true;
-	}
-	return false;
 }
 
 bool CompanionMesh::handleCommand(const char *command, uint32_t sender_timestamp, char *reply)
@@ -1032,12 +1051,24 @@ bool CompanionMesh::handleCommand(const char *command, uint32_t sender_timestamp
 	}
 	*reply = 0;
 
-	if (sender_timestamp != 0 && !isUpstreamCompanionCommand(command)) {
+	if (sender_timestamp != 0 && !companion_remote_cli_command_allowed(command)) {
 		return false;
 	}
 	if (_cli_exec_cb == nullptr) {
 		strcpy(reply, "CLI not available");
 		return true;
+	}
+	if (sender_timestamp != 0) {
+		char local_reply[COMPANION_CLI_REPLY_SIZE] = {};
+		_cli_exec_cb(command, sender_timestamp, 0, local_reply);
+		if (local_reply[0] != '\0') {
+			size_t cap = CLI_REMOTE_REPLY_SIZE - hdr_used;
+			size_t n = strnlen(local_reply, cap - 1);
+			memcpy(reply, local_reply, n);
+			reply[n] = '\0';
+			return true;
+		}
+		return false;
 	}
 	_cli_exec_cb(command, sender_timestamp, hdr_used, reply);
 	return *reply != 0;
@@ -1055,7 +1086,7 @@ void CompanionMesh::onSignedMessageRecv(const ContactInfo &contact, mesh::Packet
 	queueMessage(contact, TXT_TYPE_SIGNED_PLAIN, pkt, sender_timestamp, sender_prefix, 4, text);
 	pushMsgWaiting();
 #if ZEPHCORE_HAS_UI_TASK
-	notify_contact_msg_ui(contact, pkt, text, _offline_queue_count);
+	notify_contact_msg_ui(contact, pkt, text, sender_timestamp, _offline_queue_count);
 #endif
 }
 
@@ -1128,9 +1159,15 @@ void CompanionMesh::onChannelMessageRecv(const mesh::GroupChannel &channel, mesh
 	{
 		ChannelDetails ch;
 		const char *ch_name = "";
-		if (getChannel(channel_idx, ch)) ch_name = ch.name;
+		uint8_t kind = UI_CHAT_KIND_GROUP;
+
+		if (getChannel(channel_idx, ch)) {
+			ch_name = ch.name;
+			kind = ui_chat_kind_channel(ch.name, channel_is_public(ch));
+		}
 		ui_notify_channel_msg(
-			ch_name, text, timestamp, path_len, (uint16_t)_offline_queue_count
+			ch_name, text, timestamp, path_len,
+			(uint16_t)_offline_queue_count, kind
 		);
 	}
 #endif
@@ -1256,6 +1293,15 @@ void CompanionMesh::logTx(mesh::Packet *pkt, int)
 {
 	packet_log_tx(getLogDateTime(), pkt);
 #if ZEPHCORE_HAS_UI_TASK
+#if defined(CONFIG_BOARD_T1000_E)
+	if (pkt != nullptr) {
+		uint8_t type = pkt->getPayloadType();
+		if (type == PAYLOAD_TYPE_TXT_MSG || type == PAYLOAD_TYPE_GRP_TXT ||
+		    type == PAYLOAD_TYPE_ADVERT) {
+			ui_led_force_tx();
+		}
+	}
+#endif
 	ui_notify_packet_sent();
 #endif
 }
@@ -1875,7 +1921,7 @@ bool CompanionMesh::handleCmdAppStart(const uint8_t *data, size_t len)
 bool CompanionMesh::handleCmdRunCliCommand(const uint8_t *data, size_t len)
 {
 	/* Runs a CLI line on behalf of the connected app.  This is the same
-	 * local CLI the USB text sideband and the v-contact chat already reach,
+	 * local CLI the USB text sideband reaches,
 	 * over the same already-paired transport, so it adds no reach that an
 	 * app connected to this node did not already have — it is executed with
 	 * sender_timestamp 0 (local) for exactly that reason. */
@@ -1891,14 +1937,43 @@ bool CompanionMesh::handleCmdRunCliCommand(const uint8_t *data, size_t len)
 		size_t cmd_len = len - 1;
 		if (cmd_len > sizeof(line) - 1) cmd_len = sizeof(line) - 1;
 		memcpy(line, &data[1], cmd_len);
+		size_t begin = 0;
+		while (begin < cmd_len && (uint8_t)line[begin] <= 0x20) begin++;
+		size_t end = cmd_len;
+		while (end > begin && (uint8_t)line[end - 1] <= 0x20) end--;
+		cmd_len = end - begin;
+		if (begin != 0 && cmd_len != 0) memmove(line, &line[begin], cmd_len);
 		line[cmd_len] = '\0';
+		char *command = line;
+
+		char *help_command = command;
+		uint8_t help_prefix_len = 0;
+		if (strlen(command) >= 4 && command[2] == '|') {
+			help_command += 3;
+			help_prefix_len = 3;
+		}
+		if (help_command[0] >= 'A' && help_command[0] <= 'Z') {
+			help_command[0] = (char)(help_command[0] - 'A' + 'a');
+		}
+		const char *help = _cli_help_cb ? _cli_help_cb(help_command) : nullptr;
+		if (help != nullptr) {
+			uint8_t rsp[MAX_FRAME_SIZE];
+			rsp[0] = PACKET_CLI_REPLY;
+			memcpy(&rsp[1], command, help_prefix_len);
+			size_t rlen = strlen(help);
+			size_t room = sizeof(rsp) - 1 - help_prefix_len;
+			if (rlen > room) rlen = room;
+			memcpy(&rsp[1 + help_prefix_len], help, rlen);
+			writeFrame(rsp, 1 + help_prefix_len + rlen);
+			return true;
+		}
 
 		/* Reply is built in place behind the frame type byte. */
 		uint8_t rsp[1 + COMPANION_CLI_PREFIX_ROOM + COMPANION_CLI_REPLY_SIZE];
 		char *reply = (char *)&rsp[1];
 		rsp[0] = PACKET_CLI_REPLY;
-		if (!handleCommand(line, 0, reply)) {
-			strcat(reply, "Unknown command");  // reply may have cmd prefix from 'line'
+		if (!handleCommand(command, 0, reply)) {
+			strcat(reply, "Unknown command");  // reply may have cmd prefix from 'command'
 		}
 
 		/* A CommonCLI reply can be longer than one companion frame and the
@@ -2008,7 +2083,9 @@ bool CompanionMesh::handleCmdSendChannelTxtMsg(const uint8_t *data, size_t len)
 		} else {
 			ChannelDetails ch;
 			if (getChannel(ch_idx, ch)) {
-				if (sendGroupMessage(msg_timestamp, ch.channel, prefs.node_name, text, text_len)) {
+				uint32_t hash;
+				if (sendGroupMessage(msg_timestamp, ch.channel, prefs.node_name, text, text_len, &hash)) {
+					_send_feedback.add(msg_timestamp, hash);
 					writeOKFrame();
 				} else {
 					writeErrFrame(ERR_BAD_STATE);
@@ -2019,6 +2096,29 @@ bool CompanionMesh::handleCmdSendChannelTxtMsg(const uint8_t *data, size_t len)
 		}
 		return true;
 	}
+}
+
+int CompanionMesh::queryChannelSendHeard(uint32_t ts)
+{
+	int total = 0;
+	bool found = false;
+	bool measured = false;
+	uint32_t hash;
+	while (_send_feedback.pop(ts, hash)) {
+		found = true;
+		int n = getContentionTracker().extractDupeCount(hash);
+		if (n < 0) {
+			continue;
+		}
+		measured = true;
+		if (n > 0) {
+			total += n;
+		}
+	}
+	if (!found || !measured) {
+		return -1;
+	}
+	return total;
 }
 
 bool CompanionMesh::handleCmdSendChannelData(const uint8_t *data, size_t len)
@@ -2291,7 +2391,12 @@ bool CompanionMesh::handleCmdRemoveContact(const uint8_t *data, size_t len)
 {
 	if (len >= 1 + PUB_KEY_SIZE) {
 		ContactInfo *c = lookupContactByPubKey(&data[1], PUB_KEY_SIZE);
+		char name[sizeof(c->name)] = {};
+		if (c) {
+			memcpy(name, c->name, sizeof(name) - 1);
+		}
 		if (c && removeContact(*c)) {
+			ui_forget_chat(name);
 			_store->deleteBlobByKey(&data[1], PUB_KEY_SIZE);
 			markContactsDirty();
 			writeOKFrame();
@@ -2968,8 +3073,19 @@ bool CompanionMesh::handleCmdSetChannel(const uint8_t *data, size_t len)
 		// Copy 16-byte secret, zero upper 16 bytes
 		memset(ch.channel.secret, 0, sizeof(ch.channel.secret));
 		memcpy(ch.channel.secret, &data[2 + 32], 16);
+		ChannelDetails old;
+		const bool had = getChannel(data[1], old) && old.name[0] != '\0';
 		// setChannel computes the hash based on whether upper 16 bytes are zero
 		if (setChannel(data[1], ch)) {
+			if (had && strcmp(old.name, ch.name) != 0) {
+				ui_forget_chat(old.name);
+			}
+			/* Keep the prefs backup true to the channel: a lost
+			 * channel is rebuilt from it on the next send. */
+			if (strcmp(ch.name, prefs.tracking_group_name) == 0) {
+				tracking_key_hex(prefs.tracking_group_key_hex,
+						 ch.channel.secret);
+			}
 			markChannelsDirty();
 			writeOKFrame();
 		} else {
@@ -3168,6 +3284,10 @@ bool CompanionMesh::handleCmdGetCustomVars(const uint8_t *data, size_t len)
 	return true;
 }
 
+/* ZEPHCORE: the GPS lease (helpers/GpsLease.h) gates manual receiver
+ * control — this protocol front-end is one of the holders' guards. */
+extern "C" bool companion_tracking_gps_control_allowed(void);
+
 bool CompanionMesh::handleCmdSetCustomVar(const uint8_t *data, size_t len)
 {
 	// Format: [cmd][key:value]
@@ -3183,6 +3303,14 @@ bool CompanionMesh::handleCmdSetCustomVar(const uint8_t *data, size_t len)
 			char *key = buf;
 			char *val = sep + 1;
 
+			if ((strcmp(key, "gps") == 0 ||
+			     strcmp(key, "gps_interval") == 0) &&
+			    !companion_tracking_gps_control_allowed()) {
+				/* A feature holds the GPS lease: the app must not
+				 * power the receiver or clobber its duty. */
+				writeErrFrame(ERR_BAD_STATE);
+				return true;
+			}
 			if (strcmp(key, "gps") == 0) {
 				bool enable = (val[0] == '1');
 				gps_enable(enable);

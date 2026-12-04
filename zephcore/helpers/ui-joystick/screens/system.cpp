@@ -24,7 +24,11 @@ static const char * const kSysCatLabels[] = { "Device", "Display", "Info", "Powe
 static const int kSysCatCount = 4;
 
 /* Device submenu items */
-enum SysDevItem { SYSDEV_BUZZER=0, SYSDEV_BLUETOOTH, SYSDEV_OFFGRID, SYSDEV_LEDS, SYSDEV_BLE_CODE, SYSDEV_PATHHASH, SYSDEV_DFU, SYSDEV_TELEMETRY, SYSDEV_RENAME, SYSDEV_COUNT };
+enum SysDevItem { SYSDEV_BUZZER=0, SYSDEV_BLUETOOTH, SYSDEV_OFFGRID, SYSDEV_LEDS, SYSDEV_BLE_CODE, SYSDEV_PATHHASH,
+#if UI_UPDATE_AVAILABLE
+	SYSDEV_DFU,
+#endif
+	SYSDEV_TELEMETRY, SYSDEV_RENAME, SYSDEV_COUNT };
 
 #define DFU_CONFIRM_WINDOW_MS 3000
 /* Display submenu items */
@@ -47,7 +51,7 @@ enum SysInfoItem { SYSINFO_TIME=0, SYSINFO_STATS, SYSINFO_RADIO,
 #endif
 				 SYSINFO_COUNT };
 /* Power submenu items */
-enum SysPwrItem  { SYSPWR_REBOOT=0, SYSPWR_SHUTDOWN, SYSPWR_COUNT };
+enum SysPwrItem  { SYSPWR_REBOOT=0, SYSPWR_SOS, SYSPWR_SHUTDOWN, SYSPWR_COUNT };
 
 static void renderSubMenu(JoystickDisplay &display, const char *title,
 		int selected, const char * const *items, int count)
@@ -74,18 +78,20 @@ int SystemScreen::render(JoystickDisplay &display)
 		return 500;
 	}
 	if (_mode == SYSMODE_DEVICE) {
-		char bt_label[24], buz_label[24], og_label[24], led_label[24], dfu_label[24], ph_label[24];
+		char bt_label[24], buz_label[24], og_label[24], led_label[24], ph_label[24];
 		snprintf(buz_label, sizeof(buz_label), "Buzzer: %s", _task->isBuzzerQuiet() ? "OFF" : "ON");
 		snprintf(bt_label, sizeof(bt_label), "Bluetooth: %s", _task->isSerialEnabled() ? "ON" : "OFF");
 		snprintf(og_label, sizeof(og_label), "Offgrid: %s", _task->isOffgridEnabled() ? "ON" : "OFF");
 		snprintf(led_label, sizeof(led_label), "LEDs: %s", _task->isLedsDisabled() ? "OFF" : "ON");
 		snprintf(ph_label, sizeof(ph_label), "Path hash: %db", (int)_task->getPathHashBytes());
+#if UI_UPDATE_AVAILABLE
+		char dfu_label[24];
 		uint32_t now = k_uptime_get_32();
 		bool dfu_pending = (_dfu_confirm_time != 0 &&
 							(now - _dfu_confirm_time) <= DFU_CONFIRM_WINDOW_MS);
-		snprintf(dfu_label, sizeof(dfu_label), "%s%s",
-			 IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA) ? "BLE OTA" : "BLE DFU",
-			 mesh_ble_ota_remaining_s() > 0 ? " (open)" : dfu_pending ? " (confirm)" : "");
+		snprintf(dfu_label, sizeof(dfu_label), "%s%s", UI_DFU_ACTION_LABEL,
+			 mesh_ble_ota_remaining_s() > 0 ? " (open)" : dfu_pending ? "?" : "");
+#endif
 		const char *items[SYSDEV_COUNT];
 		items[SYSDEV_BUZZER] = buz_label;
 		items[SYSDEV_BLUETOOTH] = bt_label;
@@ -95,7 +101,9 @@ int SystemScreen::render(JoystickDisplay &display)
 		items[SYSDEV_RENAME] = "Rename node";
 		items[SYSDEV_OFFGRID] = og_label;
 		items[SYSDEV_LEDS] = led_label;
+#if UI_UPDATE_AVAILABLE
 		items[SYSDEV_DFU] = dfu_label;
+#endif
 		renderSubMenu(display, "Device", _selected, items, SYSDEV_COUNT);
 		return 500;
 	}
@@ -128,7 +136,7 @@ int SystemScreen::render(JoystickDisplay &display)
 		return 500;
 	}
 	if (_mode == SYSMODE_POWER) {
-		static const char * const kItems[SYSPWR_COUNT] = { "Reboot", "Shutdown" };
+		static const char * const kItems[SYSPWR_COUNT] = { "Reboot", "SOS", "Shutdown" };
 		renderSubMenu(display, "Power", _selected, kItems, SYSPWR_COUNT);
 		return 500;
 	}
@@ -198,6 +206,7 @@ bool SystemScreen::handleInput(char c)
 				_task->showAlert(alert, 1000);
 				return true;
 			}
+#if UI_UPDATE_AVAILABLE
 			case SYSDEV_DFU: {
 				uint32_t now = k_uptime_get_32();
 				if (_dfu_confirm_time != 0 &&
@@ -209,7 +218,7 @@ bool SystemScreen::handleInput(char c)
 					 * polls mesh_ble_ota_remaining_s() once it is open. */
 					mesh_ble_ota_open();
 					_task->showAlert("BLE OTA opening...", 2000);
-#elif defined(CONFIG_SOC_SERIES_NRF52)
+#elif UI_UPDATE_DFU
 					_task->rebootToDFU();
 #else
 					_task->showAlert("No OTA in this build", 2000);
@@ -220,6 +229,7 @@ bool SystemScreen::handleInput(char c)
 				}
 				return true;
 			}
+#endif
 			default: return false;
 			}
 		}
@@ -295,6 +305,14 @@ bool SystemScreen::handleInput(char c)
 		if (c == KEY_ENTER) {
 			switch (_selected) {
 			case SYSPWR_REBOOT:   _task->showAlert("Rebooting...", 1500);  _task->shutdown(true);  return true;
+			case SYSPWR_SOS: {
+				/* SOS always requests a fresh fix now, even if a cached
+				 * position exists. The main loop plays the CLI acknowledgement. */
+				bool waiting = gps_is_available();
+				mesh_send_sos();
+				_task->showAlert(waiting ? "Waiting fix (5m max)" : "SOS sent", 2000);
+				return true;
+			}
 			case SYSPWR_SHUTDOWN: _task->showAlert("Shutting down...", 1500); _task->shutdown(false); return true;
 			default: return false;
 			}
@@ -359,24 +377,16 @@ int SystemTimeScreen::render(JoystickDisplay &display)
 	display.setTextSize(1);
 	display.setColor(JoystickDisplay::GREEN);
 
-	/* The RTC is UTC; the offset is applied here, at format time only.  It
-	 * must never reach the clock itself -- see NodePrefs::tz_offset. */
-	NodePrefs *prefs = _task->getPrefs();
-	int16_t tz_min = prefs ? tz_offset_minutes(prefs->tz_offset) : 0;
 	uint32_t epoch = _rtc->getCurrentTime();
-
-	/* Before a sync getCurrentTime() returns bare uptime, and a negative
-	 * offset would underflow it into a garbage far-future date.  Same
-	 * "time is set" threshold (2025-01-01) the other UI uses. */
-	if (epoch > 1735689600) {
-		epoch += (int32_t)tz_min * 60;
+	char timeText[16], dateText[16], tzText[12];
+	if (epoch > 1735689600U) {
+		epoch = ui_local_epoch(epoch);
+		ui_timezone_format_label(tzText, sizeof(tzText));
 	} else {
-		tz_min = 0;
+		strcpy(tzText, "UTC");
 	}
-
-	char timeText[16], dateText[16], tzText[TZ_OFFSET_TEXT_LEN];
 	formatUnixDateTime(epoch, timeText, sizeof(timeText), dateText, sizeof(dateText));
-	tz_offset_format_label(tz_min, tzText, sizeof(tzText));
+
 
 	const char *labels[4] = { "Time:", "Date:", "TZ:", "Source:" };
 	const char *values[4] = { timeText, dateText, tzText,
@@ -701,6 +711,7 @@ bool AdvertScreen::handleInput(char key)
 	return false;
 }
 
+#if ZEPHCORE_HAS_GPS
 #define GPS_SPEED_MIN_M    2.0f    /* min move to count as motion (m) */
 #define GPS_HEADING_MIN_M  5.0f   /* min move to update heading (m) */
 #define GPS_MAX_SPEED_KMH  300.0f
@@ -910,6 +921,8 @@ bool GPSSettingsScreen::handleInput(char key)
 	return false;
 }
 
+#endif
+
 RadioStatsScreen::RadioStatsScreen(JoystickUITask *task)
 	: _task(task)
 {
@@ -1006,12 +1019,22 @@ int WifiScreen::render(JoystickDisplay &display)
 	char line[48];
 	int y = kContentY + 2;
 	uint8_t state = _task->getWifiState();
+	NodePrefs *prefs = _task->getPrefs();
+	bool enabled = prefs && prefs->wifi_enabled != 0;
 
-	if (state == UI_WIFI_OFF) {
+	if (!enabled) {
 		display.setColor(JoystickDisplay::LIGHT);
 		display.drawTextLeftAlign(0, y, "Status: off");
 		y += kMenuLineH;
-		display.drawTextLeftAlign(0, y, "Set up via CLI");
+		display.drawTextLeftAlign(0, y, "ENTER: enable + reboot");
+		return 1000;
+	}
+
+	if (state == UI_WIFI_OFF) {
+		display.setColor(JoystickDisplay::LIGHT);
+		display.drawTextLeftAlign(0, y, "Status: on, no network");
+		y += kMenuLineH;
+		display.drawTextLeftAlign(0, y, "ENTER: disable + reboot");
 		return 1000;
 	}
 
@@ -1024,22 +1047,33 @@ int WifiScreen::render(JoystickDisplay &display)
 	display.drawTextLeftAlign(0, y, line);
 	y += kMenuLineH;
 	if (state != UI_WIFI_UP) {
+		display.drawTextLeftAlign(0, y, "ENTER: disable + reboot");
 		return 1000;
 	}
 
-	snprintf(line, sizeof(line), "IP: %s", _task->getWifiIp());
-	display.drawTextLeftAlign(0, y, line);
-	y += kMenuLineH;
-	snprintf(line, sizeof(line), "Port: %u", (unsigned)_task->getWifiPort());
+	snprintf(line, sizeof(line), "IP: %s:%u", _task->getWifiIp(),
+		 (unsigned)_task->getWifiPort());
 	display.drawTextLeftAlign(0, y, line);
 	y += kMenuLineH;
 	display.drawTextLeftAlign(0, y, (_task->getLinkTransports() & UI_LINK_TCP)
 				       ? "App: connected" : "App: none");
+	y += kMenuLineH;
+	display.drawTextLeftAlign(0, y, "ENTER: disable + reboot");
 	return 1000;
 }
 
 bool WifiScreen::handleInput(char c)
 {
+	if (c == KEY_ENTER) {
+		NodePrefs *prefs = _task->getPrefs();
+
+		if (prefs) {
+			prefs->wifi_enabled = prefs->wifi_enabled ? 0 : 1;
+			mesh_save_and_restart();
+			_task->showAlert("Restarting...", 2000);
+		}
+		return true;
+	}
 	if (c == KEY_CANCEL || c == KEY_HOME) { _task->gotoSystemScreen(); return true; }
 	return false;
 }

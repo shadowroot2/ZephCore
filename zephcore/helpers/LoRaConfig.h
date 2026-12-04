@@ -14,10 +14,14 @@
 namespace mesh {
 
 struct LoRaConfig {
-	static constexpr float FREQ_MHZ = 869.618f;       /* MeshCore default channel (EU 869 MHz ISM) */
-	static constexpr float BANDWIDTH_KHZ = 62.5f;     /* MeshCore default */
-	static constexpr uint8_t SPREADING_FACTOR = 7;    /* SF7: HU regional default since 2026-08 */
-	static constexpr uint8_t CODING_RATE = 5;         /* CR 4/5: lowest overhead */
+#ifdef CONFIG_ZEPHCORE_DEFAULT_LORA_433
+	static constexpr float FREQ_MHZ = 434.030f;       /* ShadoW 433 profile */
+#else
+	static constexpr float FREQ_MHZ = 867.935f;       /* ShadoW 868 profile */
+#endif
+	static constexpr float BANDWIDTH_KHZ = 62.5f;
+	static constexpr uint8_t SPREADING_FACTOR = 8;
+	static constexpr uint8_t CODING_RATE = 8;         /* CR 4/8 */
 #ifdef CONFIG_ZEPHCORE_DEFAULT_TX_POWER_DBM
 	static constexpr int8_t TX_POWER_DBM = CONFIG_ZEPHCORE_DEFAULT_TX_POWER_DBM; /* per board (external PAs) */
 #else

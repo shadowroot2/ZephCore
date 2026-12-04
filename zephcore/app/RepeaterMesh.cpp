@@ -3,9 +3,11 @@
 
 // ZEPHCORE: platform includes and helpers.
 #include <mesh/Utils.h>
+#include "PowerPolicy.h"
 #include <Serial.h>
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/TxtDataHelpers.h>
+#include <helpers/RepeaterCLIHelp.h>
 #include <helpers/MeshcoreJson.h>
 #include <adapters/radio/LoRaRadio.h>
 #include <adapters/datastore/ZephyrFsUtil.h>
@@ -20,12 +22,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <math.h>
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
+#include "RepeaterBridge.h"
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK) && IS_ENABLED(CONFIG_MQTT_LIB)
 #include "observer_creds.h"
 #include <ZephyrWiFiStation.h>
 #include <ZephyrMQTTPublisher.h>
 #endif
 #include <helpers/PacketLog.h>
+#include <helpers/TrackingMessage.h>
 
 /* Helper to get radio driver for stats — uses LoRaRadio (works for SX126x and LR1110) */
 static inline mesh::LoRaRadio& getRadioDriver(mesh::Radio* radio) {
@@ -728,6 +735,14 @@ void RepeaterMesh::logRx(mesh::Packet* pkt, int len, float score) {
   _uplink_last_score = score;
   publishUplinkPacket(pkt);
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
+  const uint8_t type = pkt->getPayloadType();
+  if (pkt->isRouteFlood() &&
+      (type == PAYLOAD_TYPE_GRP_TXT || type == PAYLOAD_TYPE_GRP_DATA ||
+       type == PAYLOAD_TYPE_ADVERT)) {
+    repeater_bridge_forward_packet(pkt, _radio->getEstAirtimeFor(pkt->getRawLength()));
+  }
+#endif
 }
 
 // ZEPHCORE: ours. Packet logging through helpers/PacketLog.h.
@@ -1180,6 +1195,8 @@ RepeaterMesh::RepeaterMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::Mil
 void RepeaterMesh::begin(RepeaterDataStore* store) {
   _store = store;
 
+  _battery.begin(_store, *getRTCClock());
+
   /* Prefs and identity are loaded by the caller (main_repeater.cpp) before
    * begin() — the radio reads freq/bw/sf/cr through _prefs during
    * Mesh::begin() → Dispatcher::begin() → Radio::begin(). */
@@ -1472,6 +1489,68 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
    * Set unconditionally: a stale value would shrink the next reply. */
   _cli.setReplyHeaderUsed(hdr_used);
 
+  if (repeater_cli_ota_command(command)) {
+    strcpy(reply, "Unknown command");
+    return;
+  }
+
+  // ZEPHCORE: remote help is one bounded response per category. The complete
+  // catalogue is local-only because it cannot fit in one mesh CLI packet.
+  if (sender_timestamp != 0) {
+    const char* help = repeater_remote_cli_help(command,
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
+                                               repeater_bridge_is_ble()
+#else
+                                               false
+#endif
+                                               );
+    if (help != nullptr) {
+      snprintf(reply, CLI_REMOTE_REPLY_SIZE - hdr_used, "%s", help);
+      return;
+    }
+  }
+
+  if (strcmp(command, "uptime") == 0 || strcmp(command, "get uptime") == 0) {
+    char formatted[32];
+    BatteryAlert::formatUptime((uint64_t)k_uptime_get(), formatted, sizeof(formatted));
+    snprintf(reply, sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE,
+             "uptime: %s", formatted);
+    return;
+  }
+
+  if (sender_timestamp &&
+      (strcmp(command, "stats-packets") == 0 ||
+       strcmp(command, "stats-radio") == 0 ||
+       strcmp(command, "stats-core") == 0)) {
+    char stats[CLI_REPLY_SIZE];
+    if (strcmp(command, "stats-packets") == 0) formatPacketStatsReply(stats);
+    else if (strcmp(command, "stats-radio") == 0) formatRadioStatsReply(stats);
+    else formatStatsReply(stats);
+    const size_t capacity = CLI_REMOTE_REPLY_SIZE - hdr_used;
+    const size_t len = strnlen(stats, sizeof(stats));
+    if (len >= sizeof(stats) || len + 3 >= capacity) {
+      snprintf(reply, capacity, "ERR: stats reply too long");
+    } else {
+      memcpy(reply, stats, len + 1);
+    }
+    return;
+  }
+
+  if (_battery.handleCommand(command, reply, _board)) return;
+  if (server_power_command(command, reply,
+                           sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE)) return;  // ZEPHCORE: get/set autoshutdown
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
+  const size_t reply_capacity = sender_timestamp ?
+      CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE;
+  if (sender_timestamp && strcmp(command, "bridge keygen") == 0) {
+    snprintf(reply, reply_capacity, "ERR: bridge keygen is local only");
+    return;
+  }
+  if (repeater_bridge_handle_command(command, reply, reply_capacity,
+                                     getRTCClock()->getCurrentTime())) return;
+#endif
+
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK) && IS_ENABLED(CONFIG_MQTT_LIB)
   if (handleUplinkCommand(command, reply)) {
     return;
@@ -1558,9 +1637,45 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
   }
 }
 
+// ZEPHCORE: ours. The low-battery auto-shutdown notice, as the companion sends it.
+bool RepeaterMesh::sendShutdownNotice(uint16_t battery_mv) {
+  mesh::GroupChannel channel;
+  uint8_t data[BatteryAlert::DATA_SIZE];
+  size_t len;
+  _battery.shutdownMessage(_board, *getRTCClock(), _prefs.node_name, battery_mv, channel, data, len);
+  mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, len);
+  if (!pkt) {
+    LOG_WRN("Shutdown notice: no packet available");
+    return false;
+  }
+  sendFloodScoped(default_scope, pkt, 0, _prefs.path_hash_mode + 1);
+  return true;
+}
+
 // ZEPHCORE: ours. Deadline-driven maintenance.
+void RepeaterMesh::batteryAlertTick() {
+  mesh::GroupChannel channel;
+  uint8_t data[BatteryAlert::DATA_SIZE];
+  size_t len;
+  if (!_battery.poll(_board, *getRTCClock(), _prefs.node_name,
+                     tz_offset_minutes(_prefs.tz_offset), channel, data, len)) return;
+  mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, len);
+  if (!pkt) {
+    /* Pool exhausted: retry at the next sample, without consuming the interval. */
+    LOG_WRN("Battery alert: no packet available");
+    return;
+  }
+  sendFloodScoped(default_scope, pkt, 0, _prefs.path_hash_mode + 1);
+  _battery.sent(*getRTCClock());
+}
+
 void RepeaterMesh::loop() {
   mesh::Mesh::loop();
+  batteryAlertTick();
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
+  repeater_bridge_drain(this);
+#endif
 
   if (next_flood_advert && millisHasNowPassed(next_flood_advert)) {
     mesh::Packet* pkt = createSelfAdvert();
@@ -1697,6 +1812,10 @@ uint32_t RepeaterMesh::msUntilNextMaintenance() {
   uint32_t now = (uint32_t)_ms->getMillis();
   uint32_t next = mesh::Mesh::msUntilNextMaintenance();
 
+  if (_battery.armed()) {
+    next = mesh::maintenanceSooner(next, _battery.msUntilCheck());
+  }
+
   /* Advert timers.  0 means "disabled" for both — flood defaults to 47 h,
    * periodic local advert is off unless configured. */
   if (next_flood_advert) {
@@ -1731,6 +1850,10 @@ uint32_t RepeaterMesh::msUntilNextMaintenance() {
     next = mesh::maintenanceSooner(
         next, _timesync.msUntilNextEval((uint32_t)(k_uptime_get() / 1000)));
   }
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
+  next = mesh::maintenanceSooner(next, repeater_bridge_ms_until_next());
+#endif
 
   return next;
 }

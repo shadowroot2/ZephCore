@@ -10,6 +10,7 @@
 #include <helpers/MeshTimeSync.h>
 #include <helpers/NodePrefs.h>
 #include "RepeaterDataStore.h"
+#include "BatteryAlert.h"
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK)
 #include "observer_creds.h"
 #endif
@@ -125,6 +126,7 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   RepeaterDataStore* _store;
   uint32_t last_millis;
   uint64_t uptime_millis;
+  BatteryAlert _battery;
   unsigned long next_local_advert, next_flood_advert;
   bool _logging;
   NodePrefs _prefs;
@@ -192,6 +194,7 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   void saveFilter();  // ZEPHCORE
 
   void timeSyncTick();  // ZEPHCORE
+  void batteryAlertTick();
   void handleRegionLoadLine(uint32_t sender_timestamp, char* command, char* reply);  // ZEPHCORE
 
 protected:
@@ -360,6 +363,11 @@ public:
   bool setFemRxGain(bool enable) override;
   MeshTimeSync* getMeshTimeSync() override { return &_timesync; }
   void noteGPSTimeSync() { _timesync.noteGPSSync((uint32_t)(k_uptime_get() / 1000)); }
+
+  /* Auto-shutdown: queue the notice in the messages group; false when no
+   * packet could be had. txPending(): packets are still waiting or on the air. */
+  bool sendShutdownNotice(uint16_t battery_mv);
+  bool txPending() const { return _mgr->getOutboundTotal() > 0 || _radio->isTxActive(); }
   float getContentionEstimate() const override {
     return getContentionTracker().getContentionEstimate();
   }

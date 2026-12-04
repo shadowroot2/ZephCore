@@ -55,14 +55,27 @@ void mesh_housekeeping_ui_refresh(void);
  */
 void mesh_send_flood_advert(void);
 void mesh_send_zerohop_advert(void);
+void mesh_send_sos(void); /* ZEPHCORE: safety actions */
+bool mesh_sos_cancel_if_active(void);
+bool companion_sos_cancel_available(void);
+void mesh_fall_alarm_acknowledge(void);
+void mesh_tracking_toggle(void);
+void mesh_home_save_request(void); /* ZEPHCORE: GPS HOME */
+void mesh_nav_toggle(void);
+void mesh_wp_cycle(void);
+void mesh_set_bridge_enabled(bool enabled);
 void mesh_gps_set_enabled(bool enable);
 void mesh_ble_set_enabled(bool enable);
+#if defined(CONFIG_ZEPHCORE_COMPANION_WIFI)
+void mesh_wifi_set_enabled_and_restart(bool enable);
+#endif
 void mesh_set_buzzer_mode(uint8_t mode);
 void mesh_set_offgrid_mode(bool enable);
 /* False when the current band has no off-grid frequency (2.4 GHz). */
 bool mesh_offgrid_available(void);
 void mesh_set_leds_disabled(bool disabled);
 void mesh_reboot_to_ota_dfu(void);
+void mesh_reboot_to_dfu(void);
 /* BLE OTA window (CONFIG_ZEPHCORE_BLE_OTA, ESP32 companions). Opening is
  * deferred to the mesh thread like every other button action that touches
  * the Bluetooth host, so this posts the request and returns immediately --
@@ -74,6 +87,7 @@ void mesh_save_brightness(uint8_t brightness);
 void mesh_save_and_restart(void);
 void mesh_set_wake_on_msg(bool enabled);
 void mesh_save_screen_off_secs(uint16_t secs);
+void mesh_bl_timeout_toggle(void);
 /* Mounting orientation. Both are applied live by the caller (panel remap /
  * axis swap are immediate and cheap); these only persist the choice. */
 void mesh_save_display_rotate(bool rotated);
@@ -83,6 +97,14 @@ void mesh_save_path_hash_mode(uint8_t mode);
 /* GPS duty-cycle interval in seconds (0 = always on). Applied live immediately
  * (lightweight); the flash write is deferred to the mesh thread. */
 void mesh_save_gps_duty_sec(uint32_t sec);
+
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+/* ZEPHCORE: quick replies for the message feed — canned phrases the thumb
+ * sends instead of typing.  The text is read where it is sent (prefs), the
+ * picker shows what was there when it opened. */
+const char *mesh_quick_reply_text(int slot);
+void mesh_quick_reply_send(int slot, const char *chat_name, bool is_group);
+#endif
 
 #ifdef __cplusplus
 }

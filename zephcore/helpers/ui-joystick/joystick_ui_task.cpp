@@ -258,7 +258,7 @@ int JoystickUITask::allocPendingChannelSlot()
 	return -1;
 }
 
-void JoystickUITask::completePendingChannelSend(int slot_idx, bool heard)
+void JoystickUITask::completePendingChannelSend(int slot_idx, int repeaters)
 {
 	PendingChannelSend &s = _pending_channel_sends[slot_idx];
 
@@ -267,13 +267,13 @@ void JoystickUITask::completePendingChannelSend(int slot_idx, bool heard)
 	 * to defend against ring wrap-around. */
 	if (s.preview_index >= 0 && s.preview_index < JOYSTICK_OFFLINE_QUEUE_SIZE &&
 		_ch_previews[s.preview_index].timestamp == s.preview_timestamp) {
-		_ch_previews[s.preview_index].path_len = heard ? OUT_PATH_SENT_HEARD : OUT_PATH_SENT_UNHEARD;
+		_ch_previews[s.preview_index].path_len = repeaters > 0 ? OUT_PATH_SENT_HEARD : OUT_PATH_SENT_UNHEARD;
 	}
 
 	/* Mirror to BLE app now (deferred until outcome is known) with the
-	 * heard/unheard prefix. */
+	 * count of neighbours that repeated the message. */
 	if (CompanionMesh *cm = static_cast<CompanionMesh *>(_mesh)) {
-		cm->queueLocalSentChannelMessage(s.channel_idx, s.timestamp, s.text, heard);
+		cm->queueLocalSentChannelMessage(s.channel_idx, s.timestamp, s.text, repeaters);
 	}
 
 	s.active = false;
@@ -288,8 +288,7 @@ void JoystickUITask::processPendingChannelFeedback()
 		if (!s.active || !s.feedback_due) continue;
 		s.feedback_due = false;
 		int dupe_count = _mesh ? _mesh->getContentionTracker().extractDupeCount(s.hash) : -1;
-		bool heard = (dupe_count > 0);
-		completePendingChannelSend(i, heard);
+		completePendingChannelSend(i, dupe_count > 0 ? dupe_count : 0);
 	}
 }
 
@@ -496,6 +495,18 @@ void JoystickUITask::enqueueKey(char key)
 	if (s_signal_fn) s_signal_fn();
 }
 
+/* bl off (bl_timeout_ms == 0) keeps the backlight dark; the screen-off
+ * window applies only while the backlight is switched on. */
+static bool backlight_switched_off(const NodePrefs *prefs)
+{
+#if MC_DISPLAY_HAS_BACKLIGHT
+	return prefs != nullptr && prefs->bl_timeout_ms == 0;
+#else
+	ARG_UNUSED(prefs);
+	return false;
+#endif
+}
+
 /* ===== Constructor ===== */
 JoystickUITask::JoystickUITask()
 	: _mesh(nullptr), _rtc(nullptr), _prefs(nullptr),
@@ -545,7 +556,9 @@ void JoystickUITask::begin(BaseChatMesh *mesh, mesh::ZephyrRTCClock *rtc, NodePr
 		_wake_on_msg = prefs->wake_on_msg != 0;
 		if (prefs->screen_off_secs > 0) {
 			_screen_off_ms = (uint32_t)prefs->screen_off_secs * 1000;
-			mc_display_set_auto_off_ms(_screen_off_ms);
+			if (!backlight_switched_off(prefs)) {
+				mc_display_set_auto_off_ms(_screen_off_ms);
+			}
 		}
 	}
 	applyBrightness();
@@ -584,7 +597,11 @@ void JoystickUITask::begin(BaseChatMesh *mesh, mesh::ZephyrRTCClock *rtc, NodePr
 	_contacts = new ContactsScreen(this, rtc);
 	_unread = new UnreadScreen(this, rtc);
 	_advert = new AdvertScreen(this, rtc);
+#if ZEPHCORE_HAS_GPS
 	_gps = new GPSSettingsScreen(this, rtc);
+#else
+	_gps = nullptr;
+#endif
 	_system = new SystemScreen(this, rtc);
 	_system_time = new SystemTimeScreen(this, rtc);
 	_telemetry = new TelemetryScreen(this, rtc);
@@ -627,7 +644,12 @@ void JoystickUITask::setCurrScreen(UIScreen *s)
 void JoystickUITask::gotoHomeScreen()         { setCurrScreen(_home); }
 void JoystickUITask::gotoContactsScreen()     { setCurrScreen(_contacts); }
 void JoystickUITask::gotoAdvertScreen()       { setCurrScreen(_advert); }
-void JoystickUITask::gotoGPSScreen()          { setCurrScreen(_gps); }
+void JoystickUITask::gotoGPSScreen()
+{
+#if ZEPHCORE_HAS_GPS
+	setCurrScreen(_gps);
+#endif
+}
 void JoystickUITask::gotoSystemScreen()       { setCurrScreen(_system); }
 void JoystickUITask::gotoSystemTimeScreen()   { setCurrScreen(_system_time); }
 void JoystickUITask::gotoTelemetryScreen()    { setCurrScreen(_telemetry); }
@@ -998,6 +1020,7 @@ void JoystickUITask::toggleBuzzer()
 #endif
 }
 
+#if ZEPHCORE_HAS_GPS
 bool JoystickUITask::isGPSAvailable() const
 {
 	return gps_is_available();
@@ -1044,6 +1067,32 @@ void JoystickUITask::adjustGpsDuty(int step)
 	if (idx >= kCount) idx = kCount - 1;
 	mesh_save_gps_duty_sec(kPresets[idx]);
 }
+#else
+bool JoystickUITask::isGPSAvailable() const
+{
+	return false;
+}
+
+bool JoystickUITask::getGPSState() const
+{
+	return false;
+}
+
+void JoystickUITask::toggleGPS()
+{
+	showAlert("No GPS", 1000);
+}
+
+uint32_t JoystickUITask::getGpsDutySec() const
+{
+	return 0;
+}
+
+void JoystickUITask::adjustGpsDuty(int step)
+{
+	(void)step;
+}
+#endif
 
 void JoystickUITask::playCountdownAlarm()
 {
@@ -1082,14 +1131,17 @@ void JoystickUITask::toggleLeds()
 
 void JoystickUITask::rebootToDFU()
 {
-	LOG_INF("joystick UI: entering BLE DFU bootloader");
-	/* Blank the OLED before the reset. Without this the panel retains its
-	 * last frame (the menu) across the reboot — so if the bootloader's
-	 * BLE-OTA path stalls, it looks like the app froze on the menu rather
-	 * than a clean handoff. Mirrors the button UI's action_enter_dfu, which
-	 * does mc_display_off() before mesh_reboot_to_ota_dfu(). */
-	_display.turnOff();
-	mesh_reboot_to_ota_dfu();  /* GPREGRET 0xA8 + reset; never returns */
+	LOG_INF("joystick update action: %s", UI_DFU_ACTION_LABEL);
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+	buzzer_play(MELODY_DFU_ENTER);
+	while (buzzer_is_playing()) {
+		k_sleep(K_MSEC(50));
+	}
+	buzzer_stop();
+#endif
+#if UI_UPDATE_DFU
+	mesh_reboot_to_dfu();
+#endif
 }
 
 /* ===== Display brightness ===== */
@@ -1123,8 +1175,10 @@ void JoystickUITask::adjustScreenOff(int32_t delta_ms)
 	if (v < 5000)  v = 5000;
 	if (v > 300000) v = 300000;
 	_screen_off_ms = (uint32_t)v;
-	mc_display_set_auto_off_ms(_screen_off_ms);
-	mc_display_reset_auto_off();
+	if (!backlight_switched_off(_prefs)) {
+		mc_display_set_auto_off_ms(_screen_off_ms);
+		mc_display_reset_auto_off();
+	}
 	mesh_save_screen_off_secs((uint16_t)(_screen_off_ms / 1000));
 }
 
@@ -1547,6 +1601,9 @@ void JoystickUITask::shutdown(bool restart)
 		sys_reboot(SYS_REBOOT_COLD);
 	} else {
 #ifdef CONFIG_POWEROFF
+		if (ui_request_manual_shutdown()) {
+			return;
+		}
 		/* The one power-off path (adapters/board/zephyr_poweroff.c):
 		 * display, GPS, regulators, LoRa reset, the button SENSE so the
 		 * user can wake the device. Same as the button UI's deep sleep. */

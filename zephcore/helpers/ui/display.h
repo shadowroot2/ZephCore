@@ -22,6 +22,8 @@
 
 #include <zephyr/devicetree.h>
 
+#include "display_charset.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -56,6 +58,9 @@ uint16_t mc_display_height(void);
  */
 uint8_t mc_display_font_width(void);
 
+/* Switch to the NAV page's larger font for the next draws (and back). */
+void mc_display_font_large(bool on);
+
 /**
  * Get active font height in pixels.
  * Returns 0 if display not initialized.
@@ -72,6 +77,15 @@ void mc_display_on(void);
  * Turn display off (blanking).
  */
 void mc_display_off(void);
+void mc_display_backlight_off(void);
+
+/**
+ * Flash the backlight `times` times (2 toggles each, 150 ms step) and leave
+ * it where it was. No-op without a backlight regulator or during a running
+ * blink; an explicit mc_display_on/off cancels it. For boards that announce
+ * messages with the backlight because they have no buzzer.
+ */
+void mc_display_backlight_blink(uint8_t times);
 
 /**
  * @return true if the display is currently on
@@ -84,6 +98,10 @@ bool mc_display_is_on(void);
  * so callers should use longer update intervals and skip blanking.
  */
 bool mc_display_is_epd(void);
+
+/* True when the panel carries its own backlight regulator (an e-paper
+ * frontlight or similar) that the driver switches with display on/off. */
+bool mc_display_has_backlight(void);
 
 /* Color overlay support is compiled only when the devicetree names a raw
  * RGB565 TFT, by the `zephcore,color-tft` chosen node (for a panel in an
@@ -129,6 +147,11 @@ bool mc_display_is_epd(void);
 #else
 #define MC_DISPLAY_ROTATE_SUPPORTED 0
 #endif
+
+/* A board whose backlight is a regulator of its own (an e-paper
+ * frontlight, "disp_pwr_enable"): only those show and set a backlight
+ * window. */
+#define MC_DISPLAY_HAS_BACKLIGHT DT_NODE_EXISTS(DT_NODELABEL(disp_pwr_enable))
 
 /**
  * Rotate the panel 180 degrees, for cases that mount the screen upside down
@@ -298,6 +321,14 @@ void mc_display_finalize(void);
  * Reset the auto-off timer (called on user interaction).
  */
 void mc_display_reset_auto_off(void);
+/* Light the display for `ms` and then let the auto-off timer take it: a
+ * one-shot wake that does not touch the user's screen-off setting. */
+void mc_display_on_for(uint32_t ms);
+
+/* The display auto-off window in ms (0 = the backlight never lights).
+ * The override set by mc_display_set_auto_off_ms wins over the board's
+ * CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS. */
+uint32_t mc_display_get_auto_off_ms(void);
 
 /**
  * Override the auto-off timeout (0 = revert to Kconfig default).
@@ -307,10 +338,22 @@ void mc_display_reset_auto_off(void);
 void mc_display_set_auto_off_ms(uint32_t ms);
 
 /**
+ * Pin the display (and its backlight) on while held: the auto-off timer
+ * never blanks it. Releasing re-arms the timer from now.
+ */
+void mc_display_set_auto_off_hold(bool hold);
+
+/**
  * EPD-only: force a full panel reset cycle before normal page rendering.
  * No-op on non-EPD displays or when display is not initialized.
  */
 void mc_display_epd_full_reset(void);
+
+/**
+ * EPD-only: commit the already-rendered framebuffer when the panel was
+ * blanked by auto-off.  No-op for non-EPD displays.
+ */
+void mc_display_epd_commit(void);
 
 /**
  * Get the raw display device pointer.
@@ -318,17 +361,6 @@ void mc_display_epd_full_reset(void);
  * Returns NULL if display not initialized.
  */
 const struct device *mc_display_get_device(void);
-
-/**
- * Convert UTF-8 text to the display charset for rendering.
- * Passes ASCII unchanged, converts Latin-1 (U+00A0-U+00FF) to its native
- * code points, maps 32 Latin-2 letters (Hungarian/Czech/Slovak/Polish/...)
- * into font slots 128-159, folds the rest of Latin Extended-A to base ASCII
- * letters, and strips everything else (emojis, CJK). Bytes that are not
- * valid UTF-8 pass through unchanged, so already-converted text survives a
- * second pass.
- */
-void utf8_to_display(char *dst, const char *src, size_t dst_size);
 
 /**
  * utf8_to_display() + leading-space trim (names are sometimes space-padded

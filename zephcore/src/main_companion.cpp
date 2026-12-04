@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include <time.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/util.h>
 
@@ -28,13 +30,22 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #include <zephyr/sys/reboot.h>
 #include <ZephyrSensorManager.h>
 #include <helpers/time_sync.h>
+#include <helpers/LocalCLIHelp.h>
+#if defined(ZEPHCORE_FALL_DETECTOR)
+#include <FallDetector.h>
+#endif
 #include "ui_task.h"
+#include "UiFeed.h"
 #include "ui_radio_state.h"
 #include "ui_mesh_actions.h"
+#include <helpers/ui/ui_timezone.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #include "display.h"
 #endif
 #include "oled_power.h"
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+#include "ui_pages.h"
+#endif
 #include "led_gate.h"
 #include "buzzer_gate.h"
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
@@ -64,6 +75,15 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #ifdef ZEPHCORE_LORA
 #include <app/CompanionMesh.h>
 #include <helpers/CommonCLI.h>
+#include <helpers/CompanionCLIAudio.h>
+#include <helpers/CompanionSOSPolicy.h>
+#include <helpers/GpsSwitchPolicy.h>
+#include <helpers/AdvertDataHelpers.h>
+#include <helpers/GpsLease.h>
+#include <helpers/TrackingMessage.h>
+#include <helpers/JoinToken.h>
+#include <helpers/TrackingBacklog.h>
+#include <helpers/GeoFence.h>
 #include <helpers/pm_sleep_guard.h>
 #include <helpers/StatsFormatHelper.h>
 #include <app/CompanionCLI.h>
@@ -102,16 +122,47 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)
 #define MESH_EVENT_CONTACT_ITER  BIT(MESH_EVENT_ROLE_BASE + 3)  /* Continue contact-dump iteration on main thread */
 #define MESH_EVENT_LINK          BIT(MESH_EVENT_ROLE_BASE + 4)  /* A transport connected or disconnected */
 #define MESH_EVENT_PERSIST       BIT(MESH_EVENT_ROLE_BASE + 5)  /* Flush deferred writes: a reboot/power-off waits on it */
+#define MESH_EVENT_CUSTOM_TIMER  BIT(MESH_EVENT_ROLE_BASE + 6)
+#define MESH_EVENT_FALL_DETECTED BIT(MESH_EVENT_ROLE_BASE + 7)
+#define MESH_EVENT_FALL_PREALERT BIT(MESH_EVENT_ROLE_BASE + 8)
+#define MESH_EVENT_GPS_FIX       BIT(MESH_EVENT_ROLE_BASE + 9)
+#define MESH_EVENT_MANUAL_SHUTDOWN BIT(MESH_EVENT_ROLE_BASE + 10)
+#define MESH_EVENT_UI_SEND_FEEDBACK BIT(MESH_EVENT_ROLE_BASE + 11) /* Quick-reply send outcome window closed */
 
 #ifdef ZEPHCORE_LORA
 static void save_prefs_to_flash(void);
 static void power_policy_tick(void);
+static void companion_sos_process(void);
+static void companion_sos_flush_on_shutdown(void);
+static void companion_sos_tx_done(void);
+static void companion_tracking_odometer_fix(void);
+static void companion_home_save_process(void);
+static void companion_nav_fix_process(void);
+static void companion_geo_fix_process(void);
+static void companion_gps_user_left(void);
+static void companion_nav_link_check(void);
+static void companion_tracking_process(void);
+static void companion_tracking_backlog_process(void);
+#if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
+static bool companion_power_announce(bool on);
+#endif
+static uint32_t companion_custom_ms_until_next(void);
+static void companion_fall_detected(void);
+static void companion_fall_prealert(void);
+#if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
+static void companion_ota_park(void);
+static void companion_ota_unpark(void);
+#endif
 #endif
 
 #define MESH_EVENT_BASE          (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | \
 	MESH_EVENT_BLE_RX | MESH_EVENT_HOUSEKEEPING | MESH_EVENT_UI_ACTION |  \
 	MESH_EVENT_GPS_ACTION | MESH_EVENT_TX_DRAIN | MESH_EVENT_PREFS_DIRTY | \
-	MESH_EVENT_CONTACT_ITER | MESH_EVENT_LINK | MESH_EVENT_PERSIST)
+	MESH_EVENT_CONTACT_ITER | MESH_EVENT_LINK | MESH_EVENT_PERSIST | \
+	MESH_EVENT_CUSTOM_TIMER | MESH_EVENT_FALL_DETECTED | \
+	MESH_EVENT_FALL_PREALERT | MESH_EVENT_GPS_FIX | MESH_EVENT_MANUAL_SHUTDOWN | \
+	MESH_EVENT_UI_SEND_FEEDBACK | \
+	MESH_EVENT_BLE_OTA)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_JOYSTICK)
 #define MESH_EVENT_ALL           (MESH_EVENT_BASE | MESH_EVENT_JOYSTICK_LOOP)
 #else
@@ -125,6 +176,10 @@ static struct k_event mesh_events;
 static void process_companion_rx(void);   /* runs on MAIN thread (see link_on_rx) */
 static void run_contact_iteration(void);  /* runs on MAIN thread (see MESH_EVENT_CONTACT_ITER) */
 static void housekeeping_timer_fn(struct k_timer *timer);
+static void custom_timer_fn(struct k_timer *timer);
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+static void ui_send_feedback_sweep(void);
+#endif
 #if ZEPHCORE_USB_STACK
 static void companion_cli_run(const char *line);  /* main-thread text-CLI exec */
 #endif
@@ -157,6 +212,7 @@ K_MSGQ_DEFINE(companion_cli_queue, sizeof(struct companion_cli_line), 4, 4);
 #endif
 
 K_TIMER_DEFINE(housekeeping_timer, housekeeping_timer_fn, NULL);
+K_TIMER_DEFINE(custom_timer, custom_timer_fn, NULL);
 
 #ifdef ZEPHCORE_LORA
 static CompanionMesh *companion_mesh_ptr;
@@ -164,6 +220,47 @@ static CompanionMesh *companion_mesh_ptr;
 /* The thread running mesh_event_loop(), once it is running. */
 static k_tid_t mesh_thread;
 static K_SEM_DEFINE(persist_done, 0, 1);
+static atomic_t manual_shutdown_requested;
+#if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
+/* The boot notice waits out the boot advert's flood jitter and airtime:
+ * Mesh::sendFlood de-prioritizes adverts, so a text queued alongside would
+ * jump it in the TX queue. */
+#define POWER_ANNOUNCE_DELAY_MS 5000
+/* When the boot notice is due (0 = disarmed): the boot advert goes first and
+ * a text out-prioritizes an advert in the TX queue, so the notice waits for
+ * the advert's airtime instead of jumping it. */
+static int64_t power_announce_at_ms;
+#endif
+
+/* Bound on the wait for the shutdown packets to leave the queue. */
+#define MANUAL_SHUTDOWN_TX_WAIT_MS 8000
+#define MANUAL_SHUTDOWN_POLL_MS 100
+static int64_t manual_shutdown_deadline_ms;
+static bool companion_tx_pending(void);
+
+/* Powers off once the queued packets (the last advert, the notices) are on the
+ * air, not after a fixed delay. */
+static void manual_shutdown_work_fn(struct k_work *work)
+{
+	if (companion_tx_pending() && k_uptime_get() < manual_shutdown_deadline_ms) {
+		k_work_reschedule(k_work_delayable_from_work(work),
+				  K_MSEC(MANUAL_SHUTDOWN_POLL_MS));
+		return;
+	}
+	zephcore_shutdown_reason_save(ZC_SHUTDOWN_USER);
+	zephcore_power_off();
+}
+
+static K_WORK_DELAYABLE_DEFINE(manual_shutdown_work, manual_shutdown_work_fn);
+
+extern "C" bool ui_request_manual_shutdown(void)
+{
+	if (!mesh_thread) return false;
+	if (atomic_set(&manual_shutdown_requested, 1) == 0) {
+		k_event_post(&mesh_events, MESH_EVENT_MANUAL_SHUTDOWN);
+	}
+	return true;
+}
 
 /* Bounds a reboot/power-off requested off the main thread. A full contacts
  * rewrite is a second or two on internal flash; past this the device goes
@@ -408,6 +505,34 @@ static void mesh_event_loop(void)
 			persist_pending_writes();
 			k_sem_give(&persist_done);
 		}
+		if (events & MESH_EVENT_MANUAL_SHUTDOWN) {
+			bool queued = false;
+			companion_sos_flush_on_shutdown();
+			/* The v-contact notice first: the app takes it over BLE while
+			 * the advert below waits for its airtime. */
+			if (companion_serial.isConnected() &&
+			    companion_mesh_ptr->isVContactEnabled()) {
+				companion_mesh_ptr->vcontactNotify("Выключение: кнопка");
+				queued = true;
+			}
+#if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
+			/* The power-off notice goes out right after the shutdown
+			 * melody the UI played. The boot notice is superseded —
+			 * it must never land after this one. */
+			power_announce_at_ms = 0;
+			queued = companion_power_announce(false) || queued;
+#endif
+			/* The last wide advert: the node introduces itself on
+			 * the way out, once, like at boot. */
+			if (companion_mesh_ptr->sendSelfAdvert(true)) {
+				queued = true;
+			}
+			/* The notices need airtime before the power goes: the work waits
+			 * for the queue to drain, up to the bound. */
+			manual_shutdown_deadline_ms = k_uptime_get() +
+				(queued ? MANUAL_SHUTDOWN_TX_WAIT_MS : 0);
+			k_work_schedule(&manual_shutdown_work, K_NO_WAIT);
+		}
 #endif
 
 #ifdef ZEPHCORE_LORA
@@ -416,13 +541,49 @@ static void mesh_event_loop(void)
 			mesh_handle_ui_actions();
 		}
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+		/* Quick-reply outcomes: the ACK stamp or the neighbour count. */
+		if (events & MESH_EVENT_UI_SEND_FEEDBACK) {
+			ui_send_feedback_sweep();
+		}
+#endif
+
 		/* GPS wake/timeout. GNSS configuration blocks on a semaphore the
 		 * system work queue signals, so it would deadlock there. */
 		if (events & MESH_EVENT_GPS_ACTION) {
 			gps_process_event();
 			ui_set_gps_available(gps_is_available());  /* the boot probe may clear it */
 		}
-
+		if (events & MESH_EVENT_FALL_DETECTED) {
+#if defined(ZEPHCORE_FALL_DETECTOR)
+			if (fall_detector_is_enabled()) companion_fall_detected();
+#endif
+		}
+		if (events & MESH_EVENT_FALL_PREALERT) {
+#if defined(ZEPHCORE_FALL_DETECTOR)
+			companion_fall_prealert();
+#endif
+		}
+		if (events & MESH_EVENT_GPS_FIX) {
+			companion_sos_process();
+#if ZEPHCORE_HAS_GPS
+			companion_tracking_odometer_fix();
+			companion_home_save_process();
+			companion_nav_fix_process();
+			companion_geo_fix_process();
+#endif
+		}
+#if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
+		if (events & MESH_EVENT_BLE_OTA) {
+			/* The window may open or close off the main thread (timeout
+			 * work); re-read the state rather than trusting the edge. */
+			if (ble_ota_is_active()) {
+				companion_ota_park();
+			} else {
+				companion_ota_unpark();
+			}
+		}
+#endif
 		/* Inbound frames and CLI lines, before loop() drains what they
 		 * queued. */
 		if (events & (MESH_EVENT_BLE_RX | MESH_EVENT_CONTACT_ITER |
@@ -448,6 +609,12 @@ static void mesh_event_loop(void)
 			       MESH_EVENT_BLE_RX | MESH_EVENT_TX_DRAIN |
 			       MESH_EVENT_HOUSEKEEPING))) {
 			companion_mesh_ptr->loop();
+		}
+
+		/* After loop(): the dispatcher's isSendComplete() is what ticks
+		 * getPacketsSent(), and the SOS tone reads that tally. */
+		if (events & MESH_EVENT_LORA_TX_DONE) {
+			companion_sos_tx_done();
 		}
 
 		if (events & MESH_EVENT_HOUSEKEEPING) {
@@ -507,6 +674,26 @@ static void mesh_event_loop(void)
 		if ((events & MESH_EVENT_PREFS_DIRTY) && companion_mesh_ptr) {
 			save_prefs_to_flash();
 		}
+
+		companion_sos_process();
+#if ZEPHCORE_HAS_GPS
+		companion_tracking_process();
+		companion_tracking_backlog_process();
+		companion_home_save_process();
+		companion_nav_link_check();
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
+		if (power_announce_at_ms && k_uptime_get() >= power_announce_at_ms) {
+			power_announce_at_ms = 0;
+			companion_power_announce(true);
+		}
+#endif
+		uint32_t next_custom = companion_custom_ms_until_next();
+		if (next_custom == UINT32_MAX) {
+			k_timer_stop(&custom_timer);
+		} else {
+			k_timer_start(&custom_timer, K_MSEC(next_custom ? next_custom : 1), K_NO_WAIT);
+		}
 #endif
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_JOYSTICK)
@@ -521,6 +708,12 @@ static void housekeeping_timer_fn(struct k_timer *timer)
 {
 	ARG_UNUSED(timer);
 	k_event_post(&mesh_events, MESH_EVENT_HOUSEKEEPING);
+}
+
+static void custom_timer_fn(struct k_timer *timer)
+{
+	ARG_UNUSED(timer);
+	k_event_post(&mesh_events, MESH_EVENT_CUSTOM_TIMER);
 }
 
 #ifdef ZEPHCORE_LORA
@@ -573,6 +766,11 @@ static mesh::ZephyrMillisecondClock ms_clock;
 static mesh::ZephyrRNG zephyr_rng;
 static SimpleMeshTables mesh_tables;
 static StaticPoolPacketManager packet_mgr;
+
+static bool companion_tx_pending(void)
+{
+	return packet_mgr.getOutboundTotal() > 0 || lora_radio.isTxActive();
+}
 /* A WiFi companion on a PSRAM board keeps this object (its contacts table and
  * offline queue are ~110 KB) in PSRAM, so WiFi and BLE fit in internal DRAM.
  * Safe: only the main thread touches it, never an ISR or a flash operation,
@@ -590,12 +788,2677 @@ static void save_prefs_to_flash(void)
 	data_store.savePrefs(companion_mesh_ptr->prefs);
 }
 
+static bool companion_get_public_channel(const char *channel_name,
+					 ChannelDetails &public_channel)
+{
+	if (!companion_mesh_ptr) {
+		return false;
+	}
+
+	for (int i = 0; i < companion_mesh_ptr->getNumChannels(); i++) {
+		ChannelDetails channel;
+		if (companion_mesh_ptr->getChannel(i, channel) &&
+		    strcmp(channel.name, channel_name) == 0) {
+			public_channel = channel;
+			return true;
+		}
+	}
+
+	/* Public #channels use SHA-256(channel name)[0..15] as their PSK. */
+	uint8_t psk[16];
+	mesh::Utils::sha256(psk, sizeof(psk),
+		(const uint8_t *)channel_name, (int)strlen(channel_name));
+	ChannelDetails *created = companion_mesh_ptr->addChannel(
+		channel_name, psk, sizeof(psk));
+	if (!created) {
+		LOG_WRN("unable to create %s channel", channel_name);
+		return false;
+	}
+
+	public_channel = *created;
+	/* SOS or shutdown can follow immediately, so retain the channel now. */
+	data_store.saveChannels(companion_mesh_ptr);
+	LOG_INF("created public channel %s", channel_name);
+	return true;
+}
+
+static bool companion_get_emergency_channel(ChannelDetails &emergency_channel)
+{
+	return companion_get_public_channel("#zephcore", emergency_channel);
+}
+
+/* The slot holding `channel_name`, or -1 when absent. */
+static int companion_find_channel(const char *channel_name,
+				  ChannelDetails &found)
+{
+	if (!companion_mesh_ptr) {
+		return -1;
+	}
+	for (int i = 0; i < companion_mesh_ptr->getNumChannels(); i++) {
+		if (companion_mesh_ptr->getChannel(i, found) &&
+		    strcmp(found.name, channel_name) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/* The generated key reaches the family by phone: vContact only, never the
+ * group — the key must not fly over the air. A NULL key sends the public
+ * form, whose key derives from the name anyway. */
+static void tracking_key_vcontact(const char *group_name, const uint8_t *key)
+{
+	char text[256], token[96];
+
+	if (join_token_encode(group_name, key, token, sizeof(token)) <= 0) {
+		return;
+	}
+	/* Two notices: the name for the eye, the command alone so a copy
+	 * takes just the command. */
+	snprintf(text, sizeof(text), "🔑 Трекинг-группа \"%s\"", group_name);
+	companion_mesh.vcontactNotify(text);
+	snprintf(text, sizeof(text), "tracking join %s", token);
+	companion_mesh.vcontactNotify(text);
+}
+
+/* The join preview keeps the decoded offer until it is confirmed. */
+static struct {
+	bool pending;
+	bool is_private;
+	char name[32];
+	uint8_t key[16];
+} companion_join;
+
+/* "0f3c…4f60" — enough for a voice cross-check, never the whole key. */
+static void tracking_key_mask(char *out, const uint8_t key[16])
+{
+	char hex[33];
+
+	tracking_key_hex(hex, key);
+	snprintf(out, 16, "%c%c%c%c…%c%c%c%c", hex[0], hex[1], hex[2], hex[3],
+		 hex[28], hex[29], hex[30], hex[31]);
+}
+
+/* A custom key is one no name can derive: neither the well-known open
+ * channel key nor SHA-256(name)[0..15]. */
+static bool tracking_group_has_custom_key(const ChannelDetails &ch)
+{
+	uint8_t derived[16];
+
+	if (channel_is_public(ch)) {
+		return false;
+	}
+	mesh::Utils::sha256(derived, sizeof(derived),
+			    (const uint8_t *)ch.name, (int)strlen(ch.name));
+	return memcmp(ch.channel.secret, derived, sizeof(derived)) != 0;
+}
+
+/* Points the tracking group at `name` with `secret16` (NULL = derive the key
+ * from the name, the public form). Persists the channel and the prefs. */
+static bool companion_tracking_group_bind(const char *name,
+					  const uint8_t *secret16,
+					  bool is_private)
+{
+	uint8_t derived[16];
+	ChannelDetails ch;
+	int idx = -1;
+
+	if (!companion_mesh_ptr) {
+		return false;
+	}
+	if (!secret16) {
+		mesh::Utils::sha256(derived, sizeof(derived),
+				    (const uint8_t *)name, (int)strlen(name));
+		secret16 = derived;
+	}
+	memset(&ch, 0, sizeof(ch));
+	idx = companion_find_channel(name, ch);
+	memset(ch.channel.secret, 0, sizeof(ch.channel.secret));
+	memcpy(ch.channel.secret, secret16, 16);
+	strncpy(ch.name, name, sizeof(ch.name) - 1);
+	ch.name[sizeof(ch.name) - 1] = '\0';
+	if (idx >= 0) {
+		if (!companion_mesh_ptr->setChannel(idx, ch)) {
+			return false;
+		}
+	} else if (!companion_mesh_ptr->addChannel(name, secret16, 16)) {
+		return false;
+	}
+	data_store.saveChannels(companion_mesh_ptr);
+	{
+		/* The stored key belongs to the group it was minted for: a
+		 * group switch must not resurrect it on the new one. */
+		const char *prev = companion_mesh.prefs.tracking_group_name;
+		const char *cur = name;
+
+		if (*prev == '#') {
+			prev++;
+		}
+		if (*cur == '#') {
+			cur++;
+		}
+		if (strcmp(prev, cur) != 0) {
+			companion_mesh.prefs.tracking_group_key_hex[0] = '\0';
+		}
+	}
+	strncpy(companion_mesh.prefs.tracking_group_name, name,
+		sizeof(companion_mesh.prefs.tracking_group_name) - 1);
+	companion_mesh.prefs.tracking_group_name[
+		sizeof(companion_mesh.prefs.tracking_group_name) - 1] = '\0';
+	companion_mesh.prefs.tracking_private = is_private ? 1 : 0;
+	if (is_private) {
+		/* Keep the key in prefs too: a lost channel is rebuilt from it
+		 * on the next send, with the family none the wiser. */
+		tracking_key_hex(companion_mesh.prefs.tracking_group_key_hex,
+				 secret16);
+	}
+	k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+	return true;
+}
+
+/* The tracking group channel. A "#name" group derives its key from the name
+ * and is created on demand; a private group carries a custom key — its
+ * channel is rebuilt from the stored key when lost, and never replaced by a
+ * derived one. */
+static bool companion_get_tracking_channel(ChannelDetails &group_channel)
+{
+	const char *group_name = companion_mesh.prefs.tracking_group_name;
+
+	if (companion_find_channel(group_name, group_channel) >= 0) {
+		return true;
+	}
+	if (companion_mesh.prefs.tracking_private) {
+		uint8_t key[16];
+
+		if (tracking_key_parse(companion_mesh.prefs.tracking_group_key_hex,
+				       key) &&
+		    companion_tracking_group_bind(group_name, key, true)) {
+			LOG_INF("tracking: rebuilt private group %s", group_name);
+			return companion_find_channel(group_name,
+						      group_channel) >= 0;
+		}
+		LOG_WRN("tracking: private group %s missing", group_name);
+		return false;
+	}
+	return companion_get_public_channel(group_name, group_channel);
+}
+
+static void format_uptime(uint64_t uptime_ms, char *out, size_t out_len)
+{
+	/* "8м" / "9ч59м" / "1д23ч15м" — tracking_duration_str owns the text. */
+	tracking_duration_str(out, out_len, uptime_ms);
+}
+
+/* Format the power-off statistics notice: "Отключение!" with charge,
+ * temperature, uptime and the GPS line; text must hold 160 bytes. The
+ * temperature line is the first to go when the node name leaves too little of
+ * MAX_TEXT_LEN, then the uptime line: the map link — always last — must reach
+ * the group whole. */
+static void companion_format_shutdown_notice(char *text, uint16_t battery_mv,
+					     uint32_t uptime_ms)
+{
+	char uptime[16];
+	char temperature[10] = "n/a";
+	char gps[72];
+	bool has_gps = gps_is_available();
+	struct env_data env = {};
+	if (env_sensors_read(&env) == 0) {
+		if (env.has_temperature) {
+				snprintf(temperature, sizeof(temperature), "%.1f°C",
+					 (double)env.temperature_c);
+		}
+	}
+	if (!env.has_temperature) {
+		float mcu_temp = zephyr_board.getMCUTemperature();
+		if (isfinite(mcu_temp)) {
+				snprintf(temperature, sizeof(temperature), "%.1f°C", (double)mcu_temp);
+		}
+	}
+	if (has_gps) {
+		strcpy(gps, "🛰️ выключен");
+	}
+	if (has_gps && gps_is_enabled()) {
+		struct gps_state_info gsi;
+		struct gps_position pos = {};
+		gps_get_state_info(&gsi);
+		/* Prefer the GSV count (all satellites visible to the receiver); fall
+		 * back to the GGA count used by the last/current navigation solution. */
+		uint16_t sats_in_view = gsi.visible_satellites ?
+			gsi.visible_satellites : gsi.satellites;
+		/* Display clamp: keeps the notice inside the mesh text frame. */
+		if (sats_in_view > 99) {
+			sats_in_view = 99;
+		}
+		bool has_fix = gps_get_last_known_position(&pos);
+		bool has_coordinates = pos.latitude_ndeg != 0 && pos.longitude_ndeg != 0;
+
+		if (has_fix && has_coordinates) {
+			char url[48];
+
+			tracking_maps_url(url, sizeof(url), pos.latitude_ndeg / 1e9,
+					  pos.longitude_ndeg / 1e9);
+			snprintf(gps, sizeof(gps), "🛰️ %u fix\n📍 %s",
+				 sats_in_view, url);
+		} else if (has_fix) {
+			snprintf(gps, sizeof(gps), "🛰️ %u fix", sats_in_view);
+		} else {
+			snprintf(gps, sizeof(gps), "🛰️ %u no fix", sats_in_view);
+		}
+	}
+	format_uptime(uptime_ms, uptime, sizeof(uptime));
+	uint8_t percent = zephyr_board.getBattPercent();
+	size_t name_prefix = strlen(companion_mesh_ptr->prefs.node_name) + 2;
+	size_t budget = ((size_t)MAX_TEXT_LEN > name_prefix ?
+			 MAX_TEXT_LEN - name_prefix : 0) + 1;
+	/* The temperature line is the first to go when the node name leaves too
+	 * little of MAX_TEXT_LEN, then the uptime line: the map link — always
+	 * last — must reach the group whole. */
+	if (has_gps) {
+		int n = snprintf(text, budget,
+				 "Отключение!\n🪫 %u%% %u.%02uV\n🌡️ %s\n⏱️ %s\n%s",
+				 percent, battery_mv / 1000U,
+				 (battery_mv % 1000U) / 10U, temperature, uptime, gps);
+		if (n < 0 || (size_t)n >= budget) {
+			n = snprintf(text, budget,
+				     "Отключение!\n🪫 %u%% %u.%02uV\n⏱️ %s\n%s",
+				     percent, battery_mv / 1000U,
+				     (battery_mv % 1000U) / 10U, uptime, gps);
+		}
+		if (n < 0 || (size_t)n >= budget) {
+			snprintf(text, budget, "Отключение!\n🪫 %u%% %u.%02uV\n%s",
+				 percent, battery_mv / 1000U,
+				 (battery_mv % 1000U) / 10U, gps);
+		}
+	} else {
+		snprintf(text, budget,
+			 "Отключение!\n🪫 %u%% %u.%02uV\n🌡️ %s\n⏱️ %s",
+			 percent, battery_mv / 1000U, (battery_mv % 1000U) / 10U,
+			 temperature, uptime);
+	}
+}
+
+/* Queue the low-battery notice in the #zephcore group. This is
+ * deliberately called only by companion_shutdown_hook(), which is invoked by
+ * ui_auto_shutdown_check() after its low-voltage confirmation — never by a
+ * manual shutdown action. */
+static bool companion_send_auto_shutdown_emergency(uint16_t battery_mv,
+								uint32_t uptime_ms)
+{
+	ChannelDetails emergency_channel;
+	if (!companion_get_emergency_channel(emergency_channel)) {
+		return false;
+	}
+	char text[160];
+
+	companion_format_shutdown_notice(text, battery_mv, uptime_ms);
+	if (!companion_mesh_ptr->sendGroupMessage(rtc_clock.getCurrentTimeUnique(),
+							  emergency_channel.channel,
+							  companion_mesh_ptr->prefs.node_name,
+							  text, (int)strlen(text))) {
+		LOG_WRN("auto-shutdown: unable to queue #zephcore emergency message");
+		return false;
+	}
+
+	LOG_INF("auto-shutdown: queued #zephcore emergency message: %s", text);
+	return true;
+}
+
+#define SOS_FIX_TIMEOUT_MS (5U * 60U * 1000U)
+#define SOS_FRESH_FIX_MAX_AGE_S 30U
+#define SOS_WAITING_REPEAT_MS 30000U
+#define FALL_ALARM_REPEAT_MS 30000U
+
+enum companion_emergency_type {
+	COMPANION_EMERGENCY_SOS,
+	COMPANION_EMERGENCY_FALL,
+};
+
+struct companion_sos_state {
+	bool pending;
+	bool silent;
+	bool final_failed; /* the last final send was refused; retry it */
+	uint8_t final_retries; /* refused final sends so far */
+	enum companion_emergency_type type;
+	uint32_t started_ms;
+	uint32_t next_waiting_message_ms;
+};
+
+static struct companion_sos_state companion_sos;
+static atomic_t companion_manual_sos_pending;
+static struct {
+	bool pending;
+	bool fall;
+	bool silent;
+	uint32_t after_packets_sent;
+} companion_sos_tone;
+static struct {
+	bool active;
+	uint32_t next_alarm_ms;
+} companion_fall_alarm_state;
+
+static void companion_sos_ui_waiting(void)
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+	if (companion_sos.type == COMPANION_EMERGENCY_SOS) {
+		ui_pages_sos_waiting();
+	} else {
+		ui_pages_sos_clear();
+	}
+#endif
+	ui_request_render();
+}
+
+static void companion_sos_ui_sent(bool success)
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+	if (companion_sos.type == COMPANION_EMERGENCY_SOS) {
+		ui_pages_sos_sent(success);
+	} else {
+		ui_pages_sos_clear();
+	}
+#else
+	ARG_UNUSED(success);
+#endif
+	ui_request_render();
+}
+
+static void companion_sos_ui_clear(void)
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+	ui_pages_sos_clear();
+#endif
+	ui_request_render();
+}
+
+static void companion_fall_alarm_play(void)
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+	/* Fall is a safety alarm: user mute applies to UI sounds, not this alert. */
+	buzzer_play_force(MELODY_SOS);
+#endif
+}
+
+static void companion_fall_alarm_start(void)
+{
+	companion_fall_alarm_state.active = true;
+	companion_fall_alarm_play();
+	companion_fall_alarm_state.next_alarm_ms = k_uptime_get_32() +
+		FALL_ALARM_REPEAT_MS;
+}
+
+static void companion_fall_alarm_stop(void)
+{
+	companion_fall_alarm_state.active = false;
+	companion_sos_tone.pending = false;
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+	buzzer_stop();
+#endif
+}
+
+static void companion_fall_cancel_pending(void)
+{
+	if (!companion_sos.pending ||
+	    companion_sos.type != COMPANION_EMERGENCY_FALL) {
+		return;
+	}
+
+	memset(&companion_sos, 0, sizeof(companion_sos));
+	atomic_set(&companion_manual_sos_pending, 0);
+	companion_gps_user_left();
+	companion_sos_ui_clear();
+}
+
+static bool companion_send_visible_group_message(ChannelDetails &channel,
+						const char *text,
+						uint32_t *out_hash = nullptr)
+{
+	uint32_t timestamp = rtc_clock.getCurrentTimeUnique();
+	if (!companion_mesh_ptr->sendGroupMessage(timestamp, channel.channel,
+			companion_mesh_ptr->prefs.node_name, text, (int)strlen(text),
+			out_hash)) {
+		return false;
+	}
+	companion_mesh_ptr->queueLocalAutomatedChannelMessage(channel.channel,
+			timestamp, text);
+	return true;
+}
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
+/* Power on/off notices to the tracking group (M3-MAMA's family channel). */
+static bool companion_power_announce(bool on)
+{
+	ChannelDetails ch;
+
+	if (!companion_get_tracking_channel(
+					  ch)) {
+		LOG_WRN("power announce: no %s channel",
+			companion_mesh.prefs.tracking_group_name);
+		return false;
+	}
+
+	const char *text = on ? "🚀 Устройство включилось!"
+			     : "📴 Устройство выключается!";
+	if (!companion_send_visible_group_message(ch, text)) {
+		LOG_WRN("power announce: unable to queue power-%s notice",
+			on ? "on" : "off");
+		return false;
+	}
+	LOG_INF("power announce: queued power-%s notice", on ? "on" : "off");
+	return true;
+}
+
+/* The family notice at a low-battery power-off carries the statistics —
+ * a bare "выключается" would leave the family guessing why. */
+static bool companion_power_announce_off_stats(uint16_t battery_mv,
+						uint32_t uptime_ms)
+{
+	ChannelDetails ch;
+
+	if (!companion_get_tracking_channel(
+					  ch)) {
+		LOG_WRN("power announce: no %s channel",
+			companion_mesh.prefs.tracking_group_name);
+		return false;
+	}
+	char text[160];
+
+	companion_format_shutdown_notice(text, battery_mv, uptime_ms);
+	if (!companion_send_visible_group_message(ch, text)) {
+		LOG_WRN("power announce: unable to queue power-off stats notice");
+		return false;
+	}
+	LOG_INF("power announce: queued power-off stats notice: %s", text);
+	return true;
+}
+#endif
+
+/* Geofence alerts (ADR 0011): out over LoRa only, never queued into the
+ * local group feed. */
+static bool companion_send_hidden_group_message(ChannelDetails &channel,
+					       const char *text)
+{
+	uint32_t timestamp = rtc_clock.getCurrentTimeUnique();
+	return companion_mesh_ptr->sendGroupMessage(timestamp, channel.channel,
+			companion_mesh_ptr->prefs.node_name, text, (int)strlen(text));
+}
+
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+/* Quick replies trust nothing: a direct message is delivered only on its
+ * mesh ACK, and a channel message reports how many neighbours repeated
+ * it.  The feedback work only posts MESH_EVENT_UI_SEND_FEEDBACK — the
+ * stamps and the app mirrors run on the main thread, like the sends. */
+struct ui_pending_send {
+	bool active;
+	bool is_group;
+	uint32_t timestamp;
+	uint32_t due_at;
+	uint32_t expected_ack;
+	uint32_t hash;
+	int16_t channel_idx;
+	uint8_t pubkey[PUB_KEY_SIZE];
+	char chat_name[UI_FEED_NAME_LEN];
+	char text[MAX_TEXT_LEN];
+};
+#define UI_PENDING_SEND_SLOTS 4
+static struct ui_pending_send ui_pending_sends[UI_PENDING_SEND_SLOTS];
+
+static void ui_send_feedback_work_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	k_event_post(&mesh_events, MESH_EVENT_UI_SEND_FEEDBACK);
+}
+
+static K_WORK_DELAYABLE_DEFINE(ui_send_feedback_work, ui_send_feedback_work_fn);
+
+static void ui_pending_send_arm(uint32_t now)
+{
+	uint32_t next = 0;
+
+	for (int i = 0; i < UI_PENDING_SEND_SLOTS; i++) {
+		struct ui_pending_send *s = &ui_pending_sends[i];
+		uint32_t left;
+
+		if (!s->active) {
+			continue;
+		}
+		left = (s->due_at > now) ? (s->due_at - now) : 1;
+		if (next == 0 || left < next) {
+			next = left;
+		}
+	}
+	if (next != 0) {
+		k_work_reschedule(&ui_send_feedback_work, K_MSEC(next));
+	}
+}
+
+static void ui_pending_send_complete(struct ui_pending_send *s, bool delivered,
+				     int repeaters)
+{
+	uint8_t heard = (uint8_t)((repeaters > 255) ? 255
+						  : (repeaters < 0 ? 0 : repeaters));
+	ContactInfo *ci;
+
+	ui_own_msg_mark(s->chat_name, s->timestamp,
+			s->is_group ? UI_MSG_MARK_HEARD
+				    : (delivered ? UI_MSG_MARK_DELIVERED
+						 : UI_MSG_MARK_FAILED),
+			heard);
+	if (s->is_group) {
+		companion_mesh_ptr->queueLocalSentChannelMessage(
+			(uint8_t)s->channel_idx, s->timestamp, s->text, heard);
+	} else {
+		ci = companion_mesh_ptr->lookupContactByPubKey(s->pubkey,
+							      PUB_KEY_SIZE);
+		if (ci != NULL) {
+			companion_mesh_ptr->queueLocalSentContactMessage(
+				*ci, s->timestamp, s->text, delivered);
+		}
+	}
+	s->active = false;
+}
+
+static void ui_send_feedback_sweep(void)
+{
+	uint32_t now = k_uptime_get_32();
+
+	for (int i = 0; i < UI_PENDING_SEND_SLOTS; i++) {
+		struct ui_pending_send *s = &ui_pending_sends[i];
+
+		if (!s->active || (int32_t)(now - s->due_at) < 0) {
+			continue;
+		}
+		if (s->is_group) {
+			int n = companion_mesh_ptr->getContentionTracker()
+					.extractDupeCount(s->hash);
+
+			ui_pending_send_complete(s, false, n > 0 ? n : 0);
+		} else {
+			/* The window closed without an ACK. */
+			ui_pending_send_complete(s, false, 0);
+		}
+	}
+	ui_pending_send_arm(now);
+}
+
+/* The mesh hands a matched ACK to whoever waits for it: the app's own
+ * sends first (findAndRemoveAck), the joystick's, then ours. */
+extern "C" bool ui_send_try_match_ack(uint32_t ack, uint8_t out_pubkey[6])
+{
+	if (ack == 0) {
+		return false;
+	}
+	for (int i = 0; i < UI_PENDING_SEND_SLOTS; i++) {
+		struct ui_pending_send *s = &ui_pending_sends[i];
+
+		if (!s->active || s->is_group || s->expected_ack != ack) {
+			continue;
+		}
+		memcpy(out_pubkey, s->pubkey, PUB_KEY_SIZE);
+		ui_pending_send_complete(s, true, 0);
+		return true;
+	}
+	return false;
+}
+
+static struct ui_pending_send *ui_pending_send_alloc(void)
+{
+	for (int i = 0; i < UI_PENDING_SEND_SLOTS; i++) {
+		if (!ui_pending_sends[i].active) {
+			return &ui_pending_sends[i];
+		}
+	}
+	return NULL;
+}
+
+/* ZEPHCORE: a quick reply picked on the feed screen goes out to the open
+ * conversation — the same visible send path a device-originated notice
+ * takes — and lands in the node's own conversation view as well.  The
+ * app mirror waits for the outcome: "(>>✓) "/"(>>✗) " on a direct
+ * message, "(>>N) " with the neighbour count on a channel one. */
+extern "C" void companion_quick_reply_send_from_ui(int slot, const char *chat_name,
+						   bool is_group)
+{
+	if (!companion_mesh_ptr || chat_name == NULL || chat_name[0] == '\0' ||
+	    slot < 0 || slot >= QUICK_REPLY_SLOTS) {
+		return;
+	}
+	const char *text = companion_mesh.prefs.quick_reply[slot];
+
+	if (text[0] == '\0') {
+		return;
+	}
+	uint32_t timestamp = rtc_clock.getCurrentTimeUnique();
+	uint32_t window_ms = 0;
+	char echo[MAX_TEXT_LEN];
+	struct ui_pending_send *pending;
+
+	/* The feed splits a "<name>: " prefix into the sender band, the
+	 * shape every message arrives in.  Own messages wear "Я" there. */
+	snprintf(echo, sizeof(echo), "Я: %s", text);
+	if (is_group) {
+		ChannelDetails ch;
+		uint32_t hash = 0;
+
+		if (!companion_get_public_channel(chat_name, ch)) {
+			LOG_WRN("quick reply: no %s channel", chat_name);
+			return;
+		}
+		if (!companion_mesh_ptr->sendGroupMessage(timestamp, ch.channel,
+				companion_mesh.prefs.node_name, text,
+				(int)strlen(text), &hash)) {
+			LOG_WRN("quick reply: unable to queue %s", chat_name);
+			return;
+		}
+		/* The whole dupe window must close before the count is
+		 * asked for — the verdict is one-shot (TrackingBacklog
+		 * waits the same way). */
+		window_ms = mesh::ContentionTracker::WINDOW_MS;
+		pending = ui_pending_send_alloc();
+		if (pending != NULL) {
+			pending->is_group = true;
+			pending->hash = hash;
+			pending->channel_idx =
+				(int16_t)companion_mesh_ptr->findChannelIdx(ch.channel);
+		} else {
+			/* No slot to track the outcome: the neutral marker,
+			 * never a guessed one. */
+			companion_mesh_ptr->queueLocalAutomatedChannelMessage(
+				ch.channel, timestamp, text);
+		}
+	} else {
+		ContactInfo ci;
+		bool found = false;
+		uint32_t expected_ack = 0, est_timeout = 0;
+
+		for (int i = 0; i < companion_mesh_ptr->getNumContacts(); i++) {
+			char clean[UI_FEED_NAME_LEN];
+
+			if (!companion_mesh_ptr->getContactByIdx(i, ci)) {
+				continue;
+			}
+			/* The feed's chats are named without pictographs while
+			 * the contact still wears its smiley: compare the two
+			 * as the list keeps them, or a smiley in a name hides
+			 * the contact from its own quick reply. */
+			ui_feed_strip_pictographs(clean, sizeof(clean), ci.name);
+			if (strcmp(clean, chat_name) == 0) {
+				found = true;
+				break;
+			}
+		}
+		if (!found) {
+			LOG_WRN("quick reply: no contact %s", chat_name);
+			return;
+		}
+		if (companion_mesh_ptr->sendMessage(ci, timestamp, 0, text,
+						    expected_ack,
+						    est_timeout) == MSG_SEND_FAILED) {
+			LOG_WRN("quick reply: send failed to %s", chat_name);
+			return;
+		}
+		/* The ACK round-trip, the window the joystick also waits. */
+		window_ms = (est_timeout > 0) ? (est_timeout * 2 + 3000) : 8000;
+		pending = ui_pending_send_alloc();
+		if (pending != NULL) {
+			pending->is_group = false;
+			pending->expected_ack = expected_ack;
+			memcpy(pending->pubkey, ci.id.pub_key, PUB_KEY_SIZE);
+		} else {
+			companion_mesh_ptr->queueLocalSentContactMessage(ci,
+				timestamp, text, false);
+		}
+	}
+	if (pending != NULL) {
+		uint32_t now = k_uptime_get_32();
+
+		pending->active = true;
+		pending->timestamp = timestamp;
+		pending->due_at = now + window_ms;
+		snprintf(pending->chat_name, sizeof(pending->chat_name), "%s",
+			 chat_name);
+		snprintf(pending->text, sizeof(pending->text), "%s", text);
+		ui_pending_send_arm(now);
+	}
+	ui_push_own_msg(chat_name, is_group, echo, timestamp);
+	LOG_INF("quick reply sent to %s: %s", chat_name, text);
+}
+#endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
+
+static void companion_send_fall_canceled_message(void)
+{
+	ChannelDetails sos_channel;
+	static const char text[] = "❌ Падение отменено";
+
+	if (!companion_get_public_channel("#sos", sos_channel)) {
+		return;
+	}
+	if (!companion_send_visible_group_message(sos_channel, text)) {
+		LOG_WRN("fall: unable to queue cancel message");
+		return;
+	}
+	LOG_INF("fall: queued #sos cancel message");
+}
+
+static void companion_send_sos_canceled_message(void)
+{
+	ChannelDetails sos_channel;
+
+	if (!companion_get_public_channel("#sos", sos_channel)) {
+		return;
+	}
+	if (!companion_send_visible_group_message(sos_channel,
+			COMPANION_SOS_CANCELED_TEXT)) {
+		LOG_WRN("SOS: unable to queue cancel message");
+		return;
+	}
+	LOG_INF("SOS: queued #sos cancel message");
+}
+
+extern "C" bool companion_sos_cancel_available(void)
+{
+	return atomic_get(&companion_manual_sos_pending) != 0;
+}
+
+/* The button takes the flag when it queues the cancel, so the next press
+ * arms the launch again instead of reading as a second cancel. */
+extern "C" bool companion_sos_cancel_take(void)
+{
+	return atomic_clear(&companion_manual_sos_pending) != 0;
+}
+
+extern "C" void companion_sos_cancel_from_ui(void)
+{
+	if (!companion_sos_button_cancelable(companion_sos.pending,
+			companion_sos.type == COMPANION_EMERGENCY_FALL)) {
+		return;
+	}
+
+	memset(&companion_sos, 0, sizeof(companion_sos));
+	atomic_set(&companion_manual_sos_pending, 0);
+	companion_gps_user_left();
+	companion_sos_tone.pending = false;
+	companion_sos_ui_clear();
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+	buzzer_play_force(MELODY_FALL_CANCELED);
+#endif
+	companion_send_sos_canceled_message();
+	LOG_INF("SOS canceled by button");
+}
+
+extern "C" void companion_fall_alarm_acknowledge_from_ui(void)
+{
+	if (!companion_fall_alarm_state.active) {
+		return;
+	}
+	companion_fall_alarm_stop();
+	companion_fall_cancel_pending();
+#if defined(ZEPHCORE_FALL_DETECTOR)
+	fall_detector_reset();
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+	/* Fall acknowledgement must be audible even when ordinary UI sounds mute. */
+	buzzer_play_force(MELODY_FALL_CANCELED);
+#endif
+	companion_send_fall_canceled_message();
+	LOG_INF("fall alarm acknowledged by button");
+}
+
+static bool companion_sos_has_fresh_fix(void)
+{
+	struct gps_position pos = {};
+	struct gps_state_info gsi;
+
+	if (!gps_get_last_known_position(&pos) ||
+	    pos.latitude_ndeg == 0 || pos.longitude_ndeg == 0) {
+		return false;
+	}
+
+	gps_get_state_info(&gsi);
+	return gsi.last_fix_age_s <= SOS_FRESH_FIX_MAX_AGE_S;
+}
+
+static bool companion_send_sos_waiting_message(void)
+{
+	ChannelDetails sos_channel;
+	const char *text = companion_sos.type == COMPANION_EMERGENCY_FALL ?
+		"🆘 Падение!\nОжидание GPS-фикса..." : "🆘 SOS!\nОжидание GPS-фикса...";
+
+	if (!companion_get_public_channel("#sos", sos_channel)) {
+		return false;
+	}
+
+	if (!companion_send_visible_group_message(sos_channel, text)) {
+		LOG_WRN("emergency: unable to queue waiting message");
+		return false;
+	}
+
+	LOG_INF("emergency: queued #sos waiting message");
+	return true;
+}
+
+static bool companion_send_sos_message(bool allow_coordinates)
+{
+	ChannelDetails sos_channel;
+	if (!companion_get_public_channel("#sos", sos_channel)) {
+		return false;
+	}
+
+	char temperature[16] = "n/a";
+	char gps[72];
+	char text[192];
+	struct env_data env = {};
+	bool has_gps = gps_is_available();
+	const char *prefix = companion_sos.type == COMPANION_EMERGENCY_FALL ?
+		"🆘 Падение!\nНужна помощь!" : "🆘 SOS!";
+
+	if (env_sensors_read(&env) == 0) {
+		if (env.has_temperature) {
+				snprintf(temperature, sizeof(temperature), "%.1f°C",
+					 (double)env.temperature_c);
+		}
+	}
+	if (!env.has_temperature) {
+		float mcu_temp = zephyr_board.getMCUTemperature();
+		if (isfinite(mcu_temp)) {
+				snprintf(temperature, sizeof(temperature), "%.1f°C", (double)mcu_temp);
+		}
+	}
+
+	if (has_gps) {
+		struct gps_state_info gsi;
+		struct gps_position pos = {};
+		gps_get_state_info(&gsi);
+		uint16_t sats_in_view = gsi.visible_satellites ?
+			gsi.visible_satellites : gsi.satellites;
+		/* Display clamp: keeps the report inside the mesh text frame. */
+		if (sats_in_view > 99) {
+			sats_in_view = 99;
+		}
+		bool has_fix = gps_get_last_known_position(&pos);
+		bool has_coordinates = pos.latitude_ndeg != 0 && pos.longitude_ndeg != 0;
+
+		if (has_fix && has_coordinates && allow_coordinates) {
+			char url[48];
+
+			tracking_maps_url(url, sizeof(url), pos.latitude_ndeg / 1e9,
+					  pos.longitude_ndeg / 1e9);
+			snprintf(gps, sizeof(gps), "🛰️ %u fix\n📍 %s",
+				 sats_in_view, url);
+		} else if (has_fix && allow_coordinates) {
+			snprintf(gps, sizeof(gps), "🛰️ %u fix", sats_in_view);
+		} else {
+			snprintf(gps, sizeof(gps), "🛰️ %u no fix", sats_in_view);
+		}
+	}
+
+	uint16_t battery_mv = get_battery_mv();
+	size_t name_prefix = strlen(companion_mesh.prefs.node_name) + 2;
+	size_t budget = ((size_t)MAX_TEXT_LEN > name_prefix ?
+			 MAX_TEXT_LEN - name_prefix : 0) + 1;
+	int n = -1;
+
+	/* The temperature line is the first to go when the node name leaves too
+	 * little of MAX_TEXT_LEN, then the battery line: the coordinates —
+	 * always last — must reach the group whole. */
+	if (has_gps) {
+		n = snprintf(text, budget, "%s\n🔋 %u.%02uV\n🌡️ %s\n%s",
+			     prefix, battery_mv / 1000U,
+			     (battery_mv % 1000U) / 10U, temperature, gps);
+		if (n < 0 || (size_t)n >= budget) {
+			n = snprintf(text, budget, "%s\n🔋 %u.%02uV\n%s",
+				     prefix, battery_mv / 1000U,
+				     (battery_mv % 1000U) / 10U, gps);
+		}
+		if (n < 0 || (size_t)n >= budget) {
+			snprintf(text, budget, "%s\n%s", prefix, gps);
+		}
+	} else {
+		snprintf(text, sizeof(text), "%s\n🔋 %u.%02uV\n🌡️ %s", prefix,
+			 battery_mv / 1000U, (battery_mv % 1000U) / 10U,
+			 temperature);
+	}
+
+	uint32_t packets_before = lora_radio.getPacketsSent();
+	bool tx_was_active = lora_radio.isTxActive();
+	if (!companion_send_visible_group_message(sos_channel, text)) {
+		LOG_WRN("SOS: unable to queue #sos message");
+		return false;
+	}
+
+	LOG_INF("SOS: queued #sos message: %s", text);
+	/* Waiting messages are silent. This marker is set only for the final SOS,
+	 * so its alarm plays once after that packet has actually left the radio. */
+	companion_sos_tone.after_packets_sent = packets_before +
+		(tx_was_active ? 2U : 1U);
+	companion_sos_tone.fall = companion_sos.type == COMPANION_EMERGENCY_FALL;
+	companion_sos_tone.silent = companion_sos.silent;
+	companion_sos_tone.pending = true;
+	return true;
+}
+
+static bool companion_sos_send_now(bool allow_coordinates)
+{
+	bool success = companion_send_sos_message(allow_coordinates);
+	companion_sos_ui_sent(success);
+	return success;
+}
+
+static bool companion_sos_finish(bool fresh_fix)
+{
+	bool success = companion_sos_send_now(fresh_fix);
+
+	if (!success) {
+		if (companion_sos_give_up(companion_sos.final_retries)) {
+			/* The queue is missing or wedged: stop owing the message,
+			 * release the GPS lease and let the user re-trigger. */
+			LOG_WRN("SOS: giving up on the final message after %u attempts",
+				(unsigned)companion_sos.final_retries);
+			memset(&companion_sos, 0, sizeof(companion_sos));
+			atomic_set(&companion_manual_sos_pending, 0);
+			companion_gps_user_left();
+			return false;
+		}
+		/* The emergency message is the point of the sequence: keep the
+		 * state and retry on the waiting cadence instead of dropping the
+		 * coordinates on the floor. */
+		companion_sos.final_failed = true;
+		companion_sos.final_retries++;
+		companion_sos.next_waiting_message_ms = k_uptime_get_32() +
+			SOS_WAITING_REPEAT_MS;
+		return false;
+	}
+	/* SOS temporarily forces continuous acquisition; the last GPS user out
+	 * powers the GPS down (ADR 0011). */
+	memset(&companion_sos, 0, sizeof(companion_sos));
+	atomic_set(&companion_manual_sos_pending, 0);
+	companion_gps_user_left();
+	return success;
+}
+
+/* The final send was refused on a path that would otherwise just report the
+ * failure and forget the emergency: hold the state so the retry machinery
+ * owes the message (no waiting notices — the final one is what's pending). */
+static void companion_sos_hold_for_retry(void)
+{
+	companion_sos.pending = true;
+	companion_sos.final_failed = true;
+	companion_sos.final_retries = 1;
+	companion_sos.next_waiting_message_ms = k_uptime_get_32() +
+		SOS_WAITING_REPEAT_MS;
+	atomic_set(&companion_manual_sos_pending,
+		companion_sos_button_cancelable(true,
+			companion_sos.type == COMPANION_EMERGENCY_FALL));
+}
+
+static bool companion_emergency_request(enum companion_emergency_type type,
+						char *reply, bool play_confirm, bool silent)
+{
+	/* A deliberate local SOS takes over completely from a fall alarm
+	 * without emitting a cancel notice; it is a new emergency, not an
+	 * acknowledgement. A remote silent SOS must not mute the alarm. */
+	if (type == COMPANION_EMERGENCY_SOS && !silent &&
+	    companion_fall_alarm_state.active) {
+		companion_fall_alarm_stop();
+	}
+
+	if (companion_sos.pending) {
+		if (companion_sos.type == type) {
+			/* The same emergency re-triggered (a fall re-detect):
+			 * keep the sequence — restarting it resets the GPS
+			 * window, postpones the final coordinates and spams the
+			 * channel with waiting notices. */
+			snprintf(reply, CLI_REPLY_SIZE, "%s: already in progress",
+				 type == COMPANION_EMERGENCY_FALL ? "Fall" : "SOS");
+			return true;
+		}
+		/* A new emergency replaces the active one while retaining the original
+		 * GPS state, so only an explicit Fall cancellation restores it. */
+		companion_sos.type = type;
+		companion_sos.silent = silent;
+		/* The new emergency owes its own final message at once. */
+		companion_sos.final_failed = false;
+		companion_sos.final_retries = 0;
+		atomic_set(&companion_manual_sos_pending,
+			companion_sos_button_cancelable(true,
+				type == COMPANION_EMERGENCY_FALL));
+		companion_sos.started_ms = k_uptime_get_32();
+		companion_sos_ui_waiting();
+		companion_send_sos_waiting_message();
+		companion_sos.next_waiting_message_ms = companion_sos.started_ms +
+			SOS_WAITING_REPEAT_MS;
+		if (type == COMPANION_EMERGENCY_FALL) {
+			companion_fall_alarm_start();
+		}
+		gps_set_poll_interval_sec(0);
+		if (gps_is_enabled()) {
+			gps_request_fresh_fix();
+		} else {
+			gps_enable(true);
+		}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		if (play_confirm) {
+			buzzer_play(MELODY_SOS_CONFIRM);
+		}
+#endif
+		strcpy(reply, type == COMPANION_EMERGENCY_FALL ?
+			"Fall: GPS search restarted (max 5 min)" :
+			"SOS: GPS search restarted (max 5 min)");
+		return true;
+	}
+
+	if (play_confirm) {
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+	/* SOS accepted: a short rising acknowledgement. The TX-complete alert
+	 * below remains the Morse SOS melody. */
+	buzzer_play(MELODY_SOS_CONFIRM);
+#endif
+	}
+
+	/* No GPS hardware: send the final message immediately. */
+	companion_sos.type = type;
+	companion_sos.silent = silent;
+	if (type == COMPANION_EMERGENCY_FALL) {
+		companion_fall_alarm_start();
+	}
+	if (!gps_is_available()) {
+		if (companion_sos_send_now(false)) {
+			strcpy(reply, "OK - emergency sent");
+		} else {
+			companion_sos_hold_for_retry();
+			strcpy(reply, "ERROR: emergency send failed");
+		}
+		return true;
+	}
+
+	/* A recent validated coordinate is safe to send right now — fresh is
+	 * fresh, whatever the receiver power state. */
+	bool gps_was_enabled = gps_is_enabled();
+	if (companion_sos_has_fresh_fix()) {
+		if (companion_sos_send_now(true)) {
+			strcpy(reply, "OK - emergency sent with GPS");
+		} else {
+			companion_sos_hold_for_retry();
+			strcpy(reply, "ERROR: emergency send failed");
+		}
+		return true;
+	}
+
+	/* GPS hardware is present but its coordinate is stale, absent, or GPS is
+	 * off. Announce the SOS immediately, then hold the detailed message for a
+	 * fresh fix or timeout. */
+	companion_sos.pending = true;
+	companion_sos.type = type;
+	companion_sos.silent = silent;
+	atomic_set(&companion_manual_sos_pending,
+		companion_sos_button_cancelable(true,
+			type == COMPANION_EMERGENCY_FALL));
+	companion_sos.started_ms = k_uptime_get_32();
+	companion_sos_ui_waiting();
+	companion_send_sos_waiting_message();
+	companion_sos.next_waiting_message_ms = companion_sos.started_ms +
+		SOS_WAITING_REPEAT_MS;
+	/* Hold GPS awake until a fresh fix or the SOS timeout. */
+	gps_set_poll_interval_sec(0);
+	if (gps_was_enabled) {
+		gps_request_fresh_fix();
+	} else {
+		gps_enable(true);
+	}
+
+	strcpy(reply, type == COMPANION_EMERGENCY_FALL ?
+		"Fall: waiting for GPS fix (max 5 min)" :
+		"SOS: waiting for GPS fix (max 5 min)");
+	return true;
+}
+
+static bool companion_sos_request(char *reply, bool silent = false)
+{
+	return companion_emergency_request(COMPANION_EMERGENCY_SOS, reply, !silent, silent);
+}
+
+static void companion_fall_detected(void)
+{
+	char reply[CLI_REPLY_SIZE];
+	if (companion_emergency_request(COMPANION_EMERGENCY_FALL, reply, false, false)) {
+		LOG_WRN("%s", reply);
+	}
+}
+
+static void companion_fall_prealert(void)
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+	buzzer_play_force(MELODY_FALL_CANCELED);
+#endif
+}
+
+extern "C" void companion_sos_request_from_ui(void)
+{
+	char reply[CLI_REPLY_SIZE];
+	/* UI and CLI share the same acknowledgement and SOS state machine. */
+	companion_sos_request(reply);
+}
+
+static void companion_sos_process(void)
+{
+	uint32_t now_ms = k_uptime_get_32();
+	if (companion_fall_alarm_state.active &&
+	    (int32_t)(now_ms - companion_fall_alarm_state.next_alarm_ms) >= 0) {
+		companion_fall_alarm_play();
+		companion_fall_alarm_state.next_alarm_ms = now_ms + FALL_ALARM_REPEAT_MS;
+	}
+
+	if (!companion_sos.pending) {
+		return;
+	}
+
+	struct gps_position pos = {};
+	bool fresh_fix = companion_sos_has_fresh_fix() &&
+		gps_get_last_known_position(&pos) &&
+		pos.latitude_ndeg != 0 && pos.longitude_ndeg != 0 &&
+		pos.timestamp_ms > companion_sos.started_ms;
+	uint32_t elapsed_ms = k_uptime_get_32() - companion_sos.started_ms;
+	if (fresh_fix || elapsed_ms >= SOS_FIX_TIMEOUT_MS ||
+	    companion_sos.final_failed) {
+		/* The final message is what's owed: while one is refused, the
+		 * waiting cadence owns the attempts and no waiting notices go
+		 * out. */
+		bool waiting_due = (int32_t)(now_ms -
+					    companion_sos.next_waiting_message_ms) >= 0;
+
+		if (companion_sos_final_send_due(companion_sos.final_failed,
+						waiting_due)) {
+			companion_sos_finish(fresh_fix);
+		}
+		return;
+	}
+
+	if ((int32_t)(now_ms - companion_sos.next_waiting_message_ms) >= 0) {
+		companion_send_sos_waiting_message();
+		companion_sos.next_waiting_message_ms = now_ms + SOS_WAITING_REPEAT_MS;
+	}
+}
+
+static void companion_sos_tx_done(void)
+{
+	uint32_t packets_sent = lora_radio.getPacketsSent();
+	if (companion_sos_tone.pending &&
+	    packets_sent >= companion_sos_tone.after_packets_sent) {
+		bool play = !companion_sos_tone.silent &&
+			(!companion_sos_tone.fall || companion_fall_alarm_state.active);
+		companion_sos_tone.pending = false;
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		if (play) {
+			/* Fall's repeating alarm is forced separately. The final transmission
+			 * respects the user's buzzer preference for both SOS and Fall. */
+			buzzer_play(MELODY_SOS);
+		}
+#else
+		ARG_UNUSED(play);
+#endif
+	}
+}
+
+#define TRACKING_MIN_INTERVAL_MIN 5U
+
+struct companion_tracking_state {
+	bool enabled;
+	bool silent_reports;
+	bool gps_loss_noted;
+	uint32_t started_ms;
+	int64_t next_report_ms;
+	struct tracking_tick_state tick;
+	/* The previous measurement's position — the 25 m floor is measured
+	 * measurement to measurement, never from the last send. */
+	bool has_prev_pos;
+	int64_t prev_lat_ndeg;
+	int64_t prev_lon_ndeg;
+};
+
+static struct companion_tracking_state companion_tracking;
+static struct tracking_odometer tracking_odo;
+
+#if ZEPHCORE_HAS_GPS
+/* ===== Tracking deferred backlog =====
+ * A report no neighbour repeated reached nobody. Its point (time + coords)
+ * waits in this ring and goes out again, oldest first, as
+ * "🕓 HH:MM 📍 <link>" once a send is heard again; a fresh point joins the
+ * tail while older points wait, so the track keeps its order. The head is
+ * probed 2.5 min before each report, so the ring drains before it is due;
+ * a heard send drains one message per 10 s. */
+static struct tracking_backlog tracking_backlog_buf;
+/* When the head may be probed next (INT64_MAX = disarmed): armed at each
+ * report advance, consumed by a probe send. */
+static int64_t tracking_backlog_probe_ms = INT64_MAX;
+#endif
+
+/* ===== GPS HOME: save the point and navigate to it ===== */
+#define HOME_FIX_TIMEOUT_MS (5U * 60U * 1000U)
+#define HOME_ARRIVAL_M 25.0
+#define NAV_LINK_CHECK_MS 30000U
+#define HOME_NAV_REFRESH_MS 5000U
+
+struct companion_home_state {
+	bool save_active;
+	bool nav_active;
+	bool save_keep_gps; /* GPS was on for manual use when the save leased it */
+	bool travel_has_last;
+	bool link_lost_sent;
+	uint8_t arrival_hits; /* consecutive in-radius fixes (2 = arrived) */
+	uint8_t selected; /* 0..9; always 0 after boot */
+	uint8_t save_slot; /* target pinned when the save was requested */
+	uint8_t nav_slot;  /* target pinned when navigation was requested */
+	uint32_t save_started_ms;
+	struct nav_wrongway ww;
+	uint32_t ladder_ms;    /* last wrong-way sample (0 = prime on next fix) */
+	uint32_t report_ms;    /* next vContact nav report (0 = on next fix) */
+	uint32_t telemetry_ms; /* next LoRa nav telemetry (0 = on next fix) */
+	uint32_t nav_started_ms; /* travel time origin for the arrival report */
+	float report_last_dist_m; /* distance at the last LoRa report (<0 = prime) */
+	double travel_m;
+	int64_t travel_last_lat_ndeg;
+	int64_t travel_last_lon_ndeg;
+};
+static struct companion_home_state companion_home;
+
+/* ===== Geofence: own position vs one saved point (ADR 0011) ===== */
+#define GEO_FLAG_ENABLED	BIT(0)
+#define GEO_FLAG_SAVE_IS_GEO	BIT(1) /* the active home save captures the geo point */
+
+struct companion_geo_state {
+	uint8_t flags;
+	struct geofence_state fsm;
+};
+static struct companion_geo_state companion_geo;
+
+/* A GPS user (tracking, nav, geo, sos, save) has just left. While another
+ * holder of the lease remains, the GPS is left alone; while only geo remains,
+ * its 500 s pin is re-asserted; with nobody left the GPS powers down and the
+ * configured duty (prefs.gps_interval — never written by features) returns. */
+static void companion_gps_user_left(void)
+{
+	switch (gps_lease_held_by(companion_tracking.enabled,
+				  companion_home.nav_active,
+				  companion_sos.pending,
+				  companion_home.save_active,
+				  (companion_geo.flags & GEO_FLAG_ENABLED) != 0)) {
+	case GPS_LEASE_GEO:
+		if (!gps_is_enabled()) {
+			gps_enable(true);
+		}
+		gps_set_poll_interval_sec(GEO_DUTY_SEC);
+		break;
+	case GPS_LEASE_FREE:
+		gps_set_poll_interval_sec(companion_mesh.prefs.gps_interval);
+		if (companion_home.save_keep_gps) {
+			/* A manual session was on before the lease took over:
+			 * hand it back instead of killing it. */
+			gps_enable(true);
+		} else {
+			gps_enable(false);
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+static uint32_t companion_custom_ms_until_next(void)
+{
+	const uint32_t now = k_uptime_get_32();
+	uint32_t next = UINT32_MAX;
+	auto include = [&](uint32_t deadline) {
+		int32_t remaining = (int32_t)(deadline - now);
+		uint32_t delay = remaining <= 0 ? 0 : (uint32_t)remaining;
+		if (delay < next) next = delay;
+	};
+	if (companion_sos.pending) {
+		include(companion_sos.started_ms + SOS_FIX_TIMEOUT_MS);
+		include(companion_sos.next_waiting_message_ms);
+	}
+	if (companion_fall_alarm_state.active)
+		include(companion_fall_alarm_state.next_alarm_ms);
+	if (companion_tracking.enabled) {
+		int64_t remaining = companion_tracking.next_report_ms - k_uptime_get();
+		if (remaining <= 0) next = 0;
+		else if ((uint64_t)remaining < next) next = (uint32_t)remaining;
+	}
+#if ZEPHCORE_HAS_GPS
+	{
+		/* Deferred backlog: the heard-verdict of an inflight send, else
+		 * the next flush attempt (probe or drain). */
+		int64_t deadline = INT64_MAX;
+
+		if (tracking_backlog_buf.inflight) {
+			deadline = tracking_backlog_buf.inflight_due_ms;
+		} else if (tracking_backlog_buf.count > 0) {
+			deadline = tracking_backlog_buf.draining
+				? tracking_backlog_buf.next_send_ms
+				: tracking_backlog_probe_ms;
+		}
+		if (deadline != INT64_MAX) {
+			int64_t remaining = deadline - k_uptime_get();
+			if (remaining <= 0) next = 0;
+			else if ((uint64_t)remaining < next) next = (uint32_t)remaining;
+		}
+	}
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
+	if (power_announce_at_ms) {
+		int64_t remaining = power_announce_at_ms - k_uptime_get();
+		if (remaining <= 0) next = 0;
+		else if ((uint64_t)remaining < next) next = (uint32_t)remaining;
+	}
+#endif
+	if (companion_home.nav_active && companion_mesh.prefs.nav_telemetry_enabled) {
+		include(now + NAV_LINK_CHECK_MS);
+	}
+	if (companion_home.save_active) {
+		include(companion_home.save_started_ms + HOME_FIX_TIMEOUT_MS);
+	}
+	return next;
+}
+
+#if ZEPHCORE_HAS_GPS
+static uint32_t companion_tracking_interval_ms(void)
+{
+	return (uint32_t)companion_mesh.prefs.tracking_interval_minutes * 60000U;
+}
+
+static void companion_tracking_ui_update(void)
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+	ui_pages_set_tracking(companion_tracking.enabled,
+		companion_mesh.prefs.tracking_interval_minutes);
+#endif
+	ui_request_render();
+}
+
+static bool companion_tracking_moved_min_distance(const struct gps_position &pos)
+{
+	if (!companion_tracking.has_prev_pos) {
+		return true;
+	}
+
+	const double deg_to_rad = 0.017453292519943295;
+	double lat0 = companion_tracking.prev_lat_ndeg / 1e9;
+	double lat1 = pos.latitude_ndeg / 1e9;
+	double lat_delta = (lat1 - lat0) * deg_to_rad;
+	double lon_delta = (pos.longitude_ndeg / 1e9 -
+		companion_tracking.prev_lon_ndeg / 1e9) * deg_to_rad;
+	double x = lon_delta * cos((lat0 + lat1) * 0.5 * deg_to_rad);
+	double y = lat_delta;
+	double distance_sq = (6371000.0 * x) * (6371000.0 * x) +
+		(6371000.0 * y) * (6371000.0 * y);
+
+	return distance_sq >= TRACKING_MOVEMENT_METERS * TRACKING_MOVEMENT_METERS;
+}
+
+static bool companion_send_tracking_message(const struct gps_position &pos,
+					    bool standing,
+					    uint32_t age_ms,
+					    uint32_t *out_hash = nullptr)
+{
+	ChannelDetails tracks_channel;
+	const char *group_name = companion_mesh.prefs.tracking_group_name;
+	if (!companion_get_tracking_channel(tracks_channel)) {
+		return false;
+	}
+
+	char text[160];
+	if (standing) {
+		tracking_format_still(text, sizeof(text),
+				      pos.latitude_ndeg / 1e9,
+				      pos.longitude_ndeg / 1e9, age_ms);
+	} else {
+		tracking_format_report(text, sizeof(text),
+				       pos.latitude_ndeg / 1e9,
+				       pos.longitude_ndeg / 1e9,
+				       pos.speed_mms, pos.bearing_mdeg, age_ms);
+	}
+	if (!companion_send_visible_group_message(tracks_channel, text, out_hash)) {
+		LOG_WRN("tracking: unable to queue %s message", group_name);
+		return false;
+	}
+
+	LOG_INF("tracking: queued %s message: %s", group_name, text);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+	if (!companion_tracking.silent_reports) {
+		buzzer_play(MELODY_NAV_ON);
+	}
+#endif
+	return true;
+}
+
+#if ZEPHCORE_HAS_GPS
+/* One deferred message: up to two oldest backlog points, "🕓 HH:MM 📍 <link>"
+ * each. The points leave the ring only when the send is heard. */
+static bool companion_send_tracking_deferred(void)
+{
+	struct tracking_backlog *b = &tracking_backlog_buf;
+	ChannelDetails tracks_channel;
+	const char *group_name = companion_mesh.prefs.tracking_group_name;
+
+	if (!companion_get_tracking_channel(tracks_channel)) {
+		LOG_WRN("tracking: no %s channel for deferred points", group_name);
+		return false;
+	}
+
+	struct tracking_deferred_point pts[2];
+	int n = b->count < 2 ? (int)b->count : 2;
+	int i;
+	for (i = 0; i < n; i++) {
+		pts[i] = b->pts[i];
+	}
+
+	char text[MAX_TEXT_LEN];
+	int budget = MAX_TEXT_LEN - (int)strlen(companion_mesh.prefs.node_name) - 2;
+	int packed = tracking_format_deferred(text, (size_t)budget, pts, n,
+		tz_offset_minutes(companion_mesh.prefs.tz_offset));
+	if (packed <= 0) {
+		LOG_WRN("tracking: deferred point does not fit the text frame");
+		return false;
+	}
+
+	uint32_t hash = 0;
+	if (!companion_send_visible_group_message(tracks_channel, text, &hash)) {
+		LOG_WRN("tracking: unable to queue deferred points");
+		return false;
+	}
+
+	LOG_INF("tracking: queued deferred message (%d pts, %d pending): %s",
+		packed, b->count, text);
+	tracking_backlog_begin(b, hash, k_uptime_get(), packed);
+	return true;
+}
+
+static void companion_tracking_backlog_process(void)
+{
+	struct tracking_backlog *b = &tracking_backlog_buf;
+	int64_t now = k_uptime_get();
+
+	/* With no report to anchor the probe to (`tracking off`), the backlog
+	 * still tries to finish: one probe per retry period, while the tries
+	 * last, so an unheard message cannot repeat forever. */
+	if (!companion_tracking.enabled && !b->draining && !b->inflight &&
+	    b->count > 0 && tracking_backlog_probe_ms == INT64_MAX &&
+	    tracking_backlog_may_probe(b)) {
+		tracking_backlog_probe_ms = now + TRACKING_BACKLOG_PROBE_RETRY_MS;
+	}
+
+	switch (tracking_backlog_next(b, now, tracking_backlog_probe_ms)) {
+	case TRACKING_BACKLOG_VERDICT: {
+		int dupes = companion_mesh_ptr->getContentionTracker()
+				.extractDupeCount(b->inflight_hash);
+		bool heard = dupes > 0;
+
+		tracking_backlog_verdict(b, heard);
+		LOG_INF("tracking: deferred send %s (%d repeats, %d pending)",
+			heard ? "heard" : "not heard", dupes, b->count);
+		if (!heard && !companion_tracking.enabled &&
+		    !tracking_backlog_may_probe(b)) {
+			/* Tracking off, ten tries and nobody heard it: the
+			 * points are stale, the buffer goes with them. */
+			LOG_WRN("tracking: %d deferred points dropped",
+				b->count);
+			tracking_backlog_reset(b);
+			tracking_backlog_probe_ms = INT64_MAX;
+		} else if (!heard && tracking_backlog_probe_ms == INT64_MAX &&
+			   (companion_tracking.enabled ||
+			    tracking_backlog_may_probe(b))) {
+			/* An unheard send must probe again on the retry
+			 * cadence — waiting for the next report window
+			 * starves the ring for a whole interval and evicts
+			 * its points.  While tracking runs the retries are
+			 * unlimited; after tracking off they are not. */
+			tracking_backlog_probe_ms = now + TRACKING_BACKLOG_PROBE_RETRY_MS;
+		}
+		break;
+	}
+	case TRACKING_BACKLOG_SEND: {
+		bool probe = !b->draining;
+
+		if (!companion_send_tracking_deferred()) {
+			/* Queue full or no channel: try the head again on the
+			 * retry cadence, not on the next loop pass — 10 s would
+			 * spin forever on a missing channel. */
+			if (probe) {
+				tracking_backlog_probe_ms =
+					now + TRACKING_BACKLOG_PROBE_RETRY_MS;
+			} else {
+				b->next_send_ms =
+					now + TRACKING_BACKLOG_DRAIN_INTERVAL_MS;
+			}
+		} else if (probe) {
+			/* One probe per report window. */
+			tracking_backlog_probe_ms = INT64_MAX;
+		}
+		break;
+	}
+	default:
+		break;
+	}
+}
+#endif
+
+static void companion_tracking_odometer_fix(void)
+{
+	if (!companion_tracking.enabled) {
+		return;
+	}
+	struct gps_position pos;
+
+	if (!gps_get_last_known_position(&pos)) {
+		return;
+	}
+	if (!companion_tracking.has_prev_pos) {
+		/* The first fix is the measurement base — the start notice is
+		 * just a notice and anchors nothing. */
+		companion_tracking.prev_lat_ndeg = pos.latitude_ndeg;
+		companion_tracking.prev_lon_ndeg = pos.longitude_ndeg;
+		companion_tracking.has_prev_pos = true;
+		companion_tracking.tick.still_since_ms = k_uptime_get();
+	}
+	companion_tracking.gps_loss_noted = false;
+	tracking_odometer_note_speed(&tracking_odo, pos.speed_mms);
+}
+
+static void companion_send_tracking_summary(void)
+{
+	struct gps_position pos;
+	bool has_fix = gps_get_last_known_position(&pos);
+	char text[160], vtext[176];
+	/* The group copy goes out under the "name: " prefix: reserve it or the
+	 * maps link gets cut mid-URL. */
+	size_t name_prefix = strlen(companion_mesh.prefs.node_name) + 2;
+	size_t budget = ((size_t)MAX_TEXT_LEN > name_prefix ?
+			 (size_t)MAX_TEXT_LEN - name_prefix : 0) + 1;
+
+	tracking_format_summary(text,
+				budget < sizeof(text) ? budget : sizeof(text),
+				&tracking_odo,
+				has_fix ? pos.latitude_ndeg : 0,
+				has_fix ? pos.longitude_ndeg : 0, has_fix);
+	/* The v-contact gets tracking's on/off and the final report — the
+	 * stream itself lives in the group. */
+	snprintf(vtext, sizeof(vtext), "Трекинг завершён\n%s", text);
+	companion_mesh.vcontactNotify(vtext);
+
+	ChannelDetails tracks_channel;
+	const char *group_name = companion_mesh.prefs.tracking_group_name;
+	if (!companion_get_tracking_channel(tracks_channel)) {
+		return;
+	}
+	if (!companion_send_visible_group_message(tracks_channel, text)) {
+		LOG_WRN("tracking: unable to queue %s summary", group_name);
+		return;
+	}
+	LOG_INF("tracking: queued %s summary: %s", group_name, text);
+}
+
+/* Track-start notice to the tracking group: one text, the report interval
+ * and the map link only while a last fix is known. */
+static void companion_send_tracking_start(void)
+{
+	struct gps_position pos;
+	bool has_fix = gps_get_last_known_position(&pos);
+	char text[160];
+	int n;
+
+	n = snprintf(text, sizeof(text), "🟢 Начало отправки трека\n⏲️ %u мин",
+		     companion_mesh.prefs.tracking_interval_minutes);
+	if (has_fix) {
+		char url[48];
+
+		tracking_maps_url(url, sizeof(url), pos.latitude_ndeg / 1e9,
+				  pos.longitude_ndeg / 1e9);
+		snprintf(text + n, sizeof(text) - n, "\n📍 %s", url);
+	}
+	/* The v-contact gets tracking's on/off and the final report — the
+	 * stream itself lives in the group. */
+	companion_mesh.vcontactNotify(text);
+
+	ChannelDetails tracks_channel;
+	const char *group_name = companion_mesh.prefs.tracking_group_name;
+	if (!companion_get_tracking_channel(tracks_channel)) {
+		return;
+	}
+	if (!companion_send_visible_group_message(tracks_channel, text)) {
+		LOG_WRN("tracking: unable to queue %s start", group_name);
+	}
+}
+
+/* A lifecycle notice to vContact and the tracking group — the same text to
+ * both, like the start and summary messages. */
+static void companion_send_tracking_notice(const char *text)
+{
+	companion_mesh.vcontactNotify(text);
+
+	ChannelDetails tracks_channel;
+	const char *group_name = companion_mesh.prefs.tracking_group_name;
+
+	if (!companion_get_tracking_channel(tracks_channel)) {
+		return;
+	}
+	if (!companion_send_visible_group_message(tracks_channel, text)) {
+		LOG_WRN("tracking: unable to queue %s notice", group_name);
+	}
+}
+
+static bool companion_tracking_set_enabled(bool enabled, char *reply, bool silent = false)
+{
+	if (enabled == companion_tracking.enabled) {
+		snprintf(reply, CLI_REPLY_SIZE, "tracking: %s (%u min)",
+			 enabled ? "on" : "off",
+			 companion_mesh.prefs.tracking_interval_minutes);
+		return true;
+	}
+
+	if (enabled) {
+		if (!gps_is_available()) {
+			strcpy(reply, "ERROR: GPS unavailable");
+			return false;
+		}
+		if (companion_home.save_active &&
+		    (companion_geo.flags & GEO_FLAG_SAVE_IS_GEO)) {
+			strcpy(reply, "ERROR: saving geo point");
+			return false;
+		}
+		bool gps_was_enabled = gps_is_enabled();
+		companion_tracking.enabled = true;
+		companion_tracking.silent_reports = silent;
+		companion_tracking.started_ms = k_uptime_get_32();
+		tracking_odometer_reset(&tracking_odo, k_uptime_get());
+		companion_tracking.next_report_ms = k_uptime_get() +
+			companion_tracking_interval_ms();
+		/* A backlog carried over from a previous session probes in the
+		 * first report's window. */
+		tracking_backlog_probe_ms = companion_tracking.next_report_ms -
+			TRACKING_BACKLOG_PROBE_LEAD_MS;
+		gps_set_poll_interval_sec(0);
+		if (!gps_was_enabled) {
+			gps_enable(true);
+		} else {
+			gps_request_fresh_fix();
+		}
+		companion_tracking_ui_update();
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		if (!silent) {
+			buzzer_play(MELODY_TRACKING_ON);
+		}
+#endif
+		companion_send_tracking_start();
+		snprintf(reply, CLI_REPLY_SIZE, "OK - tracking on (%u min)",
+			 companion_mesh.prefs.tracking_interval_minutes);
+		return true;
+	}
+
+	tracking_odometer_finish(&tracking_odo, k_uptime_get());
+	companion_send_tracking_summary();
+	memset(&companion_tracking, 0, sizeof(companion_tracking));
+	/* The buffer outlives the session and tries to finish it: ten
+	 * attempts on the retry period, then the points go with it. */
+	tracking_backlog_buf.probe_tries = 0;
+	tracking_backlog_probe_ms = INT64_MAX;
+	companion_gps_user_left();
+	companion_tracking_ui_update();
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+	if (!silent) {
+		buzzer_play(MELODY_TRACKING_OFF);
+	}
+#endif
+	strcpy(reply, "OK - tracking off");
+	return true;
+}
+
+/* Geofence toggle (ADR 0011). Tracking, nav and sos outrank geo: while one
+ * of them runs, geo leaves the GPS alone. Duty memory is prefs.gps_interval
+ * and the last GPS user out powers the GPS down. */
+static bool companion_geo_set_enabled(bool enabled, char *reply)
+{
+	if (companion_home.save_active) {
+		strcpy(reply, "ERROR: saving point");
+		return false;
+	}
+	bool on = (companion_geo.flags & GEO_FLAG_ENABLED) != 0;
+
+	if (enabled == on) {
+		snprintf(reply, CLI_REPLY_SIZE, "geo: %s (%u m)",
+			 enabled ? "on" : "off",
+			 companion_mesh.prefs.geo_radius_m);
+		return true;
+	}
+	if (enabled) {
+		if (!gps_is_available()) {
+			strcpy(reply, "ERROR: GPS unavailable");
+			return false;
+		}
+		companion_geo.flags |= GEO_FLAG_ENABLED;
+		/* The FSM survives a toggle: the next fix resolves the state
+		 * honestly (no repeat exit, no swallowed return). */
+		if (!companion_tracking.enabled && !companion_home.nav_active &&
+		    !companion_sos.pending) {
+			if (!gps_is_enabled()) {
+				gps_enable(true);
+			} else {
+				gps_request_fresh_fix();
+			}
+			gps_set_poll_interval_sec(GEO_DUTY_SEC);
+		}
+		companion_mesh.prefs.geo_on = 1;
+		save_prefs_to_flash();
+		snprintf(reply, CLI_REPLY_SIZE, "OK - geo on (radius %u m)",
+			 companion_mesh.prefs.geo_radius_m);
+		return true;
+	}
+	companion_geo.flags &= (uint8_t)~GEO_FLAG_ENABLED;
+	companion_mesh.prefs.geo_on = 0;
+	save_prefs_to_flash();
+	companion_gps_user_left();
+	strcpy(reply, "OK - geo off");
+	return true;
+}
+
+#endif
+
+extern "C" void companion_tracking_toggle_from_ui(void)
+{
+#if ZEPHCORE_HAS_GPS
+	char reply[CLI_REPLY_SIZE];
+	companion_tracking_set_enabled(!companion_tracking.enabled, reply);
+#endif
+}
+
+#if ZEPHCORE_HAS_GPS
+/* The save's lease is over (ADR 0011: the pipeline is not a user). A feature
+ * running now owns the GPS and configured it itself; with nobody left the GPS
+ * returns to the manual session it had before the lease, or powers down —
+ * whatever a feature churn during the save left underneath. */
+static void companion_home_restore_gps(void)
+{
+	switch (gps_lease_held_by(companion_tracking.enabled,
+				  companion_home.nav_active,
+				  companion_sos.pending,
+				  false,
+				  (companion_geo.flags & GEO_FLAG_ENABLED) != 0)) {
+	case GPS_LEASE_GEO:
+		if (!gps_is_enabled()) {
+			gps_enable(true);
+		}
+		gps_set_poll_interval_sec(GEO_DUTY_SEC);
+		break;
+	case GPS_LEASE_FREE:
+		gps_set_poll_interval_sec(companion_mesh.prefs.gps_interval);
+		gps_enable(companion_home.save_keep_gps);
+		break;
+	default:
+		break;
+	}
+}
+
+static void companion_home_start_save(bool geo_point)
+{
+	if (companion_home.save_active) {
+		return;
+	}
+	/* Remember a manual GPS session (nobody held the lease) so the save can
+	 * hand it back; a feature's receiver state is that feature's business. */
+	companion_home.save_keep_gps = gps_is_enabled() &&
+		gps_lease_held_by(companion_tracking.enabled,
+				 companion_home.nav_active,
+				 companion_sos.pending,
+				 false,
+				 (companion_geo.flags & GEO_FLAG_ENABLED) != 0) == GPS_LEASE_FREE;
+	companion_home.save_active = true;
+	companion_home.save_slot = companion_home.selected;
+	companion_home.save_started_ms = (uint32_t)k_uptime_get();
+	if (geo_point) {
+		companion_geo.flags |= GEO_FLAG_SAVE_IS_GEO;
+	} else {
+		companion_geo.flags &= (uint8_t)~GEO_FLAG_SAVE_IS_GEO;
+	}
+	gps_set_poll_interval_sec(0);
+	gps_enable(true);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+	if (!geo_point) {
+		ui_pages_set_home_status(HOME_STATUS_WAITING);
+	}
+#endif
+}
+
+/* One save pipeline for wp save and geo save (ADR 0011): force a fix,
+ * capture it, return the GPS to what it was. GEO_FLAG_SAVE_IS_GEO picks
+ * the target. */
+static void companion_home_save_process(void)
+{
+	if (!companion_home.save_active) {
+		return;
+	}
+	bool geo_point = (companion_geo.flags & GEO_FLAG_SAVE_IS_GEO) != 0;
+	struct gps_position pos = {};
+	bool fresh_fix = gps_get_last_known_position(&pos) &&
+		pos.latitude_ndeg != 0 && pos.longitude_ndeg != 0 &&
+		pos.timestamp_ms > companion_home.save_started_ms &&
+		(k_uptime_get() - pos.timestamp_ms) <= 30000;
+
+	if (fresh_fix) {
+		char msg[160], url[48];
+
+		if (geo_point) {
+			companion_mesh.prefs.geo_lat_e7 = (int32_t)(pos.latitude_ndeg / 100);
+			companion_mesh.prefs.geo_lon_e7 = (int32_t)(pos.longitude_ndeg / 100);
+			companion_mesh.prefs.geo_saved = 1;
+			tracking_maps_url(url, sizeof(url),
+					  companion_mesh.prefs.geo_lat_e7 / 1e7,
+					  companion_mesh.prefs.geo_lon_e7 / 1e7);
+			snprintf(msg, sizeof(msg), "💾 Центр геозоны сохранен!\n%s", url);
+		} else {
+			int i = companion_home.save_slot;
+
+			companion_mesh.prefs.home_lat[i] = pos.latitude_ndeg / 1e9;
+			companion_mesh.prefs.home_lon[i] = pos.longitude_ndeg / 1e9;
+			companion_mesh.prefs.home_saved[i] = 1;
+			if (companion_wp_save_autonames(i, companion_mesh.prefs.home_name[i])) {
+				strcpy(companion_mesh.prefs.home_name[i], "SAVED");
+			}
+			tracking_maps_url(url, sizeof(url),
+					  companion_mesh.prefs.home_lat[i],
+					  companion_mesh.prefs.home_lon[i]);
+			snprintf(msg, sizeof(msg),
+				 "💾 Точка успешно сохранена!\n📍 %d-%s\n%s",
+				 i + 1, companion_mesh.prefs.home_name[i], url);
+		}
+		save_prefs_to_flash();
+		companion_mesh.vcontactNotify(msg);
+		companion_home.save_active = false;
+		companion_geo.flags &= (uint8_t)~GEO_FLAG_SAVE_IS_GEO;
+		companion_home_restore_gps();
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+		if (!geo_point) {
+			ui_pages_set_home_status(HOME_STATUS_SAVED);
+		}
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		buzzer_play(MELODY_HOME_SAVED);
+#endif
+		LOG_INF("%s saved: %.6f %.6f", geo_point ? "geo point" : "home point",
+			geo_point ? companion_mesh.prefs.geo_lat_e7 / 1e7
+				  : companion_mesh.prefs.home_lat[companion_home.save_slot],
+			geo_point ? companion_mesh.prefs.geo_lon_e7 / 1e7
+				  : companion_mesh.prefs.home_lon[companion_home.save_slot]);
+		return;
+	}
+	if (k_uptime_get() - companion_home.save_started_ms >= HOME_FIX_TIMEOUT_MS) {
+		companion_home.save_active = false;
+		companion_geo.flags &= (uint8_t)~GEO_FLAG_SAVE_IS_GEO;
+		companion_home_restore_gps();
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+		if (!geo_point) {
+			ui_pages_set_home_status(HOME_STATUS_NOFIX);
+		}
+#endif
+		LOG_WRN("%s save: no GPS fix in time", geo_point ? "geo" : "home");
+	}
+}
+
+/* "head\n📍 <point>[\n📏 <report>]\n<link>" — the nav start/stop notice for
+ * the v-contact and the tracking group. The link is the CURRENT position
+ * (no fix — no link); the report line draws only on a fresh fix and drops
+ * first when the budget is tight so the link stays whole. Returns true when
+ * the report line made it in. */
+static bool companion_nav_format_notice(char *buf, size_t cap, const char *head)
+{
+	struct gps_position pos = {};
+	double home_lat = companion_mesh.prefs.home_lat[companion_home.nav_slot];
+	double home_lon = companion_mesh.prefs.home_lon[companion_home.nav_slot];
+	/* Freshness alone says the coordinates are real: the stop notice forms
+	 * after the GPS is already released (the last user out powers it down),
+	 * and a ≤30 s fix survives the power-off. */
+	bool have_fix = gps_get_last_known_position(&pos) &&
+		pos.valid && (k_uptime_get() - pos.timestamp_ms) <= 30000;
+
+	if (have_fix) {
+		char rep[48], url[48];
+		int n;
+
+		nav_report_str(rep, sizeof(rep),
+			       tracking_distance_m(pos.latitude_ndeg, pos.longitude_ndeg,
+						   (int64_t)(home_lat * 1e9),
+						   (int64_t)(home_lon * 1e9)),
+			       nav_bearing_deg(pos.latitude_ndeg / 1e9,
+					       pos.longitude_ndeg / 1e9,
+					       home_lat, home_lon));
+		tracking_maps_url(url, sizeof(url),
+				  pos.latitude_ndeg / 1e9, pos.longitude_ndeg / 1e9);
+		n = snprintf(buf, cap, "%s\n📍 %d-%s\n📏 %s\n%s", head,
+			     companion_home.nav_slot + 1,
+			     companion_mesh.prefs.home_name[companion_home.nav_slot],
+			     rep, url);
+		if (n > 0 && (size_t)n < cap) {
+			return true;
+		}
+		n = snprintf(buf, cap, "%s\n📍 %d-%s\n%s", head,
+			     companion_home.nav_slot + 1,
+			     companion_mesh.prefs.home_name[companion_home.nav_slot],
+			     url);
+		if (n > 0 && (size_t)n < cap) {
+			return false;
+		}
+		/* Even the short form overflows: no link beats a cut one. */
+	}
+	snprintf(buf, cap, "%s\n📍 %d-%s", head,
+		 companion_home.nav_slot + 1,
+		 companion_mesh.prefs.home_name[companion_home.nav_slot]);
+	return false;
+}
+
+static void companion_nav_set_enabled(bool enabled, char *reply, bool announce = true)
+{
+	if (enabled == companion_home.nav_active) {
+		snprintf(reply, CLI_REPLY_SIZE, "nav: %s", enabled ? "on" : "off");
+		return;
+	}
+	if (enabled) {
+		if (!gps_is_available()) {
+			strcpy(reply, "ERROR: GPS unavailable");
+			return;
+		}
+		if (companion_home.save_active) {
+			strcpy(reply, "ERROR: saving home point");
+			return;
+		}
+		if (!companion_mesh.prefs.home_saved[companion_home.selected]) {
+			/* An unsaved slot still holds the default intersection —
+			 * navigating there is never what the user meant. */
+			strcpy(reply, "ERROR: point not saved");
+			return;
+		}
+		companion_home.nav_active = true;
+		companion_home.nav_slot = companion_home.selected;
+		nav_wrongway_reset(&companion_home.ww);
+		companion_home.travel_m = 0;
+		companion_home.travel_has_last = false;
+		companion_home.ladder_ms = 0;
+		companion_home.report_ms = 0;
+		companion_home.telemetry_ms = 0;
+		companion_home.report_last_dist_m = -1.0f;
+		companion_home.link_lost_sent = false;
+		companion_home.nav_started_ms = (uint32_t)k_uptime_get();
+		gps_set_poll_interval_sec(0);
+		if (!gps_is_enabled()) {
+			gps_enable(true);
+		}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+		/* Hold the display and its backlight until nav stops. A board
+		 * that opts out (T-Echo: CONFIG_ZEPHCORE_NAV_HOLD_BACKLIGHT=n)
+		 * leaves the frontlight to the auto-off timer — the E-Paper
+		 * picture itself needs no power to stay. */
+		if (IS_ENABLED(CONFIG_ZEPHCORE_NAV_HOLD_BACKLIGHT)) {
+			mc_display_set_auto_off_hold(true);
+			mc_display_on();
+		}
+#endif
+		snprintf(reply, CLI_REPLY_SIZE, "OK - Navigation to %d-%s  %.5f,%.5f",
+			 companion_home.nav_slot + 1,
+			 companion_mesh.prefs.home_name[companion_home.nav_slot],
+			 companion_mesh.prefs.home_lat[companion_home.nav_slot],
+			 companion_mesh.prefs.home_lon[companion_home.nav_slot]);
+		if (companion_mesh.prefs.nav_report_interval_min != 0) {
+			char msg[192];
+
+			if (companion_nav_format_notice(msg, sizeof(msg),
+							"🚀 Начало навигации к точке")) {
+				/* The start notice doubles as the first report. */
+				companion_home.report_ms = (uint32_t)k_uptime_get() +
+					(uint32_t)companion_mesh.prefs.nav_report_interval_min * 60000U;
+			}
+			companion_mesh.vcontactNotify(msg);
+		}
+		if (companion_mesh.prefs.nav_telemetry_enabled) {
+			char lora[MAX_TEXT_LEN + 1];
+			size_t name_prefix = strlen(companion_mesh.prefs.node_name) + 2;
+			size_t budget = ((size_t)MAX_TEXT_LEN > name_prefix ?
+					 MAX_TEXT_LEN - name_prefix : 0) + 1;
+			ChannelDetails tracks_channel;
+
+			companion_nav_format_notice(lora, budget,
+					"🚀 Начало навигации к точке");
+			if (companion_get_tracking_channel(tracks_channel)) {
+				(void)companion_send_visible_group_message(tracks_channel, lora);
+				/* The start notice is the first LoRa report. */
+				companion_home.telemetry_ms = (uint32_t)k_uptime_get() +
+					(uint32_t)companion_mesh.prefs.nav_telemetry_interval_min * 60000U;
+				companion_home.report_last_dist_m = -1.0f;
+			}
+		}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		buzzer_play(MELODY_NAV_ON);
+#endif
+	} else if (companion_home.save_active) {
+		strcpy(reply, "ERROR: saving home point");
+		return;
+	} else {
+		companion_home.nav_active = false;
+		companion_gps_user_left();
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+		mc_display_set_auto_off_hold(false);
+#endif
+		if (announce) {
+			char msg[192], lora[MAX_TEXT_LEN + 1];
+			size_t name_prefix = strlen(companion_mesh.prefs.node_name) + 2;
+			size_t budget = ((size_t)MAX_TEXT_LEN > name_prefix ?
+					 MAX_TEXT_LEN - name_prefix : 0) + 1;
+			ChannelDetails tracks_channel;
+
+			/* The stop notice respects the start-side gates: a family
+			 * that never saw the start must not see the stop. */
+			if (companion_mesh.prefs.nav_report_interval_min != 0) {
+				companion_nav_format_notice(msg, sizeof(msg),
+						"🛑 Навигация остановлена");
+				companion_mesh.vcontactNotify(msg);
+			}
+			if (companion_mesh.prefs.nav_telemetry_enabled) {
+				companion_nav_format_notice(lora, budget,
+						"🛑 Навигация остановлена");
+				if (companion_get_tracking_channel(tracks_channel)) {
+					(void)companion_send_visible_group_message(tracks_channel, lora);
+				}
+			}
+		}
+		strcpy(reply, "OK - nav stop");
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		if (announce) {
+			/* An auto-stop already played the arrival melody. */
+			buzzer_play(MELODY_NAV_OFF);
+		}
+#endif
+	}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+	ui_pages_set_nav_active(companion_home.nav_active);
+#endif
+}
+
+#endif
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
+/* An open OTA window owns the radio, the power budget and the DRAM headroom:
+ * park every emergency and GPS-consuming feature, and give back on close what
+ * was running (a cancelled SOS stays cancelled). */
+static bool ota_parked;
+static bool ota_park_fall;
+static bool ota_park_gps;
+
+static void companion_ota_park(void)
+{
+	char reply[CLI_REPLY_SIZE];
+
+	if (ota_parked) {
+		return;
+	}
+	ota_parked = true;
+
+	if (companion_sos.pending) {
+		/* A live emergency is cancelled, not paused: the user is updating
+		 * the firmware, not asking for help. */
+		memset(&companion_sos, 0, sizeof(companion_sos));
+		atomic_set(&companion_manual_sos_pending, 0);
+		companion_sos_tone.pending = false;
+		companion_sos_ui_clear();
+		companion_send_sos_canceled_message();
+		LOG_INF("BLE OTA: live SOS cancelled");
+	}
+
+#if defined(ZEPHCORE_FALL_DETECTOR)
+	ota_park_fall = fall_detector_is_enabled();
+	if (ota_park_fall) {
+		fall_detector_set_enabled(false);
+		companion_mesh.prefs.fall_enabled = 0;
+	}
+#endif
+	companion_fall_alarm_stop();
+	companion_fall_cancel_pending();
+
+#if ZEPHCORE_HAS_GPS
+	if (companion_tracking.enabled) {
+		(void)companion_tracking_set_enabled(false, reply, true);
+	}
+	if (companion_home.nav_active) {
+		companion_nav_set_enabled(false, reply, false);
+	}
+	ota_park_gps = gps_is_enabled();
+	if (ota_park_gps) {
+		gps_enable(false);
+	}
+#endif
+	LOG_INF("BLE OTA: parked sos/fall/tracking/nav/gps");
+}
+
+static void companion_ota_unpark(void)
+{
+	if (!ota_parked) {
+		return;
+	}
+	ota_parked = false;
+
+#if defined(ZEPHCORE_FALL_DETECTOR)
+	if (ota_park_fall) {
+		fall_detector_set_enabled(true);
+		companion_mesh.prefs.fall_enabled = 1;
+		k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+		ota_park_fall = false;
+	}
+#endif
+
+#if ZEPHCORE_HAS_GPS
+	if (ota_park_gps) {
+		gps_enable(true);
+		ota_park_gps = false;
+	}
+	/* Tracking and nav are deliberate sessions the user started; an
+	 * aborted update does not silently restart them. */
+#endif
+	LOG_INF("BLE OTA: unparked (fall/gps restored)");
+}
+#endif /* CONFIG_ZEPHCORE_BLE_OTA */
+
+extern "C" void companion_home_save_from_ui(void)
+{
+#if ZEPHCORE_HAS_GPS
+	/* The CLI refuses wp save while navigating; the UI button follows it —
+	 * the save would write the current position into the nav target. */
+	if (companion_home.nav_active) {
+		return;
+	}
+	companion_home_start_save(false);
+#endif
+}
+
+extern "C" void companion_nav_toggle_from_ui(void)
+{
+#if ZEPHCORE_HAS_GPS
+	char reply[CLI_REPLY_SIZE];
+	companion_nav_set_enabled(!companion_home.nav_active, reply);
+#endif
+}
+
+extern "C" void companion_wp_cycle_from_ui(void)
+{
+#if ZEPHCORE_HAS_GPS
+	companion_home.selected = (companion_home.selected + 1) % 10;
+	ui_request_render();
+#endif
+}
+
+extern "C" bool companion_home_get_point(double *lat, double *lon, bool *saved,
+					const char **name, int *index)
+{
+#if ZEPHCORE_HAS_GPS
+	/* A running route owns the point on display: the selection may move
+	 * (wp <n>, double-tap cycle) without redirecting the navigation. */
+	int i = companion_home.nav_active ? companion_home.nav_slot
+					  : companion_home.selected;
+	*lat = companion_mesh.prefs.home_lat[i];
+	*lon = companion_mesh.prefs.home_lon[i];
+	*saved = companion_mesh.prefs.home_saved[i] != 0;
+	*name = companion_mesh.prefs.home_name[i];
+	*index = i;
+	return true;
+#else
+	*lat = 0;
+	*lon = 0;
+	*saved = false;
+	*name = "";
+	*index = 0;
+	return false;
+#endif
+}
+
+extern "C" bool companion_nav_active(void)
+{
+#if ZEPHCORE_HAS_GPS
+	return companion_home.nav_active;
+#else
+	return false;
+#endif
+}
+
+#if ZEPHCORE_HAS_GPS
+/* ZEPHCORE: navigation telemetry to the tracking group ("nav telemetry"). */
+static bool companion_send_nav_telemetry_message(const char *text)
+{
+	ChannelDetails tracks_channel;
+	const char *group_name = companion_mesh.prefs.tracking_group_name;
+
+	if (!companion_get_tracking_channel(tracks_channel)) {
+		return false;
+	}
+	if (!companion_send_visible_group_message(tracks_channel, text)) {
+		LOG_WRN("nav telemetry: unable to queue %s message", group_name);
+		return false;
+	}
+	LOG_INF("nav telemetry: queued %s message: %s", group_name, text);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+	buzzer_play(MELODY_NAV_ON);
+#endif
+	return true;
+}
+
+/* Geofence alerts: hidden LoRa messages to the tracking group only. */
+static void companion_send_geo_message(const char *text)
+{
+	ChannelDetails tracks_channel;
+	const char *group_name = companion_mesh.prefs.tracking_group_name;
+
+	if (!companion_get_tracking_channel(tracks_channel)) {
+		LOG_WRN("geo: no %s channel", group_name);
+		return;
+	}
+	if (!companion_send_hidden_group_message(tracks_channel, text)) {
+		LOG_WRN("geo: unable to queue %s message", group_name);
+		return;
+	}
+	LOG_INF("geo: queued %s message: %s", group_name, text);
+}
+
+/* ZEPHCORE: navigation feedback per fix — wrong-way ladder, arrival and the
+ * periodic vContact report. Main thread, so headless boards get it too. */
+static void companion_nav_fix_process(void)
+{
+	if (!companion_home.nav_active) {
+		return;
+	}
+	struct gps_position pos = {};
+	if (!gps_is_enabled() || !gps_get_last_known_position(&pos) || !pos.valid ||
+	    (k_uptime_get() - pos.timestamp_ms) > 30000) {
+		return;
+	}
+	double home_lat = 0, home_lon = 0;
+	bool saved = false;
+	const char *home_name = "";
+	int home_index = 0;
+	companion_home_get_point(&home_lat, &home_lon, &saved, &home_name, &home_index);
+	double dist_m = tracking_distance_m(pos.latitude_ndeg, pos.longitude_ndeg,
+		(int64_t)(home_lat * 1e9), (int64_t)(home_lon * 1e9));
+	double bearing_deg = nav_bearing_deg(pos.latitude_ndeg / 1e9,
+		pos.longitude_ndeg / 1e9, home_lat, home_lon);
+	uint32_t now = k_uptime_get_32();
+	/* nav.interval 0 = no vContact nav notices at all; beeps and STOP stay. */
+	bool notify = companion_mesh.prefs.nav_report_interval_min != 0;
+
+	/* Walked distance: only moving fixes count, as the tracking odometer
+	 * does — GPS jitter at rest would otherwise accumulate. */
+	if ((unsigned)((pos.speed_mms * 36U + 5000U) / 10000U) >
+	    TRACKING_REPORT_STANDSTILL_KMH && companion_home.travel_has_last) {
+		companion_home.travel_m += tracking_distance_m(
+			companion_home.travel_last_lat_ndeg,
+			companion_home.travel_last_lon_ndeg,
+			pos.latitude_ndeg, pos.longitude_ndeg);
+	}
+	companion_home.travel_last_lat_ndeg = pos.latitude_ndeg;
+	companion_home.travel_last_lon_ndeg = pos.longitude_ndeg;
+	companion_home.travel_has_last = true;
+
+	/* The ladder samples at the NAV screen cadence: per-fix deltas are GPS
+	 * jitter and would keep resetting it. */
+	if (companion_home.ladder_ms == 0 ||
+	    (int32_t)(now - companion_home.ladder_ms) >= (int32_t)HOME_NAV_REFRESH_MS) {
+		companion_home.ladder_ms = now;
+		if (nav_wrongway_update(&companion_home.ww, dist_m)) {
+			if (notify) {
+				char rep[48], msg[160];
+
+				nav_report_str(rep, sizeof(rep), dist_m, bearing_deg);
+				snprintf(msg, sizeof(msg),
+					 "Вы движетесь в неверном направлении!\n📍 %d-%s\n📏 %s",
+					 home_index + 1, home_name, rep);
+				companion_mesh.vcontactNotify(msg);
+			}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+			buzzer_play(MELODY_WRONG);
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+			ui_pages_set_home_wrong_way(true);
+#endif
+		}
+	}
+
+	/* Arrived while walking to the point: success melody, then STOP. One
+	 * in-radius fix is not a walk into the point — an urban-canyon glitch
+	 * would auto-stop the route — so it takes a second consecutive one. */
+	bool arrived = nav_arrival_reached(dist_m, HOME_ARRIVAL_M);
+	if (!arrived) {
+		companion_home.arrival_hits = 0;
+	}
+	if (arrived && ++companion_home.arrival_hits >= 2) {
+		char dur[16], dist[12], url[48], msg[MAX_TEXT_LEN + 1];
+		size_t name_prefix = strlen(companion_mesh.prefs.node_name) + 2;
+
+		tracking_duration_str(dur, sizeof(dur),
+			(uint32_t)(now - companion_home.nav_started_ms));
+		geofence_dist_str(dist, sizeof(dist), companion_home.travel_m);
+		tracking_maps_url(url, sizeof(url), pos.latitude_ndeg / 1e9,
+				  pos.longitude_ndeg / 1e9);
+		if (notify) {
+			nav_format_arrival(msg, sizeof(msg),
+					   "🏁 Вы прибыли в точку назначения!",
+					   home_index + 1, home_name, dur, dist, url);
+			companion_mesh.vcontactNotify(msg);
+		}
+		if (companion_mesh.prefs.nav_telemetry_enabled) {
+			nav_format_arrival(msg,
+					   ((size_t)MAX_TEXT_LEN > name_prefix ?
+						    MAX_TEXT_LEN - name_prefix : 0) + 1,
+					   "🏁 Прибыл!",
+					   home_index + 1, home_name, dur, dist, url);
+			companion_send_nav_telemetry_message(msg);
+		}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		buzzer_play(MELODY_ARRIVED);
+#endif
+		char reply[CLI_REPLY_SIZE];
+		companion_nav_set_enabled(false, reply, false);
+		return;
+	}
+
+	/* First fix after nav on, then every nav.interval minutes. */
+	if (notify && (companion_home.report_ms == 0 ||
+		       (int32_t)(now - companion_home.report_ms) >= 0)) {
+		char rep[48], msg[96];
+
+		companion_home.report_ms = now +
+			(uint32_t)companion_mesh.prefs.nav_report_interval_min * 60000U;
+		nav_report_str(rep, sizeof(rep), dist_m, bearing_deg);
+		snprintf(msg, sizeof(msg), "📍 %d-%s\n📏 %s",
+			 home_index + 1, home_name, rep);
+		companion_mesh.vcontactNotify(msg);
+	}
+
+	/* The same report over LoRa to the tracking group at its own cadence,
+	 * but only once the distance to the point has moved by 50 m — the
+	 * tracking movement rule, so a parked navigator stays quiet. */
+	if (companion_mesh.prefs.nav_telemetry_enabled &&
+	    (companion_home.telemetry_ms == 0 ||
+	     (int32_t)(now - companion_home.telemetry_ms) >= 0)) {
+		float last = companion_home.report_last_dist_m;
+		double delta = dist_m - (double)last;
+		double moved = delta < 0.0 ? -delta : delta;
+
+		companion_home.telemetry_ms = now +
+			(uint32_t)companion_mesh.prefs.nav_telemetry_interval_min * 60000U;
+		if (last < 0.0f || moved >= 50.0) {
+			char rep[48], msg[160], url[48];
+
+			companion_home.report_last_dist_m = (float)dist_m;
+			nav_report_str(rep, sizeof(rep), dist_m, bearing_deg);
+			tracking_maps_url(url, sizeof(url), pos.latitude_ndeg / 1e9,
+					  pos.longitude_ndeg / 1e9);
+			snprintf(msg, sizeof(msg),
+				 "📍 %d-%s\n📏 %s\n%s",
+				 home_index + 1, home_name, rep, url);
+			companion_send_nav_telemetry_message(msg);
+		}
+	}
+}
+
+/* Display timezone shift in seconds (tz.offset is display-only). */
+static int32_t companion_geo_tz_shift(void)
+{
+	return (int32_t)tz_offset_minutes(companion_mesh.prefs.tz_offset) * 60;
+}
+
+/* geo log day stats — reset at the local day change. */
+static void companion_geo_stat_rollover(uint32_t now)
+{
+	uint32_t today = (uint32_t)(((int64_t)now + companion_geo_tz_shift()) / 86400);
+
+	if (companion_mesh.prefs.geo_stat_day != today) {
+		companion_mesh.prefs.geo_stat_day = today;
+		companion_mesh.prefs.geo_out_sec = 0;
+		companion_mesh.prefs.geo_stat_in = 0;
+		companion_mesh.prefs.geo_stat_out = 0;
+	}
+}
+
+/* Geofence check per fresh fix: exit and return alerts (ADR 0011). Main
+ * thread, event-driven like the nav feedback. */
+static void companion_geo_fix_process(void)
+{
+	if (!(companion_geo.flags & GEO_FLAG_ENABLED) || companion_home.save_active) {
+		return;
+	}
+	struct gps_position pos = {};
+	if (!gps_is_enabled() || !gps_get_last_known_position(&pos) || !pos.valid ||
+	    (k_uptime_get() - pos.timestamp_ms) > GEO_FIX_MAX_AGE_MS) {
+		return;
+	}
+	double dist_m = tracking_distance_m(pos.latitude_ndeg, pos.longitude_ndeg,
+		(int64_t)companion_mesh.prefs.geo_lat_e7 * 100,
+		(int64_t)companion_mesh.prefs.geo_lon_e7 * 100);
+	bool boot_report = companion_geo.fsm.boot_fix != 0;
+	enum geofence_event ev = geofence_update(&companion_geo.fsm, dist_m,
+		(double)companion_mesh.prefs.geo_radius_m);
+	if (ev == GEO_EVENT_NONE) {
+		return;
+	}
+	uint32_t now = rtc_clock.getCurrentTime();
+
+	companion_geo_stat_rollover(now);
+	if (ev == GEO_EVENT_EXIT) {
+		/* A boot report continues an open out-of-zone episode instead of
+		 * re-stamping it — its seconds stay owed. */
+		if (companion_mesh.prefs.geo_last_out_utc == 0 ||
+		    companion_mesh.prefs.geo_last_out_utc <
+			    companion_mesh.prefs.geo_last_in_utc) {
+			companion_mesh.prefs.geo_last_out_utc = now;
+		}
+		if (!boot_report) {
+			companion_mesh.prefs.geo_stat_out++;
+		}
+	} else {
+		companion_mesh.prefs.geo_last_in_utc = now;
+		/* Book the out-of-zone episode even across a reboot: its
+		 * seconds are real whether or not the boot report counts the
+		 * event itself. */
+		uint32_t day_start = (uint32_t)(
+			(int64_t)companion_mesh.prefs.geo_stat_day * 86400 -
+			companion_geo_tz_shift());
+		uint32_t from = companion_mesh.prefs.geo_last_out_utc >
+					day_start ?
+			companion_mesh.prefs.geo_last_out_utc : day_start;
+
+		if (!boot_report) {
+			companion_mesh.prefs.geo_stat_in++;
+		}
+		/* Only an open episode is owed (the exit is newer than the last
+		 * return): a return book must not re-charge a closed one. */
+		if (companion_mesh.prefs.geo_last_out_utc != 0 &&
+		    companion_mesh.prefs.geo_last_out_utc >
+			    companion_mesh.prefs.geo_last_in_utc &&
+		    now > from) {
+			companion_mesh.prefs.geo_out_sec += now - from;
+		}
+	}
+	save_prefs_to_flash();
+	char msg[MAX_TEXT_LEN + 1];
+	/* sendGroupMessage prefixes "name: " and cuts the text at MAX_TEXT_LEN. */
+	size_t name_prefix = strlen(companion_mesh.prefs.node_name) + 2;
+
+	geofence_format_msg(msg,
+			    ((size_t)MAX_TEXT_LEN > name_prefix ?
+				     MAX_TEXT_LEN - name_prefix : 0) + 1,
+			    ev == GEO_EVENT_EXIT,
+			    (double)companion_mesh.prefs.geo_radius_m, dist_m,
+			    pos.latitude_ndeg / 1e9, pos.longitude_ndeg / 1e9);
+	companion_send_geo_message(msg);
+	LOG_INF("geo: %s", msg);
+}
+
+/* ZEPHCORE: one "satellites lost" notice per outage; the LoRa reports resume
+ * once the fix is back, and its distance counts as changed. */
+static void companion_nav_link_check(void)
+{
+	if (!companion_home.nav_active ||
+	    !companion_mesh.prefs.nav_telemetry_enabled) {
+		return;
+	}
+	struct gps_position pos = {};
+	bool fresh = gps_is_enabled() && gps_get_last_known_position(&pos) &&
+		pos.valid && (k_uptime_get() - pos.timestamp_ms) <= 30000;
+
+	if (fresh) {
+		if (companion_home.link_lost_sent) {
+			companion_home.link_lost_sent = false;
+			companion_home.report_last_dist_m = -1.0f;
+		}
+		return;
+	}
+	if (companion_home.travel_has_last && !companion_home.link_lost_sent) {
+		companion_home.link_lost_sent = true;
+		companion_send_nav_telemetry_message(
+			"🛰️ Связь со спутниками потеряна...");
+	}
+}
+
+#endif
+
+/* Manual GPS control (UI toggle, `gps off`, `set gps duty`) is legal only
+ * while the lease is free — every feature, save included, needs the receiver. */
+extern "C" bool companion_tracking_gps_control_allowed(void)
+{
+#if ZEPHCORE_HAS_GPS
+	return gps_lease_held_by(companion_tracking.enabled,
+				companion_home.nav_active,
+				companion_sos.pending,
+				companion_home.save_active,
+				(companion_geo.flags & GEO_FLAG_ENABLED) != 0) == GPS_LEASE_FREE;
+#else
+	return false;
+#endif
+}
+
+#if ZEPHCORE_HAS_GPS
+static void companion_tracking_process(void)
+{
+	if (!companion_tracking.enabled) {
+		return;
+	}
+
+	int64_t now = k_uptime_get();
+	if (now < companion_tracking.next_report_ms) {
+		return;
+	}
+	/* A delayed maintenance pass still begins the next full interval now. */
+	companion_tracking.next_report_ms = now + companion_tracking_interval_ms();
+	/* The backlog probe window opens 2.5 min before the next report: the
+	 * ring drains before the report is due, so its point goes out live. */
+	tracking_backlog_probe_ms = companion_tracking.next_report_ms -
+		TRACKING_BACKLOG_PROBE_LEAD_MS;
+
+	struct gps_position pos = {};
+	struct gps_state_info gsi;
+	gps_get_state_info(&gsi);
+	bool has_fresh_coordinates = gps_get_last_known_position(&pos) &&
+		pos.latitude_ndeg != 0 && pos.longitude_ndeg != 0 &&
+		pos.timestamp_ms > companion_tracking.started_ms &&
+		gsi.last_fix_age_s <= 30;
+	if (!has_fresh_coordinates) {
+		/* A lost fix keeps the pre-gap state: standing through it stays
+		 * a standstill, moving through it stays a walk. A heartbeat due
+		 * here is dropped — there is nothing to put on the map. */
+		if (companion_tracking.has_prev_pos) {
+			bool gap_moving = !companion_tracking.tick.stood;
+			struct tracking_tick_result gap = tracking_tick_plan(
+				&companion_tracking.tick, gap_moving, now,
+				companion_tracking_interval_ms());
+
+			if (gap.action == TRACKING_TICK_STILL) {
+				companion_tracking.tick.beat_ms = 0;
+			}
+			tracking_odometer_on_gap(&tracking_odo, now, gap_moving);
+			if (!companion_tracking.gps_loss_noted) {
+				companion_tracking.gps_loss_noted = true;
+				companion_send_tracking_notice(
+					"🛰️ Связь со спутниками потеряна...");
+			}
+		}
+		LOG_INF("tracking: interval skipped (no GPS fix)");
+		return;
+	}
+
+	bool moved = companion_tracking_moved_min_distance(pos);
+	uint32_t dist_mm = 0;
+
+	if (moved && companion_tracking.has_prev_pos) {
+		dist_mm = (uint32_t)(tracking_distance_m(
+			companion_tracking.prev_lat_ndeg,
+			companion_tracking.prev_lon_ndeg,
+			pos.latitude_ndeg, pos.longitude_ndeg) * 1000.0);
+	}
+	tracking_odometer_on_measure(&tracking_odo, now, dist_mm, moved);
+	/* This measurement is the reference for the next one. */
+	companion_tracking.prev_lat_ndeg = pos.latitude_ndeg;
+	companion_tracking.prev_lon_ndeg = pos.longitude_ndeg;
+	companion_tracking.has_prev_pos = true;
+
+	struct tracking_tick_result plan = tracking_tick_plan(
+		&companion_tracking.tick, moved, now,
+		companion_tracking_interval_ms());
+
+	if (plan.action == TRACKING_TICK_SKIP) {
+		LOG_INF("tracking: standstill, heartbeat not due yet");
+		return;
+	}
+
+	if (plan.action == TRACKING_TICK_STILL) {
+		/* A heartbeat is a link-alive beacon, not a track point: it
+		 * never waits in the backlog and is dropped when it cannot go
+		 * out — the next tick retries, and the walk out of the stand
+		 * carries the pause instead. */
+		if (!companion_send_tracking_message(pos, true, plan.still_ms)) {
+			companion_tracking.tick.beat_ms = 0;
+			return;
+		}
+	} else {
+		struct tracking_deferred_point pt;
+
+		pt.time_s = (uint32_t)rtc_clock.getCurrentTime();
+		pt.lat_ndeg = pos.latitude_ndeg;
+		pt.lon_ndeg = pos.longitude_ndeg;
+
+		if (!tracking_backlog_empty(&tracking_backlog_buf)) {
+			/* Older points still wait for a repeat: the fresh one
+			 * joins the tail so the track keeps its order and goes
+			 * out with them. */
+			tracking_backlog_push(&tracking_backlog_buf, pt.time_s,
+					      pt.lat_ndeg, pt.lon_ndeg);
+			LOG_INF("tracking: point buffered (%d pending)",
+				tracking_backlog_buf.count);
+		} else {
+			uint32_t hash = 0;
+
+			if (companion_send_tracking_message(pos, false,
+							    plan.pause_ms, &hash)) {
+				/* The report goes out now; when no repeater
+				 * repeats it, the point joins the backlog for
+				 * a deferred re-send. */
+				tracking_backlog_begin_live(&tracking_backlog_buf,
+							    hash, k_uptime_get(),
+							    &pt);
+			} else {
+				tracking_backlog_push(&tracking_backlog_buf,
+						      pt.time_s, pt.lat_ndeg,
+						      pt.lon_ndeg);
+			}
+		}
+	}
+}
+
+#endif
+
 /* ========== Companion CLI ==========
  * The CommonCLI behind CompanionMesh::handleCommand, whose front-ends are the
  * app's CMD_RUN_CLI_COMMAND, the USB text console (the '<' sync byte tells V3
  * frames from text; BLE NUS has no such marker, so it has no text console),
- * the v-contact chat, and over-the-air TXT_TYPE_CLI_COMMAND. Not gated on
- * ZEPHCORE_USB_STACK. */
+ * and over-the-air TXT_TYPE_CLI_COMMAND. Not gated on ZEPHCORE_USB_STACK. */
 
 /* No reply held, and every transport's TX drained. */
 static bool companion_transport_tx_idle(void)
@@ -654,20 +3517,40 @@ static void radio_reconfigure(bool preset_changed)
  * live (the policy then waits a short grace). Otherwise the policy stores the
  * reason for the next boot, since the offline queue does not survive System
  * OFF. */
-static bool power_notify_shutdown(void)
+static bool power_notify_shutdown(uint16_t battery_mv)
 {
+	bool queued = false;
+	companion_sos_flush_on_shutdown();
+	/* The v-contact notice first: the app takes it over BLE while the advert
+	 * below waits for its airtime. */
 	if (companion_transport_up() && companion_mesh.isVContactEnabled()) {
-		companion_mesh.vcontactNotify("Powering off: low battery");
-		return true;
+		companion_mesh.vcontactNotify("Выключение: низкий заряд");
+		queued = true;
 	}
-	return false;
+#if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
+	/* The boot notice is superseded — it must never land after this one. */
+	power_announce_at_ms = 0;
+	/* The family channel gets the statistics at an auto power-off, never
+	 * the bare line (that one is the manual power-off's). */
+	queued = companion_power_announce_off_stats(battery_mv,
+						    (uint32_t)k_uptime_get()) || queued;
+#endif
+	if (companion_mesh.prefs.auto_shutdown_emergency) {
+		queued = companion_send_auto_shutdown_emergency(
+			battery_mv, (uint32_t)k_uptime_get()) || queued;
+	}
+	/* The last wide advert goes out at any power-off, auto ones too. */
+	if (companion_mesh_ptr->sendSelfAdvert(true)) {
+		queued = true;
+	}
+	return queued;
 }
 
 static void power_battery_alert(uint16_t mv, uint16_t threshold_mv)
 {
 	char msg[48];
 
-	snprintf(msg, sizeof(msg), "Battery low: %u mV (alert at %u mV)", mv, threshold_mv);
+	snprintf(msg, sizeof(msg), "Заряд низкий: %u мВ (порог %u мВ)", mv, threshold_mv);
 	companion_mesh.vcontactNotify(msg);
 }
 
@@ -681,31 +3564,43 @@ static void power_prefs_dirty(void)
 	k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
 }
 
+/* The shutdown packets are still queued or on the air. The v-contact notice to
+ * the app is not waited for. */
+static bool power_shutdown_busy(void)
+{
+#ifdef ZEPHCORE_LORA
+	return companion_tx_pending();
+#else
+	return false;
+#endif
+}
+
 static PowerPolicy power_policy(zephyr_board, companion_mesh.prefs,
 				{power_notify_shutdown, power_battery_alert, power_alert_enabled,
-				 power_prefs_dirty});
+				 power_prefs_dirty, power_shutdown_busy});
+
+extern "C" bool ui_shutdown_in_progress(void)
+{
+#ifdef ZEPHCORE_LORA
+	return power_policy.isShuttingDown() || atomic_get(&manual_shutdown_requested) != 0;
+#else
+	return power_policy.isShuttingDown();
+#endif
+}
 
 static void power_policy_tick(void)
 {
 	power_policy.tick();
 }
 
-/* The `v.*` commands (v-contact settings) and `help`. True if the line was one. */
-static bool handle_vcontact_cli(const char *line, char *reply)
+static const char *companion_cli_help(const char *line)
 {
-	if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
-		/* There is no global help: list the companion extras only. */
-		strcpy(reply,
-		/* Short: the whole reply must fit one companion frame (the
-		 * padded table this replaced lost its last line). */
-		       "Companion extras (get|set):\r\n"
-#if ZEPHCORE_HAS_AUTO_SHUTDOWN
-		       " autoshutdown <mV>, 0 = off\r\n"
-#endif
-		       " v.contact on|off\r\n"
-		       " v.batteryalert <mV>|0|default");
-		return true;
-	}
+	return local_cli_help(LocalCLIHelpRole::Companion, line);
+}
+
+/* Command-line settings for the notification-only v-contact. */
+static bool handle_vcontact_settings_cli(const char *line, char *reply)
+{
 	if (strcmp(line, "get v.contact") == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "v.contact: %s",
 			 companion_mesh.prefs.v_contact_enabled ? "on" : "off");
@@ -783,17 +3678,1253 @@ static bool handle_vcontact_cli(const char *line, char *reply)
 	return false;
 }
 
+static bool handle_autoshutdown_emergency_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "get autoshutdown.emergency") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "autoshutdown.emergency: %s",
+			 companion_mesh.prefs.auto_shutdown_emergency ? "on" : "off");
+		return true;
+	}
+	if (strncmp(line, "set autoshutdown.emergency ", 27) != 0) return false;
+	const char *arg = line + 27;
+	while (*arg == ' ' || *arg == '\t') arg++;
+	if (strcmp(arg, "on") == 0 || strcmp(arg, "1") == 0) {
+		companion_mesh.prefs.auto_shutdown_emergency = 1;
+	} else if (strcmp(arg, "off") == 0 || strcmp(arg, "0") == 0) {
+		companion_mesh.prefs.auto_shutdown_emergency = 0;
+	} else {
+		strcpy(reply, "ERROR: use on|off|1|0");
+		return true;
+	}
+	k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+	snprintf(reply, CLI_REPLY_SIZE, "OK - autoshutdown.emergency %s",
+		 companion_mesh.prefs.auto_shutdown_emergency ? "on" : "off");
+	return true;
+}
 
-/* The CompanionMesh::handleCommand callback (main thread). The v-contact and
- * autoshutdown commands never see a remote sender: handleCommand stops those. */
+static bool handle_uptime_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "uptime") != 0 && strcmp(line, "get uptime") != 0) {
+		return false;
+	}
+	uint64_t seconds = (uint64_t)k_uptime_get() / 1000U;
+	snprintf(reply, CLI_REPLY_SIZE, "uptime: %llud %02lluh %02llum %02llus",
+		 (unsigned long long)(seconds / 86400U),
+		 (unsigned long long)((seconds / 3600U) % 24U),
+		 (unsigned long long)((seconds / 60U) % 60U),
+		 (unsigned long long)(seconds % 60U));
+	return true;
+}
+
+static bool handle_send_heard_cli(const char *line, char *reply)
+{
+	const char *arg = nullptr;
+	if (strncmp(line, "send.heard ", 11) == 0) {
+		arg = line + 11;
+	} else if (strncmp(line, "get send.heard ", 15) == 0) {
+		arg = line + 15;
+	} else if (strcmp(line, "send.heard") == 0 || strcmp(line, "get send.heard") == 0) {
+		strcpy(reply, "Error: usage send.heard <ts>");
+		return true;
+	} else {
+		return false;
+	}
+
+	char *end = nullptr;
+	unsigned long ts = strtoul(arg, &end, 10);
+	if (end == arg || *end != '\0') {
+		strcpy(reply, "Error: bad timestamp");
+		return true;
+	}
+	int n = companion_mesh.queryChannelSendHeard((uint32_t)ts);
+	snprintf(reply, CLI_REPLY_SIZE, "> %d", n);
+	return true;
+}
+
+static bool handle_tz_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "tz") != 0) {
+		return false;
+	}
+
+	int offset = ui_get_timezone_offset_minutes();
+	char sign = offset < 0 ? '-' : '+';
+	int abs_minutes = offset < 0 ? -offset : offset;
+	int hours = abs_minutes / 60;
+	int minutes = abs_minutes % 60;
+
+	if (minutes == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "tz: GMT%c%d", sign, hours);
+	} else {
+		snprintf(reply, CLI_REPLY_SIZE, "tz: GMT%c%d:%02d", sign, hours, minutes);
+	}
+	return true;
+}
+
+static bool handle_sos_cli(const char *line, char *reply, bool silent)
+{
+	if (strcmp(line, "sos") != 0) {
+		return false;
+	}
+	return companion_sos_request(reply, silent);
+}
+
+#if defined(ZEPHCORE_FALL_DETECTOR)
+static bool handle_fall_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "fall") == 0 || strcmp(line, "get fall") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "fall: %s; sens=%u",
+			 fall_detector_is_enabled() ? "on" : "off",
+			 fall_detector_get_sensitivity());
+		return true;
+	}
+	if (strcmp(line, "fall on") == 0) {
+		if (!fall_detector_set_enabled(true)) {
+			strcpy(reply, "ERROR: fall detector unavailable");
+			return true;
+		}
+		companion_mesh.prefs.fall_enabled = 1;
+		k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+		snprintf(reply, CLI_REPLY_SIZE, "OK - fall on (sens %u)",
+			 fall_detector_get_sensitivity());
+		return true;
+	}
+	if (strcmp(line, "fall off") == 0) {
+		fall_detector_set_enabled(false);
+		companion_mesh.prefs.fall_enabled = 0;
+		k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+		/* The alarm rings until acknowledged and outlives the sos state,
+		 * so fall off stops it unconditionally and speaks to whatever
+		 * fall emergency is still live. */
+		bool fall_live = companion_fall_off_live(
+			companion_fall_alarm_state.active, companion_sos.pending,
+			companion_sos.type == COMPANION_EMERGENCY_FALL);
+
+		companion_fall_alarm_stop();
+		companion_fall_cancel_pending();
+		if (fall_live) {
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+			buzzer_play_force(MELODY_FALL_CANCELED);
+#endif
+			companion_send_fall_canceled_message();
+		}
+		strcpy(reply, "OK - fall off");
+		return true;
+	}
+	if (strcmp(line, "get fall.sens") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "fall.sens: %u (1=max, 3=normal, 5=strict)",
+			 fall_detector_get_sensitivity());
+		return true;
+	}
+	if (strncmp(line, "set fall.sens ", 14) != 0) {
+		return false;
+	}
+	const char *arg = line + 14;
+	while (*arg == ' ' || *arg == '\t') {
+		arg++;
+	}
+	if (arg[0] < '1' || arg[0] > '5' ||
+	    (arg[1] != '\0' && arg[1] != '\r' && arg[1] != '\n' &&
+	     arg[1] != ' ' && arg[1] != '\t')) {
+		strcpy(reply, "ERROR: use a value from 1 to 5");
+		return true;
+	}
+	uint8_t value = (uint8_t)(arg[0] - '0');
+	if (!fall_detector_set_sensitivity(value)) {
+		strcpy(reply, "ERROR: fall detector unavailable");
+		return true;
+	}
+	companion_mesh.prefs.fall_sensitivity = value;
+	k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+	snprintf(reply, CLI_REPLY_SIZE, "OK - fall.sens %u", value);
+	return true;
+}
+#endif
+
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+/* Quick replies for the message feed: canned phrases a thumb sends
+ * instead of typing.  Slots read 1..QUICK_REPLY_SLOTS on the wire and
+ * qr0.. in prefs.json. */
+static bool handle_reply_cli(const char *line, char *reply)
+{
+	int slot;
+	char text[QUICK_REPLY_LEN];
+	const char *err;
+
+	if (strcmp(line, "reply") != 0 && strncmp(line, "reply ", 6) != 0) {
+		return false;
+	}
+	if (strncmp(line, "reply get", 9) == 0 &&
+	    (line[9] == '\0' || line[9] == ' ')) {
+		err = companion_reply_parse(line + 9, &slot, text, sizeof(text));
+		if (err != NULL) {
+			strcpy(reply, err);
+			return true;
+		}
+		if (text[0] != '\0') {
+			strcpy(reply, "Error: reply get <n>");
+			return true;
+		}
+		snprintf(reply, CLI_REPLY_SIZE, "> %s",
+			 companion_mesh.prefs.quick_reply[slot]);
+		return true;
+	}
+	if (strncmp(line, "reply set", 9) == 0 &&
+	    (line[9] == '\0' || line[9] == ' ')) {
+		err = companion_reply_parse(line + 9, &slot, text, sizeof(text));
+		if (err != NULL) {
+			strcpy(reply, err);
+			return true;
+		}
+		strcpy(companion_mesh.prefs.quick_reply[slot], text);
+		k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+		if (text[0] == '\0') {
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "OK - reply %d: cleared", slot + 1);
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "OK - reply %d: %s", slot + 1, text);
+		}
+		return true;
+	}
+	strcpy(reply, "Error: reply get <n> | reply set <n> <text>");
+	return true;
+}
+#endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
+
+#if ZEPHCORE_HAS_GPS
+static bool handle_tracking_cli(const char *line, char *reply, bool silent)
+{
+	if (strcmp(line, "wp") == 0 || strncmp(line, "wp ", 3) == 0) {
+		if (strcmp(line, "wp clear") == 0) {
+			if (companion_home.nav_active) {
+				/* The route's target lives in these slots — clearing
+				 * them would re-target it at the default point. */
+				strcpy(reply, "ERROR: navigation is on");
+				return true;
+			}
+			/* Point 1 (GPS HOME) is never renamed or reset. */
+			for (int i = 1; i < 10; i++) {
+				companion_mesh.prefs.home_lat[i] = ZC_POINT_DEFAULT_LAT_E7 / 1e7;
+				companion_mesh.prefs.home_lon[i] = ZC_POINT_DEFAULT_LON_E7 / 1e7;
+				companion_mesh.prefs.home_saved[i] = 0;
+				strcpy(companion_mesh.prefs.home_name[i], "FREE");
+			}
+			save_prefs_to_flash();
+			ui_request_render();
+			strcpy(reply, "OK - wp clear");
+			return true;
+		}
+		if (strcmp(line, "wp") == 0 || strcmp(line, "wp list") == 0) {
+			int n = 0;
+			for (int i = 0; i < 10; i++) {
+				n += snprintf(reply + n, CLI_REPLY_SIZE - n, "%c%d:%s",
+					      i == (companion_home.nav_active ?
+							    companion_home.nav_slot :
+							    companion_home.selected) ? '*' : ' ',
+					      i + 1, companion_mesh.prefs.home_name[i]);
+				if (n >= CLI_REPLY_SIZE - 1) break;
+			}
+		} else if (strncmp(line, "wp save", 7) == 0 &&
+			   (line[7] == '\0' || line[7] == ' ')) {
+			int slot;
+			char name[12];
+			const char *err;
+
+			if (!gps_is_available()) {
+				strcpy(reply, "ERROR: GPS unavailable");
+				return true;
+			}
+			if (companion_home.nav_active) {
+				strcpy(reply, "ERROR: navigation is on");
+				return true;
+			}
+			if (companion_home.save_active) {
+				strcpy(reply, "ERROR: saving home point");
+				return true;
+			}
+			err = companion_wp_save_parse(line + 7, companion_home.selected,
+						      &slot, name, sizeof(name));
+			if (err != NULL) {
+				strcpy(reply, err);
+				return true;
+			}
+			companion_home.selected = slot;
+			if (name[0] != '\0') {
+				/* The name lands now; the coordinates wait for a fix. */
+				strcpy(companion_mesh.prefs.home_name[slot], name);
+				k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+			}
+			companion_home_start_save(false);
+			if (name[0] != '\0') {
+				snprintf(reply, CLI_REPLY_SIZE,
+					 "OK - wp %d %s: waiting for fix",
+					 slot + 1, name);
+			} else {
+				snprintf(reply, CLI_REPLY_SIZE,
+					 "OK - wp %d: waiting for fix", slot + 1);
+			}
+			return true;
+		} else if (strncmp(line, "wp name", 7) == 0 &&
+			   (line[7] == '\0' || line[7] == ' ')) {
+			int slot;
+			char name[12];
+			const char *err;
+
+			err = companion_wp_save_parse(line + 7, companion_home.selected,
+						      &slot, name, sizeof(name));
+			if (err != NULL) {
+				strcpy(reply, err);
+				return true;
+			}
+			if (name[0] == '\0') {
+				strcpy(reply, "Error: wp name [n] <name>");
+				return true;
+			}
+			strcpy(companion_mesh.prefs.home_name[slot], name);
+			k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+			ui_request_render();
+			snprintf(reply, CLI_REPLY_SIZE, "OK - wp name %d %s",
+				 slot + 1, name);
+			return true;
+		} else {
+			long v = strtol(line + 3, nullptr, 10);
+			if (v >= 1 && v <= 10) {
+				companion_home.selected = (int)v - 1;
+				ui_request_render();
+				snprintf(reply, CLI_REPLY_SIZE, "OK - wp %ld %s  %.5f,%.5f",
+					 v, companion_mesh.prefs.home_name[companion_home.selected],
+					 companion_mesh.prefs.home_lat[companion_home.selected],
+					 companion_mesh.prefs.home_lon[companion_home.selected]);
+			} else {
+				strcpy(reply, "Error: wp 1..10");
+			}
+		}
+		return true;
+	}
+	if (strcmp(line, "nav") == 0 || strcmp(line, "nav start") == 0 ||
+	    strcmp(line, "nav stop") == 0) {
+		if (strcmp(line, "nav start") == 0) {
+			companion_nav_set_enabled(true, reply);
+		} else if (strcmp(line, "nav stop") == 0) {
+			companion_nav_set_enabled(false, reply);
+		} else if (!companion_home.nav_active) {
+			snprintf(reply, CLI_REPLY_SIZE, "nav: off  %d-%s",
+				 companion_home.selected + 1,
+				 companion_mesh.prefs.home_name[companion_home.selected]);
+		} else {
+			struct gps_position pos = {};
+			double home_lat = 0, home_lon = 0;
+			bool saved = false;
+			const char *home_name = "";
+			int home_index = 0;
+
+			companion_home_get_point(&home_lat, &home_lon, &saved,
+						 &home_name, &home_index);
+			if (gps_is_enabled() && gps_get_last_known_position(&pos) &&
+			    pos.valid &&
+			    (k_uptime_get() - pos.timestamp_ms) <= 30000) {
+				char dstr[16];
+				nav_distance_str(dstr, sizeof(dstr),
+					tracking_distance_m(pos.latitude_ndeg,
+						pos.longitude_ndeg,
+						(int64_t)(home_lat * 1e9),
+						(int64_t)(home_lon * 1e9)));
+				snprintf(reply, CLI_REPLY_SIZE, "nav: on  %d-%s  %s  %s",
+					 home_index + 1, home_name, dstr,
+					 nav_cardinal_en(nav_bearing_deg(
+						pos.latitude_ndeg / 1e9,
+						pos.longitude_ndeg / 1e9,
+						home_lat, home_lon)));
+			} else {
+				snprintf(reply, CLI_REPLY_SIZE, "nav: on  %d-%s  ?? km  ?",
+					 home_index + 1, home_name);
+			}
+		}
+		return true;
+	}
+	if (strcmp(line, "get nav.interval") == 0) {
+		if (companion_mesh.prefs.nav_report_interval_min == 0) {
+			strcpy(reply, "nav.interval: off");
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE, "nav.interval: %u min",
+				 companion_mesh.prefs.nav_report_interval_min);
+		}
+		return true;
+	}
+	if (strncmp(line, "set nav.interval ", 17) == 0) {
+		const char *arg = line + 17;
+		while (*arg == ' ') {
+			arg++;
+		}
+		char *end = NULL;
+		unsigned long minutes = strtoul(arg, &end, 10);
+		while (*end == ' ' || *end == '\r' || *end == '\n' || *end == '\t') {
+			end++;
+		}
+		if (arg[0] < '0' || arg[0] > '9' || *end != '\0' ||
+		    minutes > 1440) {
+			strcpy(reply, "ERROR: interval must be 0..1440 minutes");
+			return true;
+		}
+		companion_mesh.prefs.nav_report_interval_min = (uint16_t)minutes;
+		if (companion_home.nav_active) {
+			companion_home.report_ms = (uint32_t)k_uptime_get() +
+				(uint32_t)minutes * 60000U;
+		}
+		k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+		if (minutes == 0) {
+			strcpy(reply, "OK - nav.interval off");
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE, "OK - nav.interval %lu min",
+				 minutes);
+		}
+		return true;
+	}
+	if (strcmp(line, "nav telemetry") == 0 ||
+	    strcmp(line, "nav telemetry on") == 0 ||
+	    strcmp(line, "nav telemetry off") == 0) {
+		if (strcmp(line, "nav telemetry on") == 0) {
+			companion_mesh.prefs.nav_telemetry_enabled = 1;
+			k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+			strcpy(reply, "OK - nav telemetry on");
+		} else if (strcmp(line, "nav telemetry off") == 0) {
+			companion_mesh.prefs.nav_telemetry_enabled = 0;
+			k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+			strcpy(reply, "OK - nav telemetry off");
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE, "nav.telemetry: %s (%u min)",
+				 companion_mesh.prefs.nav_telemetry_enabled ?
+					"on" : "off",
+				 companion_mesh.prefs.nav_telemetry_interval_min);
+		}
+		return true;
+	}
+	if (strcmp(line, "get nav.telemetry.interval") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "nav.telemetry.interval: %u min",
+			 companion_mesh.prefs.nav_telemetry_interval_min);
+		return true;
+	}
+	if (strncmp(line, "set nav.telemetry.interval ", 26) == 0) {
+		const char *arg = line + 26;
+		while (*arg == ' ') {
+			arg++;
+		}
+		char *end = NULL;
+		unsigned long minutes = strtoul(arg, &end, 10);
+		while (*end == ' ' || *end == '\r' || *end == '\n' || *end == '\t') {
+			end++;
+		}
+		if (arg[0] < '0' || arg[0] > '9' || *end != '\0' ||
+		    minutes < TRACKING_MIN_INTERVAL_MIN || minutes > UINT16_MAX) {
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "ERROR: interval must be %u minutes or more",
+				 TRACKING_MIN_INTERVAL_MIN);
+			return true;
+		}
+		companion_mesh.prefs.nav_telemetry_interval_min = (uint16_t)minutes;
+		if (companion_home.nav_active) {
+			companion_home.telemetry_ms = (uint32_t)k_uptime_get() +
+				(uint32_t)minutes * 60000U;
+		}
+		k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+		snprintf(reply, CLI_REPLY_SIZE, "OK - nav.telemetry.interval %lu min",
+			 minutes);
+		return true;
+	}
+	if (strncmp(line, "tracking join ", 14) == 0 ||
+	    strcmp(line, "tracking join") == 0) {
+		const char *tok = (strncmp(line, "tracking join ", 14) == 0)
+			? line + 14 : "";
+		char name[sizeof(companion_mesh.prefs.tracking_group_name)];
+		uint8_t key[16];
+
+		if (strcmp(tok, "y") == 0) {
+			if (!companion_join.pending) {
+				strcpy(reply, "ERROR: no join pending");
+				return true;
+			}
+			if (!companion_tracking_group_bind(
+				    companion_join.name,
+				    companion_join.is_private
+					    ? companion_join.key : nullptr,
+				    companion_join.is_private)) {
+				strcpy(reply, "ERROR: unable to join tracking group");
+				return true;
+			}
+			/* The app picks the new group up over BLE after a restart. */
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "OK - tracking joined %s, rebooting",
+				 companion_join.name);
+			companion_join.pending = false;
+			companion_cli.scheduleReboot(REBOOT_NORMAL);
+			return true;
+		}
+		if (tok[0] == '\0') {
+			/* No arguments: re-emit the invite for the group we
+			 * already have — same key, no rotation. */
+			ChannelDetails channel;
+			char token[96];
+			const uint8_t *keyp = nullptr;
+
+			if (!companion_get_tracking_channel(channel)) {
+				strcpy(reply, "ERROR: tracking group key is gone");
+				return true;
+			}
+			if (tracking_group_has_custom_key(channel)) {
+				keyp = channel.channel.secret;
+			}
+			if (join_token_encode(channel.name, keyp,
+					      token, sizeof(token)) <= 0) {
+				strcpy(reply, "ERROR: unable to build join token");
+				return true;
+			}
+			snprintf(reply, CLI_REPLY_SIZE, "tracking join %s", token);
+			tracking_key_vcontact(channel.name, keyp);
+			return true;
+		}
+		int kind = join_token_decode(tok, name, sizeof(name), key);
+
+		if (kind == 0) {
+			strcpy(reply, companion_join.pending
+				? "To confirm use tracking join y"
+				: "ERROR: bad join token");
+			return true;
+		}
+		if (kind == 1) {
+			/* A private group keeps the bare name; a crafted "#name"
+			 * slip must not leave the "#" in. */
+			if (name[0] == '#') {
+				memmove(name, name + 1, strlen(name + 1) + 1);
+			}
+		} else if (name[0] != '#') {
+			/* A public group is its "#name" form — its key derives
+			 * from the name and carries no secret. */
+			size_t nl = strlen(name);
+
+			if (nl + 1 >= sizeof(name)) {
+				strcpy(reply, "ERROR: bad join token");
+				return true;
+			}
+			memmove(name + 1, name, nl + 1);
+			name[0] = '#';
+		}
+		if (name[0] == '\0' ||
+		    (name[0] == '#' && name[1] == '\0')) {
+			strcpy(reply, "ERROR: bad join token");
+			return true;
+		}
+		companion_join.pending = true;
+		companion_join.is_private = (kind == 1);
+		strncpy(companion_join.name, name, sizeof(companion_join.name) - 1);
+		companion_join.name[sizeof(companion_join.name) - 1] = '\0';
+		memcpy(companion_join.key, key, sizeof(companion_join.key));
+		if (kind == 1) {
+			char mask[16];
+			tracking_key_mask(mask, key);
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "Join \"%s\" (key %s)? To confirm use tracking join y",
+				 name, mask);
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "Join \"%s\" (public)? To confirm use tracking join y",
+				 name);
+		}
+		return true;
+	}
+	if (strcmp(line, "tracking") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "tracking: %s (%u min)",
+			 companion_tracking.enabled ? "on" : "off",
+			 companion_mesh.prefs.tracking_interval_minutes);
+		return true;
+	}
+	if (strcmp(line, "tracking on") == 0) {
+		(void)companion_tracking_set_enabled(true, reply, silent);
+		return true;
+	}
+	if (strcmp(line, "tracking off") == 0) {
+		(void)companion_tracking_set_enabled(false, reply, silent);
+		return true;
+	}
+	if (strcmp(line, "get tracking.interval") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "tracking.interval: %u min",
+			 companion_mesh.prefs.tracking_interval_minutes);
+		return true;
+	}
+	if (strcmp(line, "get tracking.group") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "tracking.group: %s (%s)",
+			 companion_mesh.prefs.tracking_group_name,
+			 companion_mesh.prefs.tracking_private ? "private"
+							       : "public");
+		return true;
+	}
+	if (strncmp(line, "set tracking.group ", 19) == 0) {
+		const char *arg = line + 19;
+		while (*arg == ' ' || *arg == '\t') {
+			arg++;
+		}
+		size_t len = strlen(arg);
+		while (len > 0 && (arg[len - 1] == ' ' || arg[len - 1] == '\t')) {
+			len--;
+		}
+		if (len == 0 || len >= sizeof(companion_mesh.prefs.tracking_group_name)) {
+			strcpy(reply, "ERROR: group name must be 1-31 bytes");
+			return true;
+		}
+		for (size_t i = 0; i < len; i++) {
+			if (arg[i] == '\r' || arg[i] == '\n') {
+				strcpy(reply, "ERROR: invalid group name");
+				return true;
+			}
+		}
+		/* Public form is "#name"; a private group keeps the bare name
+		 * and carries its own key. */
+		char group_name[sizeof(companion_mesh.prefs.tracking_group_name)] = {};
+		bool priv = companion_mesh.prefs.tracking_private != 0;
+		size_t group_len = 0;
+
+		if (!priv && arg[0] != '#') {
+			group_name[group_len++] = '#';
+		}
+		if (priv && arg[0] == '#') {
+			arg++;
+			len--;
+		}
+		if (len == 0 || group_len + len >= sizeof(group_name)) {
+			strcpy(reply, "ERROR: group name must be 1-31 bytes");
+			return true;
+		}
+		memcpy(&group_name[group_len], arg, len);
+		group_name[group_len + len] = '\0';
+		uint8_t key[16];
+		ChannelDetails existing;
+		bool have_key = false;
+
+		if (priv) {
+			/* A group that already carries a custom key (one the app
+			 * made, say) keeps it — re-pointing must not rotate it. */
+			if (companion_find_channel(group_name, existing) >= 0) {
+				have_key = tracking_group_has_custom_key(existing);
+			}
+			if (have_key) {
+				memcpy(key, existing.channel.secret, sizeof(key));
+			} else if (strcmp(group_name,
+					  companion_mesh.prefs.tracking_group_name) == 0 &&
+				   tracking_key_parse(
+					   companion_mesh.prefs.tracking_group_key_hex,
+					   key)) {
+				have_key = true;
+			} else {
+				zephyr_rng.random(key, sizeof(key));
+			}
+		}
+		if (!companion_tracking_group_bind(group_name,
+						   priv ? key : nullptr, priv)) {
+			strcpy(reply, "ERROR: unable to create tracking group");
+			return true;
+		}
+		if (priv) {
+			char hex[33];
+			tracking_key_hex(hex, key);
+			if (!have_key) {
+				tracking_key_vcontact(group_name, key);
+			}
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "OK - tracking.group %s (key %s)", group_name, hex);
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE, "OK - tracking.group %s",
+				 group_name);
+		}
+		return true;
+	}
+	if (strcmp(line, "get tracking.group.key") == 0) {
+		ChannelDetails channel;
+
+		if (!companion_get_tracking_channel(channel) ||
+		    !tracking_group_has_custom_key(channel)) {
+			strcpy(reply, "tracking.group.key: group is public");
+			return true;
+		}
+		char hex[33];
+		tracking_key_hex(hex, channel.channel.secret);
+		snprintf(reply, CLI_REPLY_SIZE, "tracking.group.key: %s", hex);
+		return true;
+	}
+	if (strncmp(line, "set tracking.group.key ", 23) == 0) {
+		const char *arg = line + 23;
+		while (*arg == ' ' || *arg == '\t') {
+			arg++;
+		}
+		char hex[64];
+		size_t len = strlen(arg);
+
+		while (len > 0 && (arg[len - 1] == ' ' || arg[len - 1] == '\r' ||
+				   arg[len - 1] == '\n' || arg[len - 1] == '\t')) {
+			len--;
+		}
+		if (len >= sizeof(hex)) {
+			len = sizeof(hex) - 1;
+		}
+		memcpy(hex, arg, len);
+		hex[len] = '\0';
+		uint8_t key[16];
+
+		if (!tracking_key_parse(hex, key)) {
+			strcpy(reply, "ERROR: key must be 32 hex chars");
+			return true;
+		}
+		char group_name[sizeof(companion_mesh.prefs.tracking_group_name)] = {};
+		const char *base = companion_mesh.prefs.tracking_group_name;
+
+		if (base[0] == '#') {
+			base++;
+		}
+		strncpy(group_name, base, sizeof(group_name) - 1);
+		if (!companion_tracking_group_bind(group_name, key, true)) {
+			strcpy(reply, "ERROR: unable to set tracking group key");
+			return true;
+		}
+		snprintf(reply, CLI_REPLY_SIZE,
+			 "OK - tracking.group.key set (group %s)", group_name);
+		return true;
+	}
+	if (strcmp(line, "get tracking.private") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "tracking.private: %u",
+			 companion_mesh.prefs.tracking_private);
+		return true;
+	}
+	if (strncmp(line, "set tracking.private ", 21) == 0) {
+		const char *arg = line + 21;
+		while (*arg == ' ' || *arg == '\t') {
+			arg++;
+		}
+		bool on;
+
+		if (strcmp(arg, "1") == 0 || strcmp(arg, "on") == 0) {
+			on = true;
+		} else if (strcmp(arg, "0") == 0 || strcmp(arg, "off") == 0) {
+			on = false;
+		} else {
+			strcpy(reply, "ERROR: tracking.private must be 0 or 1");
+			return true;
+		}
+		char group_name[sizeof(companion_mesh.prefs.tracking_group_name)] = {};
+		const char *base = companion_mesh.prefs.tracking_group_name;
+
+		if (base[0] == '#') {
+			base++;
+		}
+		strncpy(group_name, base, sizeof(group_name) - 1);
+		if (!on) {
+			char public_name[sizeof(group_name) + 1] = {};
+
+			public_name[0] = '#';
+			memcpy(&public_name[1], group_name, strlen(group_name) + 1);
+			if (!companion_tracking_group_bind(public_name, nullptr,
+							   false)) {
+				strcpy(reply, "ERROR: unable to set tracking group");
+				return true;
+			}
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "OK - tracking.private off (group %s)",
+				 companion_mesh.prefs.tracking_group_name);
+			return true;
+		}
+		/* Private: keep a custom key the group already carries, mint
+		 * one otherwise — the caller gets it back for the invite. */
+		ChannelDetails channel;
+		uint8_t key[16];
+		bool have_key = companion_get_tracking_channel(channel) &&
+			tracking_group_has_custom_key(channel);
+
+		if (have_key) {
+			memcpy(key, channel.channel.secret, sizeof(key));
+		} else if (tracking_key_parse(companion_mesh.prefs.tracking_group_key_hex,
+					      key)) {
+			have_key = true;
+		} else {
+			zephyr_rng.random(key, sizeof(key));
+		}
+		if (!companion_tracking_group_bind(group_name, key, true)) {
+			strcpy(reply, "ERROR: unable to set tracking group");
+			return true;
+		}
+		char hex[33];
+		tracking_key_hex(hex, key);
+		if (!have_key) {
+			tracking_key_vcontact(group_name, key);
+		}
+		snprintf(reply, CLI_REPLY_SIZE,
+			 "OK - tracking.private on (key %s)", hex);
+		return true;
+	}
+	if (strncmp(line, "set tracking.interval ", 22) == 0) {
+		const char *arg = line + 22;
+		while (*arg == ' ') {
+			arg++;
+		}
+		char *end = NULL;
+		unsigned long minutes = strtoul(arg, &end, 10);
+		while (*end == ' ' || *end == '\r' || *end == '\n' || *end == '\t') {
+			end++;
+		}
+		if (arg[0] < '0' || arg[0] > '9' || *end != '\0' ||
+			minutes < TRACKING_MIN_INTERVAL_MIN || minutes > UINT16_MAX) {
+			snprintf(reply, CLI_REPLY_SIZE, "ERROR: interval must be %u minutes or more",
+				 TRACKING_MIN_INTERVAL_MIN);
+			return true;
+		}
+		companion_mesh.prefs.tracking_interval_minutes = (uint16_t)minutes;
+		if (companion_tracking.enabled) {
+			companion_tracking.next_report_ms = k_uptime_get() +
+				companion_tracking_interval_ms();
+			/* The probe window belongs to the same timeline as the
+			 * report it anchors to. */
+			tracking_backlog_probe_ms =
+				companion_tracking.next_report_ms -
+				TRACKING_BACKLOG_PROBE_LEAD_MS;
+		}
+		k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+		companion_tracking_ui_update();
+		snprintf(reply, CLI_REPLY_SIZE, "OK - tracking.interval %lu min", minutes);
+		return true;
+	}
+	return false;
+}
+
+/* "50m", "999m", "1km", "2.5km" — the zone radius as the geo reply shows it. */
+static void geo_radius_str(char *buf, size_t len, unsigned meters)
+{
+	if (meters < 1000U) {
+		snprintf(buf, len, "%um", meters);
+		return;
+	}
+	unsigned hundredths = (meters + 5U) / 10U; /* km x 100 */
+	unsigned frac = hundredths % 100U;
+
+	if (frac == 0) {
+		snprintf(buf, len, "%ukm", hundredths / 100U);
+	} else if (frac % 10U == 0) {
+		snprintf(buf, len, "%u.%ukm", hundredths / 100U, frac / 10U);
+	} else {
+		snprintf(buf, len, "%u.%02ukm", hundredths / 100U, frac);
+	}
+}
+
+/* "22.12.2006 17:44:22" — local wall time (tz.offset is display-only). */
+static void geo_format_local(char *buf, size_t len, uint32_t epoch)
+{
+	time_t t = (time_t)((int64_t)epoch +
+		(int32_t)tz_offset_minutes(companion_mesh.prefs.tz_offset) * 60);
+	struct tm tmv;
+
+	gmtime_r(&t, &tmv);
+	snprintf(buf, len, "%02d.%02d.%04d %02d:%02d:%02d",
+		 tmv.tm_mday, tmv.tm_mon + 1, tmv.tm_year + 1900,
+		 tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+}
+
+#endif
+
+/* Geofence CLI (ADR 0011). A bare set geo.center takes the point from the GPS
+ * and is local/app only — the remote allowlist keeps it out; set geo.center
+ * <lat>,<lon> is the remote coordinate path. */
+#if ZEPHCORE_HAS_GPS
+static bool geo_save_cli(char *reply, const char *name)
+{
+	if (!gps_is_available()) {
+		strcpy(reply, "ERROR: GPS unavailable");
+	} else if (companion_home.nav_active) {
+		strcpy(reply, "ERROR: navigation is on");
+	} else if (companion_home.save_active) {
+		strcpy(reply, "ERROR: saving point");
+	} else if (companion_tracking.enabled) {
+		strcpy(reply, "ERROR: tracking is active; use tracking off");
+	} else {
+		companion_home_start_save(true);
+		snprintf(reply, CLI_REPLY_SIZE, "OK - %s: waiting for fix", name);
+	}
+	return true;
+}
+
+static bool handle_geo_cli(const char *line, char *reply)
+{
+	bool geo_on = (companion_geo.flags & GEO_FLAG_ENABLED) != 0;
+
+	if (strcmp(line, "geo") == 0 || strcmp(line, "geo on") == 0 ||
+	    strcmp(line, "geo off") == 0) {
+		if (strcmp(line, "geo") != 0) {
+			return companion_geo_set_enabled(strcmp(line, "geo on") == 0,
+							 reply);
+		}
+		char r[12];
+		const char *zone = "NOFIX";
+		struct gps_position pos = {};
+
+		if (gps_is_enabled() && gps_get_last_known_position(&pos) &&
+		    pos.valid &&
+		    (k_uptime_get() - pos.timestamp_ms) <= GEO_FIX_MAX_AGE_MS) {
+			double dist_m = tracking_distance_m(
+				pos.latitude_ndeg, pos.longitude_ndeg,
+				(int64_t)companion_mesh.prefs.geo_lat_e7 * 100,
+				(int64_t)companion_mesh.prefs.geo_lon_e7 * 100);
+			zone = dist_m > (double)companion_mesh.prefs.geo_radius_m ?
+				       "OUTSIDE" : "INSIDE";
+		}
+		geo_radius_str(r, sizeof(r), companion_mesh.prefs.geo_radius_m);
+		snprintf(reply, CLI_REPLY_SIZE, "geo: %s %s %s %.5f,%.5f",
+			 geo_on ? "on" : "off", zone, r,
+			 companion_mesh.prefs.geo_lat_e7 / 1e7,
+			 companion_mesh.prefs.geo_lon_e7 / 1e7);
+		return true;
+	}
+	if (strcmp(line, "geo save") == 0) {
+		return geo_save_cli(reply, "geo save");
+	}
+	if (strcmp(line, "geo log") == 0) {
+		char in_s[24] = "-", out_s[24] = "-", dur[16];
+		uint32_t now = rtc_clock.getCurrentTime();
+		uint32_t outside_sec;
+		struct gps_position pos = {};
+
+		companion_geo_stat_rollover(now);
+		if (companion_mesh.prefs.geo_last_in_utc != 0) {
+			geo_format_local(in_s, sizeof(in_s),
+				       companion_mesh.prefs.geo_last_in_utc);
+		}
+		if (companion_mesh.prefs.geo_last_out_utc != 0) {
+			geo_format_local(out_s, sizeof(out_s),
+				       companion_mesh.prefs.geo_last_out_utc);
+		}
+		outside_sec = companion_mesh.prefs.geo_out_sec;
+		/* The running tail of an ongoing exit counts toward today too —
+		 * only an open episode of the live feature, not a stale stamp. */
+		if ((companion_geo.flags & GEO_FLAG_ENABLED) != 0 &&
+		    gps_is_enabled() && gps_get_last_known_position(&pos) &&
+		    pos.valid &&
+		    (k_uptime_get() - pos.timestamp_ms) <= GEO_FIX_MAX_AGE_MS &&
+		    companion_mesh.prefs.geo_last_out_utc != 0 &&
+		    companion_mesh.prefs.geo_last_out_utc >
+			    companion_mesh.prefs.geo_last_in_utc) {
+			double dist_m = tracking_distance_m(
+				pos.latitude_ndeg, pos.longitude_ndeg,
+				(int64_t)companion_mesh.prefs.geo_lat_e7 * 100,
+				(int64_t)companion_mesh.prefs.geo_lon_e7 * 100);
+			uint32_t day_start = (uint32_t)(
+				(int64_t)companion_mesh.prefs.geo_stat_day * 86400 -
+				companion_geo_tz_shift());
+			uint32_t from = companion_mesh.prefs.geo_last_out_utc >
+						day_start ?
+				companion_mesh.prefs.geo_last_out_utc : day_start;
+
+			if (dist_m > (double)companion_mesh.prefs.geo_radius_m &&
+			    now > from) {
+				outside_sec += now - from;
+			}
+		}
+		tracking_duration_str(dur, sizeof(dur), outside_sec * 1000U);
+		snprintf(reply, CLI_REPLY_SIZE,
+			 "last in: %s; out: %s\ntoday: outside %s; in %u, out %u",
+			 in_s, out_s, dur, companion_mesh.prefs.geo_stat_in,
+			 companion_mesh.prefs.geo_stat_out);
+		return true;
+	}
+	if (strcmp(line, "get geo.center") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "geo.center: %.5f,%.5f (%s)",
+			 companion_mesh.prefs.geo_lat_e7 / 1e7,
+			 companion_mesh.prefs.geo_lon_e7 / 1e7,
+			 companion_mesh.prefs.geo_saved ? "saved" : "default");
+		return true;
+	}
+	if (strcmp(line, "set geo.center") == 0) {
+		return geo_save_cli(reply, "geo.center");
+	}
+	if (strncmp(line, "set geo.center ", 15) == 0) {
+		if (companion_home.save_active) {
+			/* The save's fix capture would overwrite the point just
+			 * set — order-dependent loss. */
+			strcpy(reply, "ERROR: saving point");
+			return true;
+		}
+		double lat, lon;
+
+		if (!geofence_parse_point(line + 15, &lat, &lon)) {
+			strcpy(reply, "usage: set geo.center [<lat>,<lon>]  e.g. set geo.center 43.241117,76.927301");
+			return true;
+		}
+		companion_mesh.prefs.geo_lat_e7 = (int32_t)llround(lat * 1e7);
+		companion_mesh.prefs.geo_lon_e7 = (int32_t)llround(lon * 1e7);
+		companion_mesh.prefs.geo_saved = 1;
+		save_prefs_to_flash();
+		/* The FSM survives a zone change: the next fix resolves the
+		 * transition honestly instead of a reset swallowing it. */
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		buzzer_play(MELODY_HOME_SAVED);
+#endif
+		snprintf(reply, CLI_REPLY_SIZE, "OK - geo.center %.5f,%.5f",
+			 companion_mesh.prefs.geo_lat_e7 / 1e7,
+			 companion_mesh.prefs.geo_lon_e7 / 1e7);
+		return true;
+	}
+	if (strcmp(line, "get geo.radius") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "geo.radius: %u m (50..50000)",
+			 companion_mesh.prefs.geo_radius_m);
+		return true;
+	}
+	if (strncmp(line, "set geo.radius ", 15) == 0) {
+		const char *arg = line + 15;
+		char *end = NULL;
+		long meters = strtol(arg, &end, 10);
+
+		while (*end == ' ' || *end == '\r' || *end == '\n' || *end == '\t') {
+			end++;
+		}
+		if (arg[0] < '0' || arg[0] > '9' || *end != '\0' ||
+		    meters < (long)GEO_RADIUS_M_MIN || meters > (long)GEO_RADIUS_M_MAX) {
+			strcpy(reply, "usage: set geo.radius <meters 50..50000>");
+			return true;
+		}
+		companion_mesh.prefs.geo_radius_m = (uint16_t)meters;
+		save_prefs_to_flash();
+		/* The FSM survives a zone change: the next fix resolves the
+		 * transition honestly instead of a reset swallowing it. */
+		snprintf(reply, CLI_REPLY_SIZE, "OK - geo.radius %u m", (unsigned)meters);
+		return true;
+	}
+	return false;
+}
+
+#endif
+
+/* Offgrid is deliberately a runtime switch: a reboot always starts a client
+ * in its normal non-forwarding mode.  The same CLI executor services USB and
+ * vContact, so no separate remote-command implementation is needed. */
+static bool handle_offgrid_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "offgrid") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "offgrid: %s",
+			 companion_mesh.isOffgridActive() ? "on" : "off");
+		return true;
+	}
+
+	bool enable;
+	if (strcmp(line, "offgrid on") == 0) {
+		enable = true;
+	} else if (strcmp(line, "offgrid off") == 0) {
+		enable = false;
+	} else {
+		return false;
+	}
+
+	mesh::OffgridResult result = companion_mesh.setOffgridMode(enable);
+	if (result == mesh::OFFGRID_NO_BAND) {
+		strcpy(reply, "ERROR: no off-grid frequency for this band");
+		return true;
+	}
+	ui_set_offgrid_mode(companion_mesh.isOffgridActive());
+	snprintf(reply, CLI_REPLY_SIZE, "OK - offgrid %s (%.3f MHz)",
+		 companion_mesh.isOffgridActive() ? "on" : "off",
+		 (double)companion_mesh.prefs.freq);
+	return true;
+}
+
+/* Locate this companion with a 22-second audible melody.  This explicit
+ * request deliberately overrides user mute and the low-battery sound limit. */
+static bool handle_findme_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "findme") != 0) {
+		return false;
+	}
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+	buzzer_play_force(MELODY_FINDME);
+	strcpy(reply, "OK - findme melody (22 s)");
+#else
+	strcpy(reply, "ERROR: no buzzer on this board");
+#endif
+	return true;
+}
+
+#if IS_ENABLED(CONFIG_BT)
+/* BLE pairing passkey. "set pin 0" restores the Kconfig default, anything
+ * else is 6 digits; applies to the next pairing, bonds are untouched.
+ * Local only — the remote allowlist denies the family. */
+static bool handle_pin_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "get pin") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "pin: %06u",
+			 (unsigned)zephcore_ble_get_passkey());
+		return true;
+	}
+	if (strncmp(line, "set pin ", 8) == 0) {
+		char *end;
+		unsigned long v = strtoul(&line[8], &end, 10);
+
+		if (end == &line[8] || *end != '\0' ||
+		    (v != 0UL && (v < 100000UL || v > 999999UL))) {
+			strcpy(reply, "Error: pin must be 0 (default) or 100000-999999");
+			return true;
+		}
+		companion_mesh.prefs.ble_pin = (uint32_t)v;
+		save_prefs_to_flash();
+		zephcore_ble_set_passkey((uint32_t)v);
+		if (v == 0UL) {
+			strcpy(reply, "OK - pin default");
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE, "OK - pin %06lu", v);
+		}
+		return true;
+	}
+	return false;
+}
+#endif
+
+
+
+/* The CompanionMesh::handleCommand callback runs on the main thread. Remote
+ * output is rendered into a local full-size buffer, then packet-bounded. */
 static_assert(COMPANION_CLI_REPLY_SIZE == CLI_REPLY_SIZE,
 	      "companion CLI reply buffer must match CommonCLI reply size");
+
+#if ZEPHCORE_HAS_GPS
+/* `gps off` / `set gps duty` answer to the GPS lease holder; the refusal names
+ * it so the user knows what to turn off first. */
+static bool companion_gps_control_refused(char *reply)
+{
+	switch (gps_lease_held_by(companion_tracking.enabled,
+				  companion_home.nav_active,
+				  companion_sos.pending,
+				  companion_home.save_active,
+				  (companion_geo.flags & GEO_FLAG_ENABLED) != 0)) {
+	case GPS_LEASE_TRACKING:
+		strcpy(reply, "ERROR: tracking is active; use tracking off");
+		return true;
+	case GPS_LEASE_NAV:
+		strcpy(reply, "ERROR: navigation is on; use nav stop");
+		return true;
+	case GPS_LEASE_SOS:
+		strcpy(reply, "ERROR: sos is pending");
+		return true;
+	case GPS_LEASE_SAVE:
+		strcpy(reply, "ERROR: saving point");
+		return true;
+	case GPS_LEASE_GEO:
+		strcpy(reply, "ERROR: geo is on; use geo off");
+		return true;
+	default:
+		return false;
+	}
+}
+#endif
+
+/* Power is going down (button, low battery or a CLI poweroff/reboot): an
+ * emergency still owing its final message gets one last send — the family
+ * must not be left on the waiting notice. */
+static void companion_sos_flush_on_shutdown(void)
+{
+	if (!companion_sos.pending) {
+		return;
+	}
+	(void)companion_sos_send_now(companion_sos_has_fresh_fix());
+	memset(&companion_sos, 0, sizeof(companion_sos));
+	atomic_set(&companion_manual_sos_pending, 0);
+}
+
+/* The CLI shutdown paths (poweroff/shutdown y/reboot) never pass the
+ * manual-shutdown event: give the family the same off notice and drop the
+ * boot notice before silence. */
+static void companion_shutdown_prepare(void)
+{
+	companion_sos_flush_on_shutdown();
+#if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
+	power_announce_at_ms = 0;
+	(void)companion_power_announce(false);
+#endif
+}
+
+static void companion_cli_notify(const char *line, const char *reply)
+{
+	const char *notice = nullptr;
+	if (strcmp(line, "sos") == 0) {
+		if (strncmp(reply, "ERROR", 5) != 0) notice = "SOS активирован";
+	} else if (strcmp(reply, "ok") == 0) {
+		if (strcmp(line, "gps on") == 0) notice = "GPS: вкл";
+		else if (strcmp(line, "gps off") == 0) notice = "GPS: выкл";
+	} else if (strcmp(reply, "OK") == 0) {
+		if (strcmp(line, "leds on") == 0) notice = "LEDs: вкл";
+		else if (strcmp(line, "leds off") == 0) notice = "LEDs: выкл";
+		else if (strcmp(line, "buzz on") == 0) notice = "Буззер: вкл";
+		else if (strcmp(line, "buzz off") == 0) notice = "Буззер: выкл";
+	}
+	if (notice != nullptr) companion_mesh.vcontactNotify(notice);
+}
 
 static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 			       uint8_t reply_hdr_used, char *reply)
 {
+	const char *requested_line = line;
+	bool silent_notifications = companion_cli_silent_notifications(sender_timestamp);
 	reply[0] = '\0';
-	if (handle_vcontact_cli(line, reply)) {
+	if (
+#if ZEPHCORE_HAS_GPS
+	    strcmp(line, "gps diag") == 0 ||
+	    strcmp(line, "get gps diag") == 0 ||
+	    strcmp(line, "set gps diag") == 0 ||
+	    strncmp(line, "set gps diag ", 13) == 0 ||
+#endif
+	    strcmp(line, "get multi.acks") == 0 ||
+	    strcmp(line, "set multi.acks") == 0 ||
+	    strncmp(line, "set multi.acks ", 15) == 0 ||
+	    strncmp(line, "set leds ", 9) == 0 ||
+	    strncmp(line, "set buzzer ", 11) == 0) return;
+#if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+	if (strcmp(line, "get display.rotate") == 0 ||
+	    strcmp(line, "set display.rotate") == 0 ||
+	    strncmp(line, "set display.rotate ", 19) == 0 ||
+	    strcmp(line, "get input.rotate") == 0 ||
+	    strcmp(line, "set input.rotate") == 0 ||
+	    strncmp(line, "set input.rotate ", 17) == 0) return;
+#endif
+	const char *aliased = companion_cli_alias_command(line);
+	if (aliased != nullptr) line = aliased;
+	if (strcmp(line, "shutdown") == 0) {
+		strcpy(reply, "To confirm use shutdown y");
+		return;
+	}
+#if ZEPHCORE_HAS_GPS
+	if ((strcmp(line, "gps off") == 0 ||
+	     strncmp(line, "set gps duty ", 13) == 0) &&
+	    companion_gps_control_refused(reply)) {
+		return;
+	}
+#endif
+	if (strcmp(line, "shutdown y") == 0) line = "poweroff";
+	if (strcmp(line, "poweroff") == 0 || strcmp(line, "reboot") == 0) {
+		companion_shutdown_prepare();
+	}
+	if (handle_uptime_cli(line, reply) || handle_tz_cli(line, reply) ||
+	    handle_send_heard_cli(line, reply)) return;
+	if (handle_sos_cli(line, reply, silent_notifications)) {
+		companion_cli_notify(requested_line, reply);
+		return;
+	}
+#if defined(ZEPHCORE_FALL_DETECTOR)
+	if (handle_fall_cli(line, reply)) return;
+#endif
+	if (handle_offgrid_cli(line, reply) ||
+#if ZEPHCORE_HAS_GPS
+	    handle_tracking_cli(line, reply, silent_notifications) ||
+	    handle_geo_cli(line, reply) ||
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+	    handle_reply_cli(line, reply) ||
+#endif
+	    handle_findme_cli(line, reply) ||
+	    handle_autoshutdown_emergency_cli(line, reply)) return;
+#if IS_ENABLED(CONFIG_BT)
+	if (handle_pin_cli(line, reply)) return;
+#endif
+	if (handle_vcontact_settings_cli(line, reply)) {
 		return;
 	}
 	if (power_policy.handleCommand(line, reply, CLI_REPLY_SIZE)) {
@@ -806,6 +4937,7 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 #endif
 	companion_cli.setReplyHeaderUsed(reply_hdr_used);
 	companion_cli.handleCommand(sender_timestamp, line, reply);
+	companion_cli_notify(requested_line, reply);
 }
 
 #if ZEPHCORE_USB_STACK
@@ -813,6 +4945,14 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
  * ("\r\n  -> <reply>\r\n") so web serial consoles render it the same. */
 static void companion_cli_run(const char *line)
 {
+	const char *help = companion_cli_help(line);
+	if (help != nullptr) {
+		zephcore_usb_companion_write_text("\r\n  -> ", 7);
+		zephcore_usb_companion_write_text(help, strlen(help));
+		zephcore_usb_companion_write_text("\r\n", 2);
+		return;
+	}
+
 	char reply[COMPANION_CLI_PREFIX_ROOM + CLI_REPLY_SIZE];
 	companion_mesh.handleCommand(line, 0, reply);
 	if (reply[0] != '\0') {
@@ -842,8 +4982,13 @@ static void companion_cli_dispatch(const char *line)
 /* GPS on/off (persisted by the CMD_SET_CUSTOM_VAR handler) */
 static void gps_enable_callback(bool enabled)
 {
+	struct gps_state_info gsi;
+
 	LOG_INF("GPS %s", enabled ? "enabled" : "disabled");
 	ui_set_gps_enabled(enabled);
+	gps_get_state_info(&gsi);
+	ui_set_gps_state(gsi.state, gsi.last_fix_age_s, gsi.next_search_s);
+	ui_request_render();
 }
 
 /* A GPS state transition for the main thread (from the system work queue). */
@@ -902,6 +5047,7 @@ static void gps_fix_callback(double lat, double lon, int64_t utc_time)
 		ui_set_gps_data(true, (uint8_t)gpos.satellites,
 				lat_mdeg, lon_mdeg, gpos.altitude_mm);
 	}
+	k_event_post(&mesh_events, MESH_EVENT_GPS_FIX);
 #else
 	ARG_UNUSED(lat);
 	ARG_UNUSED(lon);
@@ -943,15 +5089,14 @@ int main(void)
 
 	/* Restart-reason notice for the v-contact (cause captured at POST_KERNEL by
 	 * helpers/boot_info.c), queued once the mesh is up. A power-integrity
-	 * breadcrumb; a debugger reset or a button wake is quiet. Size: "Restarted:"
-	 * (10) + every label (238) + shutdown reason (29) + NUL. */
-	char boot_cause_msg[280];
+	 * breadcrumb; a debugger reset or a button wake is quiet. */
+	char boot_cause_msg[512];
 	boot_cause_msg[0] = '\0';
 	{
 		const uint32_t quiet = RESET_LOW_POWER_WAKE | RESET_DEBUG;
 
 		if ((zephcore_boot_reset_cause_labelled() & ~quiet) != 0) {
-			int n = snprintf(boot_cause_msg, sizeof(boot_cause_msg), "Restarted:");
+			int n = snprintf(boot_cause_msg, sizeof(boot_cause_msg), "Перезагрузка:");
 			(void)zephcore_boot_reset_cause_str(boot_cause_msg + n,
 							    sizeof(boot_cause_msg) - n, true);
 		}
@@ -969,7 +5114,7 @@ int main(void)
 		if (sdr == ZC_SHUTDOWN_LOW_VOLTAGE) {
 			size_t l = strlen(boot_cause_msg);
 			snprintf(boot_cause_msg + l, sizeof(boot_cause_msg) - l,
-				 "%sLast shutdown: low battery",
+				 "%sПрошлое выключение: низкий заряд",
 				 l ? " | " : "");
 		}
 	}
@@ -989,6 +5134,10 @@ int main(void)
 			rtc_clock.seedCurrentTime(rtc_epoch);
 		}
 	}
+
+	/* Charge/heartbeat work starts inside ui_init(). */
+	ui_set_battery_provider(get_battery_mv, []() { return zephyr_board.getBattPercent(); });
+	ui_set_power_source_provider([]() { return zephyr_board.isExternalPowered(); });
 
 	/* Buttons, buzzer, display; without a display UI, put any OLED to sleep. */
 	ui_init();
@@ -1019,7 +5168,20 @@ int main(void)
 	initNodePrefs(&companion_mesh.prefs);
 	companion_mesh.prefs.gps_interval = CONFIG_ZEPHCORE_GPS_POLL_INTERVAL_SEC; /* 0 = always on */
 
+	companion_mesh.prefs.tz_offset = companion_mesh.prefs.ui_timezone_offset_minutes / 60.0f;
 	data_store.loadPrefs(companion_mesh.prefs);
+	ui_set_timezone_offset_minutes(tz_offset_minutes(companion_mesh.prefs.tz_offset));
+	/* The startup chime is the first thing after power-on that needs the saved
+	 * buzzer mode; buzzer_init() starts quiet, so the mode is always applied. */
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+	{
+		uint8_t bmode = zephcore_buzzer_mode_from_prefs(companion_mesh.prefs.buzzer_quiet);
+		zephcore_buzzer_set_mode(bmode, false);
+		ui_set_buzzer_mode(bmode);
+		LOG_INF("buzzer: mode=%u (from prefs)", bmode);
+	}
+	ui_play_startup_chime();
+#endif
 	/* A repeat flag stored on a non-off-grid frequency is dropped. */
 	if (mesh::offgridNormalize(companion_mesh.prefs)) {
 		LOG_WRN("offgrid mode dropped: not on an off-grid frequency");
@@ -1048,12 +5210,8 @@ int main(void)
 
 	/* First boot: the Public channel */
 	if (companion_mesh.getNumChannels() == 0) {
-		// "izOH6cXN6mrJ5e26oRXNcg==" decoded
-		static const uint8_t public_psk[16] = {
-			0x8b, 0x33, 0x87, 0xe9, 0xc5, 0xcd, 0xea, 0x6a,
-			0xc9, 0xe5, 0xed, 0xba, 0xa1, 0x15, 0xcd, 0x72
-		};
-		companion_mesh.addChannel("Public", public_psk, 16);
+		companion_mesh.addChannel("Public", CHANNEL_PUBLIC_PSK,
+					  sizeof(CHANNEL_PUBLIC_PSK));
 		data_store.saveChannels(&companion_mesh);
 		LOG_INF("Added default Public channel");
 	}
@@ -1076,7 +5234,6 @@ int main(void)
 
 	companion_mesh.setBatteryCallback(get_battery_mv);
 	companion_mesh.setBoard(&zephyr_board);
-	ui_set_battery_provider(get_battery_mv, []() { return zephyr_board.getBattPercent(); });
 	companion_mesh.setRadioReconfigureCallback(radio_reconfigure);
 	companion_mesh.setPinChangeCallback([](uint32_t new_pin) {
 #if IS_ENABLED(CONFIG_BT)
@@ -1086,6 +5243,8 @@ int main(void)
 #endif
 	});
 	companion_mesh.setCLICallback(companion_cli_exec);
+	companion_mesh.setCLIHelpCallback(companion_app_cli_help);
+	companion_mesh.setRemoteCLIHelpCallback(companion_remote_cli_help);
 	companion_mesh_ptr = &companion_mesh;
 
 	lora_radio.setRxCallback(lora_rx_callback, nullptr);
@@ -1106,28 +5265,68 @@ int main(void)
 	if (companion_mesh.prefs.display_rotate) {
 		mc_display_set_rotated(true);
 	}
+	/* 0 is a real policy: the backlight never lights. */
+	mc_display_set_auto_off_ms(companion_mesh.prefs.bl_timeout_ms);
 #endif
 
 	ui_set_node_name(companion_mesh.prefs.node_name);
 	ui_push_radio_state(lora_radio);
+	/* The list is the node's own address book: the channels it has and
+	 * the contacts it can actually talk to.  Repeaters and sensors
+	 * advertise too and would otherwise fill the list with names that
+	 * never answer. */
+	{
+		int i;
+		int n = companion_mesh.getNumChannels();
+
+		for (i = 0; i < n; i++) {
+			ChannelDetails ch;
+
+			if (companion_mesh.getChannel(i, ch) && ch.name[0] != '\0') {
+				ui_seed_chat(ch.name,
+					     ui_chat_kind_channel(ch.name,
+								  channel_is_public(ch)));
+			}
+		}
+		n = companion_mesh.getNumContacts();
+		for (i = 0; i < n; i++) {
+			ContactInfo c;
+
+			if (!companion_mesh.getContactByIdx((uint32_t)i, c) ||
+			    c.isEmptySlot() || c.name[0] == '\0') {
+				continue;
+			}
+			if (c.type != ADV_TYPE_CHAT && c.type != ADV_TYPE_ROOM) {
+				continue;
+			}
+			ui_seed_chat(c.name, c.type == ADV_TYPE_ROOM
+					     ? UI_CHAT_KIND_ROOM
+					     : UI_CHAT_KIND_DIRECT);
+		}
+	}
 	ui_set_battery(zephyr_board.getBattMilliVolts(), zephyr_board.getBattPercent());
+	const bool gps_boot_enabled = gps_switch_effective_enabled(ui_gps_switch_present(),
+							 ui_gps_switch_is_on(),
+							 companion_mesh.prefs.gps_enabled != 0);
 	ui_set_gps_available(gps_is_available());
-	ui_set_gps_enabled(companion_mesh.prefs.gps_enabled != 0);
+	ui_set_gps_enabled(gps_boot_enabled);
 	ui_set_ble_enabled(companion_mesh.prefs.ble_disabled != 1);  /* BLE starts advertising at boot */
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
+	ui_set_wifi_enabled(companion_mesh.prefs.wifi_enabled != 0);
+#endif
 
 	ui_set_offgrid_mode(companion_mesh.isOffgridActive());
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+	ui_pages_set_tracking(false, companion_mesh.prefs.tracking_interval_minutes);
+#endif
 	LOG_INF("offgrid mode: %s (from prefs)",
 		companion_mesh.isOffgridActive() ? "on" : "off");
 
-	/* buzzer_init() starts quiet, so the saved mode is always applied. */
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-	{
-		uint8_t bmode = zephcore_buzzer_mode_from_prefs(companion_mesh.prefs.buzzer_quiet);
-		zephcore_buzzer_set_mode(bmode, false);
-		ui_set_buzzer_mode(bmode);
-		LOG_INF("buzzer: mode=%u (from prefs)", bmode);
-	}
-	ui_play_startup_chime();
+	/* The boot advert introduces the node; every companion sends it at boot
+	 * (the server roles send theirs from server_main_common.cpp). */
+	companion_mesh_ptr->sendSelfAdvert(true);
+#if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
+	power_announce_at_ms = k_uptime_get() + POWER_ANNOUNCE_DELAY_MS;
 #endif
 
 	/* Straight to the LED gate: it also governs the TX LED and exists in every
@@ -1142,6 +5341,7 @@ int main(void)
 
 	/* The GPS is powered at boot: match its power to prefs, then start the
 	 * state machine if enabled. */
+#if ZEPHCORE_HAS_GPS
 	if (gps_is_available()) {
 #ifdef CONFIG_ZEPHCORE_GPS_GUARD
 		/* No reference on a companion: its lat/lon follows the GPS. */
@@ -1155,13 +5355,27 @@ int main(void)
 		}
 		gps_set_poll_interval_sec(companion_mesh.prefs.gps_interval);
 		gps_set_standby_max_sec(companion_mesh.prefs.gps_standby_max);
-		gps_ensure_power_state(companion_mesh.prefs.gps_enabled);
+		gps_ensure_power_state(gps_boot_enabled);
 
-		if (companion_mesh.prefs.gps_enabled) {
-			LOG_INF("GPS: Restoring enabled state from prefs");
+		if (gps_boot_enabled) {
+			LOG_INF("GPS: Restoring enabled state");
 			gps_enable(true);
 		}
 	}
+
+	/* Geofence survives reboot (ADR 0011): re-pin the duty like geo on and
+	 * report the zone state once on the first fix. */
+	if (companion_mesh.prefs.geo_on && gps_is_available()) {
+		companion_geo.flags |= GEO_FLAG_ENABLED;
+		if (!gps_is_enabled()) {
+			gps_enable(true);
+		}
+		gps_set_poll_interval_sec(GEO_DUTY_SEC);
+		geofence_boot_arm(&companion_geo.fsm);
+		LOG_INF("geo: restored from prefs (radius %u m)",
+			companion_mesh.prefs.geo_radius_m);
+	}
+#endif
 
 	/* Apply RX boost and duty cycle from prefs */
 	lora_radio.setRxBoost(companion_mesh.prefs.rx_boost != 0);
@@ -1196,6 +5410,17 @@ int main(void)
 	zephyr_board.setAdcMultiplier(companion_mesh.prefs.adc_multiplier);
 
 	k_event_init(&mesh_events);
+
+#if defined(ZEPHCORE_FALL_DETECTOR)
+	fall_detector_set_sensitivity(companion_mesh.prefs.fall_sensitivity);
+	fall_detector_set_enabled(companion_mesh.prefs.fall_enabled != 0);
+	fall_detector_set_prealert_callback([]() {
+		k_event_post(&mesh_events, MESH_EVENT_FALL_PREALERT);
+	});
+	fall_detector_begin([]() {
+		k_event_post(&mesh_events, MESH_EVENT_FALL_DETECTED);
+	});
+#endif
 
 	ui_mesh_actions_init(&mesh_events, MESH_EVENT_UI_ACTION,
 			     &companion_mesh, &data_store,
@@ -1240,6 +5465,11 @@ int main(void)
 	companion_wifi_start(companion_mesh.prefs);
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
+	/* Window open/close may run in the system work queue (the timeout
+	 * handler); hand the park/unpark to the mesh thread. */
+	ble_ota_set_listener([](bool) {
+		k_event_post(&mesh_events, MESH_EVENT_BLE_OTA);
+	});
 	ble_ota_init();  /* before bt_enable(): SMP service out of the boot GATT table */
 #endif
 #if IS_ENABLED(CONFIG_BT)

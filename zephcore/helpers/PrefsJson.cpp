@@ -78,8 +78,14 @@ protected:
 		def("xsf", (void *)_p->extra_sf, EXTRA_SF_MAX);
 		def("disp_rot", _p->display_rotate);
 		def("in_rot", _p->input_rotate);
+		def("bl_timeout", _p->bl_timeout_ms);
+		def("bl_window", _p->bl_window_ms);
 		def("pwr_sav_set", _p->powersaving_set);
 		def("gps_stby", _p->gps_standby_max);
+		/* Low-battery auto-shutdown: every role that protects a cell, not
+		 * just the companion. */
+		def("auto_off_mv", _p->auto_shutdown_mv);
+		def("aoff_set", _p->auto_shutdown_set);
 	}
 
 public:
@@ -144,12 +150,53 @@ protected:
 		def("bright", _p->display_brightness);
 		def("wake", _p->wake_on_msg);
 		def("scr_off", _p->screen_off_secs);
-		def("auto_off_mv", _p->auto_shutdown_mv);
-		def("aoff_set", _p->auto_shutdown_set);
 		def("vc_en", _p->v_contact_enabled);
 		def("vc_flags", _p->v_contact_flags);
 		def("vbat_mv", _p->v_battery_alert_mv);
+		if (_context->op() == READ) {
+			def("tz_min", _p->ui_timezone_offset_minutes);
+		}
+		def("aoff_em", _p->auto_shutdown_emergency);
+		def("track_int", _p->tracking_interval_minutes);
+		def("track_group", _p->tracking_group_name,
+		    sizeof(_p->tracking_group_name));
+		def("track_priv", _p->tracking_private);
+		def("track_key", _p->tracking_group_key_hex,
+		    sizeof(_p->tracking_group_key_hex));
+		def("nav_int", _p->nav_report_interval_min);
+		def("navt_en", _p->nav_telemetry_enabled);
+		def("navt_int", _p->nav_telemetry_interval_min);
+		def("fall_sens", _p->fall_sensitivity);
+		def("fall_en", _p->fall_enabled);
+#define HOME_POINT_DEFS(n) \
+		def("home" #n "_lat", _p->home_lat[n]); \
+		def("home" #n "_lon", _p->home_lon[n]); \
+		def("home" #n "_saved", _p->home_saved[n]); \
+		def("home" #n "_name", _p->home_name[n], sizeof(_p->home_name[n]))
+		HOME_POINT_DEFS(0); HOME_POINT_DEFS(1); HOME_POINT_DEFS(2);
+		HOME_POINT_DEFS(3); HOME_POINT_DEFS(4); HOME_POINT_DEFS(5);
+		HOME_POINT_DEFS(6); HOME_POINT_DEFS(7); HOME_POINT_DEFS(8);
+		HOME_POINT_DEFS(9);
+#undef HOME_POINT_DEFS
+		def("geo_lat_e7", _p->geo_lat_e7);
+		def("geo_lon_e7", _p->geo_lon_e7);
+		def("geo_saved", _p->geo_saved);
+		def("geo_on", _p->geo_on);
+		def("geo_in_ts", _p->geo_last_in_utc);
+		def("geo_out_ts", _p->geo_last_out_utc);
+		def("geo_stat_day", _p->geo_stat_day);
+		def("geo_out_sec", _p->geo_out_sec);
+		def("geo_stat_in", _p->geo_stat_in);
+		def("geo_stat_out", _p->geo_stat_out);
+		def("geo_radius", _p->geo_radius_m);
 		def("adc_mult", _p->adc_multiplier);
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#define QUICK_REPLY_DEFS(n) def("qr" #n, _p->quick_reply[n], sizeof(_p->quick_reply[n]))
+		QUICK_REPLY_DEFS(0); QUICK_REPLY_DEFS(1); QUICK_REPLY_DEFS(2);
+		QUICK_REPLY_DEFS(3); QUICK_REPLY_DEFS(4); QUICK_REPLY_DEFS(5);
+		QUICK_REPLY_DEFS(6);
+#undef QUICK_REPLY_DEFS
+#endif
 		def("pwr_sav_en", _p->powersaving_enabled);
 		def("og_home", _p->offgrid_home_freq);
 	}
@@ -328,6 +375,7 @@ bool serverPrefsToJson(const NodePrefs &p, Stream &out)
 bool companionPrefsFromJson(NodePrefs &p, Stream &in)
 {
 	NodePrefs t = p;
+	t.ui_timezone_offset_minutes = INT16_MAX;
 	CompanionJson j(&t);
 
 	/* Absent keys keep the caller's value: clear the marker first, so a file
@@ -337,10 +385,16 @@ bool companionPrefsFromJson(NodePrefs &p, Stream &in)
 	if (!j.load(in)) {
 		return false;
 	}
+	/* ShadoW 1.18.0 stored the display zone separately, in minutes. */
+	if (t.ui_timezone_offset_minutes != INT16_MAX &&
+	    t.ui_timezone_offset_minutes >= -720 && t.ui_timezone_offset_minutes <= 840) {
+		t.tz_offset = t.ui_timezone_offset_minutes / 60.0f;
+	}
 	auto_shutdown_upgrade(&t);
 	powersaving_upgrade(&t);
 	saneRadio(t);
 	sanitizeNodePrefs(&t);
+	t.ui_timezone_offset_minutes = tz_offset_minutes(t.tz_offset);
 	p = t;
 	return true;
 }

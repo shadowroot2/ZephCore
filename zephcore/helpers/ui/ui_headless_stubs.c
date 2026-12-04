@@ -17,6 +17,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <zephyr/kernel.h>
+#ifdef CONFIG_POWEROFF
+#include <zephyr/sys/poweroff.h>
+#endif
 
 #include "ui_task.h"
 #include "led_gate.h"
@@ -31,6 +34,10 @@ WEAK void ui_notify(enum ui_event event)
 {
 	ARG_UNUSED(event);
 }
+
+WEAK void ui_request_render(void) { }
+WEAK void ui_show_dfu_mode(void) { }
+WEAK bool ui_shutdown_in_progress(void) { return false; }
 
 WEAK void ui_set_msg_count(uint16_t count)
 {
@@ -99,6 +106,14 @@ WEAK void ui_set_gps_available(bool available)
 	ARG_UNUSED(available);
 }
 
+WEAK void ui_set_gps_switch(bool present, bool enabled)
+{
+	ARG_UNUSED(present); ARG_UNUSED(enabled);
+}
+
+WEAK bool ui_gps_switch_present(void) { return false; }
+WEAK bool ui_gps_switch_is_on(void) { return false; }
+
 WEAK void ui_set_gps_enabled(bool enabled)
 {
 	ARG_UNUSED(enabled);
@@ -107,7 +122,8 @@ WEAK void ui_set_gps_enabled(bool enabled)
 WEAK void ui_set_gps_state(uint8_t state, uint32_t last_fix_age_s,
 			    uint32_t next_search_s)
 {
-	ARG_UNUSED(state); ARG_UNUSED(last_fix_age_s); ARG_UNUSED(next_search_s);
+	ARG_UNUSED(state);
+	ARG_UNUSED(last_fix_age_s); ARG_UNUSED(next_search_s);
 }
 
 WEAK void ui_set_ble_enabled(bool enabled)
@@ -126,9 +142,19 @@ WEAK void ui_set_wifi(uint8_t state, const char *ssid, const char *ip,
 	ARG_UNUSED(state); ARG_UNUSED(ssid); ARG_UNUSED(ip); ARG_UNUSED(port);
 }
 
+WEAK void ui_set_wifi_enabled(bool enabled)
+{
+	ARG_UNUSED(enabled);
+}
+
 WEAK void ui_set_buzzer_mode(uint8_t mode)
 {
 	ARG_UNUSED(mode);
+}
+
+WEAK void ui_set_bridge_metrics(uint8_t priority, uint32_t forwarded, uint32_t skipped)
+{
+	ARG_UNUSED(priority); ARG_UNUSED(forwarded); ARG_UNUSED(skipped);
 }
 
 /* Not a no-op: a headless build still has the LoRa TX LED, and the gate that
@@ -138,9 +164,27 @@ WEAK void ui_set_leds_disabled(bool disabled)
 	zephcore_leds_set_disabled(disabled);
 }
 
+WEAK bool ui_leds_disabled(void)
+{
+	return true;
+}
+
 WEAK void ui_set_heartbeat_led(bool enabled)
 {
 	ARG_UNUSED(enabled);
+}
+
+WEAK void ui_led_force_tx(void) { }
+WEAK void ui_led_confirm_state(bool enabled) { ARG_UNUSED(enabled); }
+WEAK void ui_led_set_ble_connected(bool connected) { ARG_UNUSED(connected); }
+WEAK void ui_led_set_ble_enabled(bool enabled) { ARG_UNUSED(enabled); }
+
+WEAK void ui_shutdown(void)
+{
+#ifdef CONFIG_POWEROFF
+	ui_prepare_for_system_off();
+	sys_poweroff();
+#endif
 }
 
 WEAK void ui_set_offgrid_mode(bool enabled)
@@ -154,24 +198,61 @@ WEAK void ui_set_battery_provider(uint16_t (*mv)(void), uint8_t (*pct)(void))
 	ARG_UNUSED(pct);
 }
 
+WEAK void ui_set_power_source_provider(bool (*provider)(void))
+{
+	ARG_UNUSED(provider);
+}
+
 WEAK void ui_show_low_battery(bool hold) { ARG_UNUSED(hold); }
 
 WEAK void ui_refresh_battery(void) { }
 WEAK void ui_invalidate_battery_cache(void) { }
 
+WEAK void ui_seed_chat(const char *name, uint8_t kind)
+{
+	ARG_UNUSED(name); ARG_UNUSED(kind);
+}
+
+WEAK void ui_forget_chat(const char *name)
+{
+	ARG_UNUSED(name);
+}
+
 WEAK void ui_notify_contact_msg(uint8_t path_len, const char *from_name,
-				 const char *text, uint16_t msg_count)
+				 const char *text, uint32_t ts,
+				 uint16_t msg_count, uint8_t kind)
 {
 	ARG_UNUSED(path_len); ARG_UNUSED(from_name);
-	ARG_UNUSED(text); ARG_UNUSED(msg_count);
+	ARG_UNUSED(text); ARG_UNUSED(ts); ARG_UNUSED(msg_count);
+	ARG_UNUSED(kind);
 }
 
 WEAK void ui_notify_channel_msg(const char *channel_name, const char *text,
 				 uint32_t ts, uint8_t path_len,
-				 uint16_t msg_count)
+				 uint16_t msg_count, uint8_t kind)
 {
 	ARG_UNUSED(channel_name); ARG_UNUSED(text); ARG_UNUSED(ts);
-	ARG_UNUSED(path_len); ARG_UNUSED(msg_count);
+	ARG_UNUSED(path_len); ARG_UNUSED(msg_count); ARG_UNUSED(kind);
+}
+
+WEAK void ui_push_own_msg(const char *chat_name, bool is_group,
+			  const char *text, uint32_t ts)
+{
+	ARG_UNUSED(chat_name); ARG_UNUSED(is_group);
+	ARG_UNUSED(text); ARG_UNUSED(ts);
+}
+
+WEAK void ui_own_msg_mark(const char *chat_name, uint32_t ts, uint8_t mark,
+			  uint8_t heard)
+{
+	ARG_UNUSED(chat_name); ARG_UNUSED(ts);
+	ARG_UNUSED(mark); ARG_UNUSED(heard);
+}
+
+WEAK bool ui_send_try_match_ack(uint32_t ack, uint8_t out_pubkey[6])
+{
+	ARG_UNUSED(ack); ARG_UNUSED(out_pubkey);
+	return false;
 }
 
 WEAK void ui_notify_packet_sent(void) { }

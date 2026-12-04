@@ -80,7 +80,7 @@ void ZephyrRTCClock::seedCurrentTime(uint32_t time)
 
 	slew.step((int64_t)time * 1000, k_uptime_get());
 	/* As upstream's setCurrentTime(): unconditional, so a set below
-	 * RTC_TIME_MIN (clkreboot) replaces the backup and is not restored. */
+	 * RTC_TIME_MIN replaces the backup and is not restored. */
 	_rtc_backup_time = time;
 	_rtc_backup_magic = RTC_BACKUP_MAGIC;
 	k_spin_unlock(&lock, key);

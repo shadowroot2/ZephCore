@@ -9,6 +9,7 @@
 #include "buzzer_gate.h"
 #include "pm_sleep_guard.h"
 #include <helpers/ui/ui_task.h>
+#include <helpers/ui/ui_timezone.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #include <helpers/ui/display.h>
 #endif
@@ -349,6 +350,14 @@ void CommonCLI::scheduleReboot(uint8_t type)
  * not fold the input buffer: a value can be the second token (`password
  * <value>`). */
 void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, char* reply) {
+	/* "leds [on|off]": the short form of get/set leds, as on a companion. */
+	if (strcmp(command, "leds") == 0) {
+		command = "get leds";
+	} else if (strcmp(command, "leds on") == 0) {
+		command = "set leds on";
+	} else if (strcmp(command, "leds off") == 0) {
+		command = "set leds off";
+	}
 	if (handleRadioCmd(sender_timestamp, command, reply)) {  // is a radio CLI command?
 		return;
 	}
@@ -356,6 +365,29 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 	if (_board->handleCommand(command, sender_timestamp, reply)) {
 		return;
 	}
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	if (strcmp(command, "bl") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %s (%u sec)",
+			 _prefs->bl_timeout_ms != 0 ? "on" : "off",
+			 (unsigned)(backlightWindowMs(*_prefs) / 1000));
+		return;
+	}
+	if (strcmp(command, "bl on") == 0 || strcmp(command, "bl off") == 0) {
+		bool enabled = strcmp(command, "bl on") == 0;
+		uint32_t ms = setBacklightEnabled(*_prefs, enabled);
+		mc_display_set_auto_off_ms(ms);
+		if (enabled) {
+			mc_display_on();
+		}
+		ui_request_render();
+		savePrefs();
+		snprintf(reply, CLI_REPLY_SIZE, "OK - bl %s (%u sec)",
+			 enabled ? "on" : "off",
+			 (unsigned)(backlightWindowMs(*_prefs) / 1000));
+		return;
+	}
+#endif
 
 	if (strcmp(command, "start dfu") == 0) {
 		/* Reboot into the chip's own firmware-update mode: the UF2 bootloader on
@@ -424,13 +456,6 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		scheduleReboot(REBOOT_POWEROFF);
 	} else if (memcmp(command, "reboot", 6) == 0) {
 		strcpy(reply, "OK - rebooting");
-		scheduleReboot(REBOOT_NORMAL);
-	} else if (memcmp(command, "clkreboot", 9) == 0) {
-		getRTCClock()->resetCurrentTime(1715770351);  // 15 May 2024, 8:50pm
-		/* Deferred like every other reboot path: called inline this reset the
-		 * board before the reply — and before any delivery-ack — could leave
-		 * the TX queue. */
-		strcpy(reply, "OK - clock reset, rebooting");
 		scheduleReboot(REBOOT_NORMAL);
 	} else if (memcmp(command, "advert.zerohop", 14) == 0) {
 		_callbacks->sendSelfAdvertisement(1500, false);  // 0-hop (direct) advert
@@ -569,6 +594,15 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 			 solar_state,
 			 _board->isExternalPowered() ? "yes" : "no",
 			 _board->isChargerActive() ? "yes" : "no");
+	} else if (strcmp(command, "bat") == 0) {
+		const uint16_t mv = _board->getBattMilliVolts();
+		if (mv != 0) {
+			snprintf(reply, CLI_REPLY_SIZE, "battery: %u.%02u V (%u%%)", mv / 1000U,
+				 (mv % 1000U) / 10U,
+				 (unsigned)battery_curve_lookup(&battery_curve_default, mv));
+		} else {
+			strcpy(reply, "battery: unavailable");
+		}
 	} else if (memcmp(command, "sensor get ", 11) == 0) {
 		const char* key = command + 11;
 		const char* val = _sensors->getSettingByKey(key);
@@ -624,8 +658,10 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 				*(dp - 1) = 0;  // remove last CR
 			}
 		}
+#if ZEPHCORE_HAS_GPS
 	} else if (memcmp(command, "gps", 3) == 0 && handleGpsCmd(sender_timestamp, command, reply)) {
 		/* upstream's CommonGpsPrefs commands, see handleGpsCmd() */
+#endif
 	} else if (memcmp(command, "gps setloc", 10) == 0) {
 		_prefs->node_lat = _sensors->node_lat;
 		_prefs->node_lon = _sensors->node_lon;
@@ -1199,7 +1235,7 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 	} else if (memcmp(config, "allow.read.only", 15) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %s", _prefs->allow_read_only ? "on" : "off");
 #endif
-#if defined(CONFIG_ZEPHCORE_ROLE_REPEATER) || defined(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+#if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BASE) || defined(CONFIG_ZEPHCORE_ROLE_FORWARDER)
 	/* Repeater and forwarder: nothing else forwards floods. */
 	} else if (memcmp(config, "twin.guard", 10) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %s, %u refused", _prefs->twin_guard ? "on" : "off",
@@ -1319,6 +1355,11 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		}
 	} else if (memcmp(config, "rxduty", 6) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %d", (int)_prefs->rx_duty_cycle);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	} else if (memcmp(config, "bl.timeout", 10) == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %u s",
+			 mc_display_get_auto_off_ms() / 1000);
+#endif
 	} else if (memcmp(config, "display.rotate", 14) == 0) {
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_ROTATE_SUPPORTED
 		// Report the live panel state, not the stored byte: they only
@@ -1334,6 +1375,7 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		char hours[TZ_OFFSET_TEXT_LEN];
 		tz_offset_format_hours(tz_offset_minutes(_prefs->tz_offset), hours, sizeof(hours));
 		snprintf(reply, CLI_REPLY_SIZE, "> %s", hours);
+#if ZEPHCORE_HAS_GPS
 	} else if (memcmp(config, "gps diag", 8) == 0) {
 		/* What the last module-configuration attempt actually did.
 		 * Self-limits on the remote path like cad.stats/meshtimesync:
@@ -1376,6 +1418,7 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 					 state, gsi.satellites);
 			}
 		}
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_MEM_STATS)
 	} else if (memcmp(config, "mem", 3) == 0) {
 		memStatsLine(atoi(&config[3]), reply);
@@ -1659,7 +1702,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			strcpy(reply, "Error: must be on, off or default");
 		}
 #endif
-#if defined(CONFIG_ZEPHCORE_ROLE_REPEATER) || defined(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+#if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BASE) || defined(CONFIG_ZEPHCORE_ROLE_FORWARDER)
 	/* See the matching guard on the `get` side. */
 	} else if (memcmp(config, "twin.guard ", 11) == 0) {
 		int on = cliOnOff(&config[11], cliDefaults()->twin_guard);
@@ -1755,12 +1798,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 	} else if (memcmp(config, "repeat ", 7) == 0) {
 		bool on = memcmp(&config[7], "on", 2) == 0;
 		if (_callbacks->hasOffgridMode() && (on || memcmp(&config[7], "off", 3) == 0)) {
-			/* Local only: it moves the node to another frequency. */
-			if (sender_timestamp == 0) {
-				_callbacks->setOffgridMode(on, reply);
-			} else {
-				strcpy(reply, "Error: local only");
-			}
+			_callbacks->setOffgridMode(on, reply);
 		} else if (on) {
 			_prefs->disable_fwd = 0;
 			savePrefs();
@@ -1938,6 +1976,29 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		} else {
 			strcpy(reply, "Error: must be 0, 1, on, or off");
 		}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	} else if (memcmp(config, "bl.timeout ", 11) == 0) {
+		/* Display auto-off window in seconds; 0 keeps the backlight
+		 * dark.  The display layer works in ms. */
+		char *end;
+		unsigned long v = strtoul(&config[11], &end, 10);
+
+		if ((*end != '\0' && *end != ' ') || v > 3600) {
+			strcpy(reply, "Error: bl.timeout <s> 0..3600 (0 = backlight off)");
+		} else {
+			_prefs->bl_timeout_ms = (uint32_t)(v * 1000);
+			if (v > 0) {
+				/* Remember the window: the BACKLIGHT toggle
+				 * brings it back after a 0. */
+				_prefs->bl_window_ms = _prefs->bl_timeout_ms;
+			}
+			savePrefs();
+			mc_display_set_auto_off_ms(_prefs->bl_timeout_ms);
+			mc_display_reset_auto_off();
+			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.timeout=%u",
+				 (unsigned)v);
+		}
+#endif
 	} else if (memcmp(config, "display.rotate ", 15) == 0) {
 		// Rotate the panel 180 degrees for cases that mount it upside down.
 		// Applied immediately -- the SSD1306/SH1106 remap is two bytes on
@@ -1992,10 +2053,14 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		} else {
 			char hours[TZ_OFFSET_TEXT_LEN];
 			_prefs->tz_offset = tz_offset_sanitize(val);
+			_prefs->ui_timezone_offset_minutes = tz_offset_minutes(_prefs->tz_offset);
+			ui_set_timezone_offset_minutes(_prefs->ui_timezone_offset_minutes);
+			ui_set_tz(_prefs->ui_timezone_offset_minutes);
 			savePrefs();
 			tz_offset_format_hours(tz_offset_minutes(_prefs->tz_offset), hours, sizeof(hours));
 			snprintf(reply, CLI_REPLY_SIZE, "OK - tz.offset=%s", hours);
 		}
+#if ZEPHCORE_HAS_GPS
 	} else if (memcmp(config, "gps diag", 8) == 0) {
 		// set gps diag <0|1|on|off> — arm module-configuration reporting.
 		// Not persisted: clears on reboot, by design.
@@ -2055,6 +2120,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			if (val == 0) strcpy(reply, "OK - gps duty=0 (always on)");
 			else snprintf(reply, CLI_REPLY_SIZE, "OK - gps duty=%u s", (unsigned)val);
 		}
+#endif
 	} else if (memcmp(config, "meshtimesync ", 13) == 0) {
 		int on = cliOnOff(&config[13], cliDefaults()->meshtimesync);
 		if (_callbacks->getMeshTimeSync() == nullptr) {

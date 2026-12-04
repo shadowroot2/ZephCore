@@ -36,6 +36,8 @@ struct ServerRole {
 	mesh::Mesh *mesh_b;
 	CommonCLICallbacks *callbacks_b;
 	NodePrefs *prefs_b;
+	bool (*send_shutdown_notice)(uint16_t battery_mv);  /* queued in the messages group */
+	bool (*tx_pending)(void);
 #endif
 };
 

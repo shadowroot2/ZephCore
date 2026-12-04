@@ -1,0 +1,16 @@
+diff --git a/dts/bindings/input/gpio-keys.yaml b/dts/bindings/input/gpio-keys.yaml
+--- a/dts/bindings/input/gpio-keys.yaml
++++ b/dts/bindings/input/gpio-keys.yaml
+@@ -78,6 +78,12 @@
+       type: int
+       description: Key code to emit.
+ 
++    zephcore,no-wake-after-poweroff:
++      type: boolean
++      description: |
++        Power-on is the RESET button's job alone: after Power OFF no input
++        wakes the board.
++
+ examples:
+   - |
+     #include <zephyr/dt-bindings/input/input-event-codes.h>

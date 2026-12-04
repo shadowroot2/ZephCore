@@ -49,13 +49,20 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)
 #include "mesh_events.h"
 #include "../adapters/datastore/ZephyrFsFormat.h"
 #include <helpers/LoopWakeStats.h>
+#include <helpers/LocalCLIHelp.h>
 #include <helpers/pm_sleep_guard.h>
+#include <helpers/ui/ui_timezone.h>
 #include <Serial.h>
 #include <adapters/clock/ZephyrRTCDiscover.h>
 #include <ZephyrSensorManager.h>
+#include <adapters/gps/ZephyrGPSManager.h>
 #include <zephyr_poweroff.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_FORWARDER)
 #include <helpers/ForwarderPolicy.h>
+#endif
+#include <app/PowerPolicy.h>
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
+#include <app/RepeaterBridge.h> /* ZEPHCORE: bridge UI */
 #endif
 
 /* UI subsystem (display, buttons, buzzer) */
@@ -92,7 +99,9 @@ static const struct gpio_dt_spec led1 = GPIO_DT_SPEC_GET(LED1_NODE, gpios);
 /* Event bits: the shared ones are in mesh_events.h. */
 #define MESH_EVENT_INIT_ADVERT   BIT(MESH_EVENT_ROLE_BASE)      /* Deferred boot advert — send on main thread */
 #define MESH_EVENT_WAKE          BIT(MESH_EVENT_ROLE_BASE + 1)  /* Off-main state set; run loop() promptly */
-#define MESH_EVENT_ALL           (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | MESH_EVENT_CLI_RX | MESH_EVENT_MAINTENANCE | MESH_EVENT_GPS_ACTION | MESH_EVENT_TX_DRAIN | MESH_EVENT_INIT_ADVERT | MESH_EVENT_WAKE)
+#define MESH_EVENT_BRIDGE_UI     BIT(MESH_EVENT_ROLE_BASE + 2)
+#define MESH_EVENT_UI_ACTION     BIT(MESH_EVENT_ROLE_BASE + 3)  /* Button action, run on the main thread */
+#define MESH_EVENT_ALL           (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | MESH_EVENT_CLI_RX | MESH_EVENT_MAINTENANCE | MESH_EVENT_GPS_ACTION | MESH_EVENT_TX_DRAIN | MESH_EVENT_INIT_ADVERT | MESH_EVENT_WAKE | MESH_EVENT_BRIDGE_UI | MESH_EVENT_UI_ACTION)
 
 /* Maintenance is deadline-driven: after every pass a one-shot is armed for the
  * mesh's soonest deadline. MAINTENANCE_BACKSTOP_MS caps the wait,
@@ -102,6 +111,29 @@ static const struct gpio_dt_spec led1 = GPIO_DT_SPEC_GET(LED1_NODE, gpios);
 
 /* Event object for mesh loop */
 static struct k_event mesh_events;
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
+static atomic_t pending_bridge_enabled;
+
+extern "C" void mesh_set_bridge_enabled(bool enabled)
+{
+	atomic_set(&pending_bridge_enabled, enabled ? 1 : 0);
+	k_event_post(&mesh_events, MESH_EVENT_BRIDGE_UI);
+}
+
+static void refresh_bridge_ui(void)
+{
+	ui_set_bridge_enabled(repeater_bridge_is_enabled());
+	ui_set_bridge_connected(repeater_bridge_is_connected());
+	ui_set_bridge_status(repeater_bridge_status());
+	uint8_t priority;
+	uint32_t forwarded, skipped;
+	repeater_bridge_get_metrics(&priority, &forwarded, &skipped);
+	ui_set_bridge_metrics(priority, forwarded, skipped);
+	char local[18], peer[18];
+	repeater_bridge_get_addresses(local, sizeof(local), peer, sizeof(peer));
+	ui_set_bridge_addresses(local, peer);
+}
+#endif
 
 /* USB CDC state */
 static const struct device *usb_dev;
@@ -150,6 +182,51 @@ K_TIMER_DEFINE(maintenance_timer, maintenance_timer_fn, NULL);
 #ifdef ZEPHCORE_LORA
 static const ServerRole *server_role;
 static void refresh_ui_radio_state(void);
+
+/* Low-battery auto-shutdown — the same policy the companion runs
+ * (app/PowerPolicy.cpp), wired into the shared server loop so every
+ * unattended node can protect its cell (off until `set autoshutdown`). The
+ * notice goes to the messages group like the companion's, and the power-off
+ * waits for it to be on the air; the reason is stored for the next boot.
+ * The v-contact alert has no counterpart here and stays off. */
+static PowerPolicy *power_policy;
+/* File scope, not a function-local static: that would need the thread-safe
+ * init guards the embedded link has no runtime for. Bound in server_main()
+ * once the role's prefs are known. */
+static PowerPolicy policy;
+
+bool server_power_command(const char *line, char *reply, size_t cap)
+{
+	return power_policy != nullptr && power_policy->handleCommand(line, reply, cap);
+}
+
+static bool power_notify_shutdown(uint16_t battery_mv)
+{
+	if (!server_role || !server_role->send_shutdown_notice ||
+	    !server_role->send_shutdown_notice(battery_mv)) {
+		return false;
+	}
+	/* The caller stores no reason when this returns true. */
+	zephcore_shutdown_reason_save(ZC_SHUTDOWN_LOW_VOLTAGE);
+	return true;
+}
+
+static bool power_shutdown_busy(void)
+{
+	return server_role && server_role->tx_pending && server_role->tx_pending();
+}
+
+static void power_prefs_dirty(void)
+{
+	if (server_role && server_role->callbacks) {
+		server_role->callbacks->savePrefs();
+	}
+}
+
+extern "C" bool ui_shutdown_in_progress(void)
+{
+	return power_policy != nullptr && power_policy->isShuttingDown();
+}
 #endif
 
 /* Print string to USB serial */
@@ -305,8 +382,32 @@ static void process_cli_commands(void)
 	while (server_role && k_msgq_get(&cli_cmd_queue, &c, K_NO_WAIT) == 0) {
 		cli_reply_buf[0] = '\0';
 		cli_print("\r\n");
-		server_role->handle_command(c.buf, cli_reply_buf);
+		const char *help = local_cli_help(
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
+			LocalCLIHelpRole::RoomServer,
+#else
+			LocalCLIHelpRole::Repeater,
+#endif
+			c.buf);
+		if (help != nullptr) {
+			cli_print(help);
+			cli_print("\r\n");
+			continue;
+		}
+		/* `get/set autoshutdown` belongs to the shared low-battery policy,
+		 * not to the role: answer it here so both server roles get it. */
+		bool handled = false;
+		if (power_policy) {
+			handled = power_policy->handleCommand(c.buf, cli_reply_buf,
+							     sizeof(cli_reply_buf));
+		}
+		if (!handled) {
+			server_role->handle_command(c.buf, cli_reply_buf);
+		}
 		refresh_ui_radio_state();
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
+		refresh_bridge_ui();
+#endif
 		if (cli_reply_buf[0] != '\0') {
 			cli_print("  -> ");
 			cli_print(cli_reply_buf);
@@ -412,6 +513,7 @@ static void wake_callback(void *user_data)
 /* Global instances */
 mesh::ZephyrRTCClock rtc_clock;
 
+#if ZEPHCORE_HAS_GPS
 /* GPS event callback - called when GPS work handlers need the main thread
  * to process a state transition (wake from standby, fix done, timeout).
  * Runs from system work queue context — just posts an event, no blocking. */
@@ -419,9 +521,11 @@ static void gps_event_callback(void)
 {
 	k_event_post(&mesh_events, MESH_EVENT_GPS_ACTION);
 }
+#endif
 
 static RepeaterDataStore data_store;
 
+#if ZEPHCORE_HAS_GPS
 static uint32_t rtc_now(void)
 {
 	return rtc_clock.getCurrentTime();
@@ -458,6 +562,7 @@ static void gps_fix_callback(double lat, double lon, int64_t utc_time)
 	LOG_INF("GPS fix: lat=%d.%06d lon=%d.%06d",
 		lat_deg, lat_frac, lon_deg, lon_frac);
 }
+#endif
 
 #ifdef ZEPHCORE_LORA
 mesh::ZephyrBoard zephyr_board;
@@ -490,6 +595,41 @@ extern "C" void mesh_set_leds_disabled(bool disabled)
 	if (server_role) {
 		server_role->prefs->leds_disabled = disabled ? 1 : 0;
 	}
+}
+
+/* Button actions: the UI thread only records the request; mesh and GPS state
+ * change on the main thread (MESH_EVENT_UI_ACTION in the event loop). */
+#define UI_ACTION_FLOOD_ADVERT  BIT(0)
+#define UI_ACTION_ZEROHOP_ADVERT BIT(1)
+#define UI_ACTION_GPS_ON        BIT(2)
+#define UI_ACTION_GPS_OFF       BIT(3)
+#define UI_ACTION_DFU           BIT(4)
+static atomic_t pending_ui_actions;
+
+static void post_ui_action(atomic_val_t action)
+{
+	atomic_or(&pending_ui_actions, action);
+	k_event_post(&mesh_events, MESH_EVENT_UI_ACTION);
+}
+
+extern "C" void mesh_send_flood_advert(void)
+{
+	post_ui_action(UI_ACTION_FLOOD_ADVERT);
+}
+
+extern "C" void mesh_send_zerohop_advert(void)
+{
+	post_ui_action(UI_ACTION_ZEROHOP_ADVERT);
+}
+
+extern "C" void mesh_reboot_to_dfu(void)
+{
+	post_ui_action(UI_ACTION_DFU);
+}
+
+extern "C" void mesh_gps_set_enabled(bool enable)
+{
+	post_ui_action(enable ? UI_ACTION_GPS_ON : UI_ACTION_GPS_OFF);
 }
 
 static void refresh_ui_radio_state(void)
@@ -557,12 +697,14 @@ static void server_event_loop(void)
 		k_event_clear(&mesh_events, events);
 		loopWakeNote(events);
 
+#if ZEPHCORE_HAS_GPS
 		/* GPS state transitions must run on main thread (GNSS driver
 		 * modem_chat blocks on system work queue semaphore). */
 		if (events & MESH_EVENT_GPS_ACTION) {
 			gps_process_event();
 			ui_set_gps_available(gps_is_available());  /* the boot probe may clear it */
 		}
+#endif
 
 		/* Console input: assemble + echo, then run each finished line here
 		 * (main thread) BEFORE loop() drains any outbound packets it
@@ -582,14 +724,53 @@ static void server_event_loop(void)
 #ifdef ZEPHCORE_LORA
 
 		/* Deferred boot advert — sent on the main thread (see
-		 * initial_advert_work_fn); loop() below drains the queued packet. */
+		 * initial_advert_work_fn); loop() below drains the queued
+		 * packet. Flood: the boot advert is the node's wide hello. */
 		if (server_role && (events & MESH_EVENT_INIT_ADVERT)) {
 			LOG_INF("Sending deferred initial advertisement");
-			server_role->callbacks->sendSelfAdvertisement(500, false);
+			server_role->callbacks->sendSelfAdvertisement(500, true);
 			if (server_role->callbacks_b) {
-				server_role->callbacks_b->sendSelfAdvertisement(500, false);
+				server_role->callbacks_b->sendSelfAdvertisement(500, true);
 			}
 		}
+
+		if (server_role && (events & MESH_EVENT_UI_ACTION)) {
+			const atomic_val_t actions = atomic_set(&pending_ui_actions, 0);
+			char reply[64];
+
+			if (actions & UI_ACTION_FLOOD_ADVERT) {
+				server_role->callbacks->sendSelfAdvertisement(500, true);
+			}
+			if (actions & UI_ACTION_ZEROHOP_ADVERT) {
+				server_role->callbacks->sendSelfAdvertisement(500, false);
+			}
+			if (actions & UI_ACTION_DFU) {
+				char dfu[] = "start dfu";
+
+				server_role->handle_command(dfu, reply);
+			}
+#if ZEPHCORE_HAS_GPS
+			char gps_on[] = "gps on";
+			char gps_off[] = "gps off";
+
+			if (actions & UI_ACTION_GPS_ON) {
+				server_role->handle_command(gps_on, reply);
+			}
+			if (actions & UI_ACTION_GPS_OFF) {
+				server_role->handle_command(gps_off, reply);
+			}
+#endif
+		}
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
+		if (events & MESH_EVENT_BRIDGE_UI) {
+			char reply[64];
+			const bool enabled = atomic_get(&pending_bridge_enabled) != 0;
+			repeater_bridge_handle_command(enabled ? "bridge on" : "bridge off",
+					       reply, sizeof(reply));
+			refresh_bridge_ui();
+		}
+#endif
 
 		/* Packet processing — only on radio/CLI/TX events */
 		if (server_role &&
@@ -610,6 +791,13 @@ static void server_event_loop(void)
 				server_role->mesh_b->maintenanceLoop();
 			}
 		}
+
+		/* Low-battery auto-shutdown.  Self-throttled to one battery reading
+		 * per 30 s and three low readings in a row, so calling it here is
+		 * free; the maintenance backstop wakes us often enough either way. */
+		if (power_policy) {
+			power_policy->tick();
+		}
 #endif
 
 		/* A maintenance deadline came due — run the time-based work too. */
@@ -621,12 +809,16 @@ static void server_event_loop(void)
 			if (server_role) {
 				server_role->loop();
 			}
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
+			refresh_bridge_ui();
+#endif
 #endif
 
 #if ZEPHCORE_HAS_UI
 			ui_set_clock(rtc_clock.getCurrentTime());
 			/* Display offset only; the epoch above stays UTC. */
 			if (server_role) {
+				ui_set_timezone_offset_minutes(tz_offset_minutes(server_role->prefs->tz_offset));
 				ui_set_tz(tz_offset_minutes(server_role->prefs->tz_offset));
 			}
 
@@ -728,11 +920,17 @@ int server_main(const ServerRole &role)
 
 	/* GPS callbacks only.  Duty interval and repeater mode are applied by
 	 * apply_boot_prefs() after loadPrefs() below. */
+#if ZEPHCORE_HAS_GPS
 	if (gps_is_available()) {
 		gps_set_fix_callback(gps_fix_callback);
 		gps_set_event_callback(gps_event_callback);
 		gps_set_clock_source(rtc_now);
 	}
+#endif
+
+	/* Charge/heartbeat work starts inside ui_init(). */
+	ui_set_battery_provider(get_battery_mv, []() { return zephyr_board.getBattPercent(); });
+	ui_set_power_source_provider([]() { return zephyr_board.isExternalPowered(); });
 
 	/* Initialize UI (display + buttons).  Shows splash screen, then auto-
 	 * transitions to STATUS page.  Display sleeps after auto-off timeout;
@@ -749,6 +947,14 @@ int server_main(const ServerRole &role)
 
 #ifdef ZEPHCORE_LORA
 	server_role = &role;
+
+	/* Low-battery auto-shutdown policy; reads prefs by reference, so it sees
+	 * the values loadPrefs() brings in below.  Bound here rather than
+	 * constructed: the object lives at file scope (see below) so the link
+	 * needs no thread-safe-init guards. */
+	policy.begin(zephyr_board, *role.prefs,
+		     {power_notify_shutdown, nullptr, nullptr, power_prefs_dirty, power_shutdown_busy});
+	power_policy = &policy;
 
 	/* Initialize mesh event object BEFORE begin() — radio callbacks post events */
 	k_event_init(&mesh_events);
@@ -790,10 +996,14 @@ int server_main(const ServerRole &role)
 	/* Load persisted prefs and bind the radio to _prefs BEFORE begin() — the
 	 * radio reads freq/bw/sf/cr through this pointer during Mesh::begin() →
 	 * Dispatcher::begin() → Radio::begin().  Without this, the radio would
-	 * configure on NodePrefs defaults (869.618 MHz) regardless of saved
+	 * configure on NodePrefs defaults regardless of saved
 	 * settings: CLI readback looked correct but the hardware stayed on EU.
 	 * Every role binds this way; begin() refuses to start without it. */
 	data_store.loadPrefs(*role.prefs);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	mc_display_set_auto_off_ms(role.prefs->bl_timeout_ms);
+#endif
+	ui_set_timezone_offset_minutes(tz_offset_minutes(role.prefs->tz_offset));
 	lora_radio.setPrefs(role.prefs);
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_FORWARDER)
 	/* Side b: prefs_b.json over a copy of side a, so a missing file (first
@@ -815,6 +1025,9 @@ int server_main(const ServerRole &role)
 
 	/* Start mesh with data store - loads ACL, regions */
 	role.begin(&data_store);
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
+	refresh_bridge_ui();
+#endif
 
 	/* Generate default node name from hardware device ID if not set.  The
 	 * role's bare prefix (its constructor default) counts as unset, and so
@@ -861,7 +1074,6 @@ int server_main(const ServerRole &role)
 	/* Feed initial UI state from loaded prefs */
 	ui_set_node_name(prefs->node_name);
 	refresh_ui_radio_state();
-	ui_set_battery_provider(get_battery_mv, []() { return zephyr_board.getBattPercent(); });
 	ui_set_battery(zephyr_board.getBattMilliVolts(), zephyr_board.getBattPercent());
 	ui_set_gps_available(gps_is_available());
 
@@ -906,4 +1118,23 @@ int server_main(const ServerRole &role)
 #endif
 
 	return 0;
+}
+
+/* UI hooks the shared button UI asks behind the companion API: a server
+ * role has no nav points and no SOS to cancel. main_companion.cpp carries
+ * the real ones. */
+extern "C" bool companion_sos_cancel_available(void)
+{
+	return false;
+}
+
+extern "C" bool companion_home_get_point(double *lat, double *lon, bool *saved,
+					const char **name, int *index)
+{
+	*lat = 0;
+	*lon = 0;
+	*saved = false;
+	*name = "";
+	*index = 0;
+	return false;
 }
