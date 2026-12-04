@@ -10,6 +10,11 @@
 #include <zephyr/sys/util.h>
 #include <helpers/BatteryAlertDefaults.h>
 #include <helpers/CompanionCLIHelp.h>
+#include <helpers/pm_sleep_guard.h>
+
+/* GPS lines follow the commands' own gate: a GNSS receiver in the
+ * devicetree and GPS not switched off for the build. */
+#define LOCAL_HELP_HAS_GPS COMPANION_HAS_GPS
 
 enum class LocalCLIHelpRole {
 	Companion,
@@ -50,7 +55,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		"findme\r\n"
 #endif
-#if !defined(CONFIG_ZEPHCORE_NO_GPS)
+#if LOCAL_HELP_HAS_GPS
 		"gps [on|off|once|sync|fix|fix_stats|setloc|advert]\r\n"
 		"gps period [<time>]\r\ngps firstfix [<time>]\r\n"
 #ifdef CONFIG_ZEPHCORE_GPS_GUARD
@@ -114,7 +119,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set geo.center (set geo.center [43.241117,76.927301])\r\n"
 		"get/set geo.radius (meters 50..50000)\r\n"
 #endif
-#if !defined(CONFIG_ZEPHCORE_NO_GPS)
+#if LOCAL_HELP_HAS_GPS
 		"get/set gps duty\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
@@ -131,7 +136,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set owner.info\r\n"
 		"get/set path.hash.mode\r\nget/set prv.key\r\nget/set radio\r\n"
 		"get/set radio.fem.rxgain\r\nget/set radio.rxgain\r\n"
-#if !defined(CONFIG_ZEPHCORE_NO_GPS)
+#if LOCAL_HELP_HAS_GPS
 		"get/set tracking.group\r\nget/set tracking.group.key\r\n"
 		"get/set tracking.interval\r\nget/set tracking.private\r\n"
 #endif
@@ -181,7 +186,9 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"leds [on|off]\r\n"
 		"password <value>\r\n"
 		"power\r\n"
+#if ZC_PM_LIGHT_SLEEP
 		"powersaving [on|off]\r\n"
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 		"bridge [on|off|ping|logs|keygen] (keygen: local)\r\n"
 		"bridge unpair (bond reset after disconnect)\r\n"
@@ -295,7 +302,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set flood.max.advert\r\n"
 		"get/set flood.max.unscoped\r\n"
 		"get/set freq\r\n"
-#if !defined(CONFIG_ZEPHCORE_NO_GPS)
+#if LOCAL_HELP_HAS_GPS
 		"get/set gps duty\r\n"
 		"get/set gps standby\r\n"
 #endif
@@ -372,7 +379,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"clock\r\nclock sync\r\n"
 		CLI_BL_SWITCH_HELP
 #if !defined(CONFIG_BOARD_RPI_PICO)
-#if !defined(CONFIG_ZEPHCORE_NO_GPS)
+#if LOCAL_HELP_HAS_GPS
 		"gps [on|off|once|sync|fix|fix_stats|setloc|advert]\r\n"
 		"gps period [<time>]\r\ngps firstfix [<time>]\r\n"
 #ifdef CONFIG_ZEPHCORE_GPS_GUARD
@@ -383,7 +390,10 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 #endif
 		"leds [on|off]\r\n"
-		"password <value>\r\npower\r\npowersaving [on|off]\r\n"
+		"password <value>\r\npower\r\n"
+#if ZC_PM_LIGHT_SLEEP
+		"powersaving [on|off]\r\n"
+#endif
 		"region [def|get|put|remove|list|load|save]\r\n"
 		"region [allowf|denyf|home|default]\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
@@ -397,7 +407,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get cad\r\n"
 		"get dc.restarts\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
-#if !defined(CONFIG_ZEPHCORE_NO_GPS)
+#if LOCAL_HELP_HAS_GPS
 		"get gps diag\r\n"
 #endif
 #endif
@@ -423,7 +433,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set flood.max.advert\r\nget/set flood.max.unscoped\r\n"
 		"get/set freq\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
-#if !defined(CONFIG_ZEPHCORE_NO_GPS)
+#if LOCAL_HELP_HAS_GPS
 		"get/set gps duty\r\n"
 #endif
 #endif

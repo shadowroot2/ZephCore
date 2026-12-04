@@ -84,7 +84,7 @@ help
 │  └─ get/set tz.offset (при дисплее)
 ├─ power
 │  ├─ power
-│  ├─ powersaving [on|off] (при поддержке)
+│  ├─ powersaving [on|off] (при ESP32 light sleep)
 │  ├─ get pwrmgt.support
 │  ├─ get pwrmgt.source (при поддержке)
 │  ├─ get pwrmgt.bootreason

@@ -235,7 +235,7 @@ help
 │  └─ get/set tz.offset (при дисплее)
 ├─ power
 │  ├─ power
-│  ├─ powersaving [on|off] (при поддержке)
+│  ├─ powersaving [on|off] (при ESP32 light sleep)
 │  ├─ get pwrmgt.support
 │  ├─ get pwrmgt.source (при поддержке)
 │  ├─ get pwrmgt.bootreason
@@ -310,9 +310,10 @@ help
 - LED-команды — при соответствующих светодиодах; `ui` скрыта без LED и дисплея.
   `display.rotate` требует поддержки поворота панели; `bl [on|off]` и
   `bl.timeout` — отдельной подсветки (`disp_pwr_enable` в devicetree).
-- DFU, powersaving и запросы источника питания/напряжения при загрузке —
-  по Kconfig-возможностям платформы. `shutdown y` — при `CONFIG_POWEROFF`.
-- `get pm` — при ESP32 light sleep; `get mem`, `get pwr`, `get loop.wakes` —
+- DFU и запросы источника питания/напряжения при загрузке — по
+  Kconfig-возможностям платформы. `shutdown y` — при `CONFIG_POWEROFF`.
+- `powersaving` и `get pm` — при ESP32 light sleep; на nRF и остальных
+  платах команды `powersaving` нет; `get mem`, `get pwr`, `get loop.wakes` —
   при соответствующих диагностических опциях.
 - `log` — при `CONFIG_LOG`. Файла журнала у репиттера нет, поэтому `log erase`
   и выгрузка `log` в help отсутствуют.

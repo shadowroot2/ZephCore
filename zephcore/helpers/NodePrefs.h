@@ -24,6 +24,24 @@
 /* GEO_RADIUS_M_* bounds and the geofence defaults (ADR 0011). */
 #include "GeoFence.h"
 
+/* Mesh time sync is on by default where no GPS sets the clock: GPS switched
+ * off for the build, or no GNSS receiver in the devicetree (the capability
+ * ZEPHCORE_HAS_GPS tests). Host tests build no devicetree: off. */
+#if defined(CONFIG_ZEPHCORE_NO_GPS)
+#define MESHTIMESYNC_DEFAULT 1
+#elif defined(__ZEPHYR__)
+#include <zephyr/devicetree.h>
+#if DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
+	DT_HAS_COMPAT_STATUS_OKAY(quectel_lc76g) || \
+	DT_HAS_COMPAT_STATUS_OKAY(luatos_air530z)
+#define MESHTIMESYNC_DEFAULT 0
+#else
+#define MESHTIMESYNC_DEFAULT 1
+#endif
+#else
+#define MESHTIMESYNC_DEFAULT 0
+#endif
+
 /* ── Accepted radio parameter ranges ──
  * One definition for everything that accepts or validates a radio preset
  * (CLIs, the companion protocol, the load-time checks): a setter must never
@@ -184,7 +202,7 @@ struct NodePrefs {
 	 * their offsets in both legacy layouts; do not reuse. */
 	uint8_t _reserved_apc_enabled;
 	uint8_t _reserved_apc_margin;
-	uint8_t meshtimesync;           // 1 = mesh time-sync clock correction on (default off)
+	uint8_t meshtimesync;           // 1 = mesh time-sync clock correction on (MESHTIMESYNC_DEFAULT)
 	uint8_t cad_auto;               // 1 = adaptive-CAD staircase acts on probe stats (default ON)
 	int8_t cad_offset;              // operating detPeak offset from family base (CAD_OFFSET_MIN..MAX, -8..+12)
 	uint8_t probe_interval;         // seconds between periodic radio measurements:
@@ -392,9 +410,13 @@ static inline uint8_t saneEnum(uint8_t v, uint8_t max) { return (v <= max) ? v :
  * 3300 without auto_shutdown_set is migrated (auto_shutdown_upgrade). */
 #define AUTO_SHUTDOWN_OLD_DEFAULT_MV 3300
 /* On for the companion; the server roles (repeater, room server) start with
- * it off and the owner turns it on with `set autoshutdown`. */
+ * the board's server default, 0 (off) unless its board.conf sets one, and the
+ * owner changes it with `set autoshutdown`. */
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && defined(CONFIG_ZEPHCORE_ROLE_COMPANION)
 #define AUTO_SHUTDOWN_DEFAULT_MV CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
+#elif defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
+	defined(CONFIG_ZEPHCORE_SERVER_AUTO_SHUTDOWN_MILLIVOLTS)
+#define AUTO_SHUTDOWN_DEFAULT_MV CONFIG_ZEPHCORE_SERVER_AUTO_SHUTDOWN_MILLIVOLTS
 #else
 #define AUTO_SHUTDOWN_DEFAULT_MV 0
 #endif
@@ -499,7 +521,7 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	 * simply the field's own default. */
 	p->client_repeat       = saneBool<uint8_t>(p->client_repeat, 0);
 	p->manual_add_contacts = saneBool<uint8_t>(p->manual_add_contacts, 0);
-	p->multi_acks          = saneBool<uint8_t>(p->multi_acks, 0);
+	p->multi_acks          = saneBool<uint8_t>(p->multi_acks, 1);
 	p->buzzer_quiet        = saneEnum(p->buzzer_quiet, 3);
 	p->gps_enabled         = saneBool<uint8_t>(p->gps_enabled, 0);
 	p->gps_enabled_set     = saneBool<uint8_t>(p->gps_enabled_set, 0);
@@ -512,7 +534,7 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->leds_radio_mode     = saneEnum(p->leds_radio_mode, LEDS_RADIO_MAX);
 	p->leds_hb_mode        = saneEnum(p->leds_hb_mode, LEDS_HB_MAX);
 	p->led_brightness      = clampPref<uint8_t>(p->led_brightness, 0, 100);
-	p->meshtimesync        = saneBool<uint8_t>(p->meshtimesync, 0);
+	p->meshtimesync        = saneBool<uint8_t>(p->meshtimesync, MESHTIMESYNC_DEFAULT);
 	/* Fallback must be the initNodePrefs() default (ON).  It was 0, so a byte
 	 * that was neither 0 nor 1 silently switched adaptive CAD off instead of
 	 * restoring the default — left over from when the default was dry-run. */
@@ -638,7 +660,8 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->tx_delay_factor = 0.5f;
 	prefs->direct_tx_delay_factor = 0.3f;
 	prefs->allow_read_only = 0;
-	prefs->multi_acks = 0;
+	prefs->multi_acks = 1;            // extra ACK transmit on
+	prefs->meshtimesync = MESHTIMESYNC_DEFAULT;
 	prefs->flood_max = 64;            // max hops for flood packets (0 = blocking all!)
 	prefs->flood_max_unscoped = 64;  // un-scoped flood hop limit (defaults to flood_max)
 	prefs->flood_max_advert = 8;     // ADVERT flood hop limit (upstream default)

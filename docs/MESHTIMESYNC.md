@@ -11,7 +11,9 @@ ignored by every node that already knows it. On the live mesh today, almost
 half of all repeaters are more than an hour off; this feature fixes that
 class of problem automatically.
 
-Default is **OFF**. Nothing changes unless you enable it.
+Default is **ON** on a node without GPS (no GNSS receiver in its devicetree, or a
+`no_gps` build) and **OFF** on a node with one. Only a new node takes the default; a
+saved setting is kept.
 
 ## How to switch it on
 

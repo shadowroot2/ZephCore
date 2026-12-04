@@ -544,12 +544,6 @@ config ZEPHCORE_CLI_PWRMGT
 	help
 	  The board adapter implements power-source and boot-voltage queries.
 
-config ZEPHCORE_CLI_POWERSAVING
-	bool
-	default y if SOC_FAMILY_NORDIC_NRF || (PM && SOC_FAMILY_ESPRESSIF_ESP32)
-	help
-	  The server loop implements the runtime powersaving preference.
-
 config ZEPHCORE_BLE_DFU
 	bool "Buttonless BLE DFU (legacy Nordic/Adafruit OTA jump)"
 	depends on SOC_SERIES_NRF52
@@ -1483,6 +1477,15 @@ config ZEPHCORE_UI_TIMEZONE_OFFSET_MINUTES
 	range -1439 1439
 	help
 	  Applied only while rendering local UI clocks. Protocol timestamps stay UTC.
+
+config ZEPHCORE_SERVER_AUTO_SHUTDOWN_MILLIVOLTS
+	int "Low-battery auto-shutdown default on the server roles (mV, 0 = off)"
+	default 0
+	help
+	  Threshold a new repeater, room server or observer starts with. 0 keeps
+	  it off until `set autoshutdown`. Takes effect only where
+	  ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS is above 0. A board sets it in its
+	  board.conf.
 
 config ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
 	int "Low-battery auto-shutdown threshold (mV, 0 = disabled)"

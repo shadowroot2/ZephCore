@@ -168,7 +168,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 	REMOTE_HELP_STRING(power,
 		"power\n"
-#if defined(CONFIG_ZEPHCORE_CLI_POWERSAVING)
+#if ZC_PM_LIGHT_SLEEP
 		"powersaving [on|off]\n"
 #endif
 		"get pwrmgt.support\n"

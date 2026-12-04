@@ -691,12 +691,10 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		} else {
 			strcpy(reply, "Error, invalid policy");
 		}
-	} else if (memcmp(command, "powersaving on", 14) == 0) {
-		/* Upstream's replies.  ESP32 light-sleep builds: allowed again
-		 * once the console window closes (upstream ESP32 waits 2 min
-		 * from boot).  nRF always idles in System ON, which is what
-		 * upstream's nRF branch turns on, so it is simply stored. */
 #if ZC_PM_LIGHT_SLEEP
+	} else if (memcmp(command, "powersaving on", 14) == 0) {
+		/* Upstream's replies.  Light sleep is allowed again once the
+		 * console window closes (upstream ESP32 waits 2 min from boot). */
 		_prefs->powersaving_enabled = 1;
 		savePrefs();
 		zc_pm_set_powersaving(true);
@@ -707,13 +705,6 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		} else {
 			strcpy(reply, "on - Immediate effect");
 		}
-#elif defined(CONFIG_SOC_FAMILY_NORDIC_NRF)
-		_prefs->powersaving_enabled = 1;
-		savePrefs();
-		strcpy(reply, "on - Immediate effect");
-#else
-		strcpy(reply, "Board not supported");
-#endif
 	} else if (memcmp(command, "powersaving off", 15) == 0) {
 		_prefs->powersaving_enabled = 0;
 		savePrefs();
@@ -721,6 +712,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		strcpy(reply, "off");
 	} else if (memcmp(command, "powersaving", 11) == 0) {
 		strcpy(reply, _prefs->powersaving_enabled ? "on" : "off");
+#endif
 	} else if (memcmp(command, "log start", 9) == 0) {
 		_callbacks->setLoggingOn(true);
 		strcpy(reply, "   logging on");

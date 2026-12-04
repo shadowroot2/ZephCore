@@ -98,6 +98,25 @@ LoRa transmits. The red LED gives three short flashes below 20 % battery and, on
 for the charge level; a full cell is solid green. Before, red was the heartbeat, and the green LED showed
 the charge on repeaters and unread messages on companions.
 
+## `powersaving` only where it does something
+
+`powersaving` is built only on ESP32 boards with light sleep. On nRF52/nRF54L boards it only stored a
+setting the chip ignores (they always sleep between events), so the command and its help line are
+gone there, as on every other board without light sleep. The stored setting in `prefs.json` is kept.
+
+## No GPS lines in the USB help of a board without GPS
+
+On a board with no GPS receiver (such as a plain XIAO nRF52840) the USB help no longer lists
+`get/set gps duty`, `get/set gps standby`, `get gps diag`, the `gps` commands and the tracking settings;
+those commands were never built there. The LoRa and app help already followed the hardware.
+
+## New defaults: `multi.acks 1`, mesh time sync on without GPS, XIAO auto-shutdown
+
+A new node sends the extra ACK (`multi.acks 1`) on every role. A node without GPS (no receiver on the
+board, or a `nogps` build) starts with `meshtimesync on`, so its clock follows the mesh; a node with GPS
+keeps it off. A new XIAO nRF52840 repeater or room server powers off below 2800 mV (`autoshutdown`
+on; the companion keeps 3200 mV). Settings already saved in `prefs.json` are not changed.
+
 ## Remote CLI of repeaters and room servers
 
 `get/set autoshutdown` and `set repeat on|off` (the off-grid switch, on boards that have it) now run from a remote
