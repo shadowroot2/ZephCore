@@ -76,7 +76,7 @@ time <correct epoch>
 (or `clock sync` from the app). It slews the clock back at 1/12 of real time
 instead of stepping it, so nothing is locked out on the way, and arms the
 7-day protection like any manual set. A time before the firmware's build day
-is still refused; `clkreboot` is the only command that steps the clock back.
+is still refused.
 
 For the design details (consensus algorithm, security model, why the limits
 are what they are), see [ARCHITECTURE.md](ARCHITECTURE.md) section 4.9.

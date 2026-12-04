@@ -25,8 +25,14 @@ public:
 
 TEST(pjson_companion_roundtrip, "UNIT-PJSON-001", "Companion prefs survive prefs.json field for field") {
     NodePrefs p = sample();
+    p.geo_lat_e7 = 475000000; p.geo_lon_e7 = -192500000;
+    p.geo_saved = 1; p.geo_radius_m = 1500; p.geo_on = 1;
+    p.geo_last_in_utc = 1166803462; p.geo_last_out_utc = 1166803803;
     MemStream s;
     CHECK(companionPrefsToJson(p, s));
+    // The geo point is signed: a west/south coordinate must not serialize wrapped.
+    CHECK(s.data.find("-192500000") != std::string::npos);
+    CHECK(s.data.find("4102467296") == std::string::npos);
     NodePrefs q = defaults();
     CHECK(companionPrefsFromJson(q, s));
     // Every field of the binary layout, as a legacy file migrated to JSON.
@@ -37,6 +43,9 @@ TEST(pjson_companion_roundtrip, "UNIT-PJSON-001", "Companion prefs survive prefs
     CHECK(q.gps_first_fix == 1800);
     CHECK(std::strcmp(q.ble_name, "My Radio") == 0);
     CHECK(q.cad_ceiling == 42);
+    CHECK(q.geo_lat_e7 == 475000000 && q.geo_lon_e7 == -192500000);
+    CHECK(q.geo_saved == 1 && q.geo_radius_m == 1500 && q.geo_on == 1);
+    CHECK(q.geo_last_in_utc == 1166803462 && q.geo_last_out_utc == 1166803803);
 }
 
 TEST(pjson_server_roundtrip, "UNIT-PJSON-002", "Server prefs survive prefs.json field for field") {
@@ -54,6 +63,56 @@ TEST(pjson_server_roundtrip, "UNIT-PJSON-002", "Server prefs survive prefs.json 
     MemStream bad("{zc:{cad_ceil:200}}");
     NodePrefs r = defaults();
     CHECK(serverPrefsFromJson(r, bad) && r.cad_ceiling == CAD_CEILING_DEFAULT_S);
+    // Low-battery auto-shutdown is a server setting too, not companion-only.
+    CHECK(q.auto_shutdown_mv == 3300);
+}
+
+TEST(pjson_backlight, "UNIT-PJSON-016", "Backlight off preserves its timeout across reloads") {
+	NodePrefs p = defaults();
+	p.bl_timeout_ms = 5000;
+	CHECK(setBacklightEnabled(p, true) == 5000);
+	CHECK(setBacklightEnabled(p, false) == 0);
+	CHECK(setBacklightEnabled(p, false) == 0);
+	CHECK(p.bl_window_ms == 5000);
+
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.bl_timeout_ms == 0 && repeater.bl_timeout_ms == 0);
+	CHECK(setBacklightEnabled(client, true) == 5000);
+	CHECK(setBacklightEnabled(repeater, true) == 5000);
+
+	NodePrefs w = defaults();
+	w.bl_timeout_ms = 5000;
+	CHECK(backlightWindowMs(w) == 5000);
+	setBacklightEnabled(w, false);
+	CHECK(backlightWindowMs(w) == 5000);
+	w.bl_window_ms = 0;
+	CHECK(backlightWindowMs(w) == 10000);
+
+	MemStream missing_window("{zc:{bl_timeout:0,bl_window:0}}");
+	CHECK(companionPrefsFromJson(client, missing_window));
+	CHECK(setBacklightEnabled(client, true) == 10000);
+}
+
+TEST(pjson_fall_default, "UNIT-PJSON-017", "Fall detection defaults off, a saved fall_en is kept") {
+	NodePrefs p = defaults();
+	CHECK(p.fall_enabled == 0);
+
+	MemStream missing("{zc:{}}");
+	CHECK(companionPrefsFromJson(p, missing));
+	CHECK(p.fall_enabled == 0);
+
+	MemStream on("{zc:{fall_en:1}}");
+	CHECK(companionPrefsFromJson(p, on));
+	CHECK(p.fall_enabled == 1);
+
+	p.fall_enabled = 7;
+	sanitizeNodePrefs(&p);
+	CHECK(p.fall_enabled == 0);
 }
 
 TEST(pjson_upstream_file, "UNIT-PJSON-003", "A companion prefs.json as upstream v1.17 writes it loads") {
@@ -79,6 +138,23 @@ TEST(pjson_upstream_file, "UNIT-PJSON-003", "A companion prefs.json as upstream 
     CHECK(q.cad_auto == d.cad_auto && q.probe_interval == d.probe_interval && q.wake_on_msg == d.wake_on_msg);
     CHECK(q.cad_ceiling == 15);
     CHECK(q.twin_guard == 1);
+}
+
+TEST(pjson_legacy_geo_wrap, "UNIT-PJSON-013",
+     "A legacy uint32-wrapped geo point reads back signed and junk saturates") {
+    // The pre-int32 firmware stored southern/western points wrapped; the
+    // value must narrow to the same bits on every host width (strtol
+    // saturates on 32-bit targets, so the reader takes 64-bit strides).
+    MemStream s("{zc:{geo_lat_e7:475000000,geo_lon_e7:4102467296}}");
+    NodePrefs q = defaults();
+    CHECK(companionPrefsFromJson(q, s));
+    CHECK(q.geo_lat_e7 == 475000000 && q.geo_lon_e7 == -192500000);
+    // Overflow past uint32 saturates to the clamp — it must not truncate
+    // into another plausible coordinate.
+    MemStream s2("{zc:{geo_lat_e7:5000000000}}");
+    NodePrefs q2 = defaults();
+    CHECK(companionPrefsFromJson(q2, s2));
+    CHECK(q2.geo_lat_e7 == 900000000);
 }
 
 TEST(pjson_parse_errors, "UNIT-PJSON-004", "A broken prefs.json leaves prefs untouched, an empty object changes nothing") {
@@ -185,4 +261,103 @@ TEST(pjson_tz_fraction, "UNIT-PJSON-009", "A quarter-hour timezone survives pref
     q = defaults();
     CHECK(companionPrefsFromJson(q, u));
     CHECK(q.tz_offset == 5.5f);
+}
+
+TEST(pjson_shadow_tz_migration, "UNIT-PJSON-010", "ShadoW minute timezones migrate once to float hours without losing custom prefs") {
+    struct Legacy { const char *text; float hours; int minutes; };
+    const Legacy files[] = {
+        {"{comp:{tz_offset:0},zc:{tz_min:300,track_int:17,track_group:\"#walk\",fall_sens:4}}", 5.0f, 300},
+        {"{comp:{tz_offset:5},zc:{tz_min:345}}", 5.75f, 345},
+        {"{comp:{tz_offset:-3},zc:{tz_min:-210}}", -3.5f, -210},
+        {"{comp:{tz_offset:5},zc:{tz_min:0}}", 0.0f, 0},
+        {"{comp:{tz_offset:0}}", 0.0f, 0},
+        {"{comp:{tz_offset:-9.5},zc:{tz_min:32767}}", -9.5f, -570},
+    };
+    for (const auto &file : files) {
+        NodePrefs p = defaults();
+        MemStream old(file.text);
+        CHECK(companionPrefsFromJson(p, old));
+        CHECK(p.tz_offset == file.hours);
+        CHECK(p.ui_timezone_offset_minutes == file.minutes);
+        MemStream saved;
+        CHECK(companionPrefsToJson(p, saved));
+        CHECK(saved.data.find("tz_min") == std::string::npos);
+        NodePrefs q = defaults();
+        CHECK(companionPrefsFromJson(q, saved));
+        CHECK(q.tz_offset == file.hours);
+        CHECK(q.ui_timezone_offset_minutes == file.minutes);
+        CHECK(q.tracking_interval_minutes == p.tracking_interval_minutes);
+        CHECK(std::strcmp(q.tracking_group_name, p.tracking_group_name) == 0);
+        CHECK(q.fall_sensitivity == p.fall_sensitivity);
+    }
+    NodePrefs p = defaults();
+    MemStream custom(files[0].text);
+    CHECK(companionPrefsFromJson(p, custom));
+    CHECK(p.tracking_interval_minutes == 17);
+    CHECK(std::strcmp(p.tracking_group_name, "#walk") == 0);
+    CHECK(p.fall_sensitivity == 4);
+}
+
+TEST(pjson_geo_radius_guard, "UNIT-PJSON-011", "geo.radius 0 on flash means unset and out-of-range clamps") {
+    NodePrefs p = defaults();
+    CHECK(p.geo_radius_m == 3000);
+    p.geo_radius_m = 0;
+    sanitizeNodePrefs(&p);
+    CHECK(p.geo_radius_m == 3000);
+    p.geo_radius_m = 10;
+    sanitizeNodePrefs(&p);
+    CHECK(p.geo_radius_m == 50);
+    p.geo_radius_m = 60000;
+    sanitizeNodePrefs(&p);
+    CHECK(p.geo_radius_m == 50000);
+}
+
+TEST(pjson_interval_clamp, "UNIT-PJSON-014",
+     "Interval clamps land on the documented minimum, not the default") {
+    NodePrefs p = defaults();
+    p.tracking_interval_minutes = 3;
+    p.nav_telemetry_interval_min = 1;
+    sanitizeNodePrefs(&p);
+    CHECK(p.tracking_interval_minutes == 5);
+    CHECK(p.nav_telemetry_interval_min == 5);
+}
+
+TEST(pjson_geo_defaults, "UNIT-PJSON-012", "initNodePrefs puts the Almaty default point in home slots and geo") {
+    NodePrefs p = defaults();
+    CHECK(p.home_lat[0] == 43.241117 && p.home_lon[0] == 76.927301);
+    CHECK(p.geo_lat_e7 == 432411170 && p.geo_lon_e7 == 769273010);
+    CHECK(p.geo_saved == 0 && p.geo_radius_m == 3000 && p.geo_on == 0);
+    CHECK(p.geo_last_in_utc == 0 && p.geo_last_out_utc == 0);
+}
+
+TEST(pjson_quick_reply, "UNIT-PJSON-015",
+     "Quick-reply presets fill the slots and qr0..qr6 round trip in prefs.json") {
+    NodePrefs p = defaults();
+    static const char *presets[7] = {
+        "✅ Да", "❌ Нет", "👍 Хорошо", "📥 Принял", "🚶 В пути",
+        "📍 На месте", "👋 Привет",
+    };
+    for (int i = 0; i < 7; i++) {
+        CHECK(std::strcmp(p.quick_reply[i], presets[i]) == 0);
+    }
+    /* A slot is 30 Cyrillic characters: 60 bytes of text and the NUL. */
+    CHECK(sizeof(p.quick_reply[0]) == 61);
+    char full[61];
+    char *w = full;
+    for (int i = 0; i < 30; i++) { memcpy(w, "ю", 2); w += 2; }
+    *w = '\0';
+    strcpy(p.quick_reply[0], full);
+    /* An empty slot is legal and just shows nothing to send. */
+    p.quick_reply[6][0] = '\0';
+    MemStream s;
+    CHECK(companionPrefsToJson(p, s));
+    NodePrefs q = defaults();
+    CHECK(companionPrefsFromJson(q, s));
+    CHECK(std::strcmp(q.quick_reply[0], full) == 0);
+    CHECK(std::strcmp(q.quick_reply[3], "📥 Принял") == 0);
+    CHECK(q.quick_reply[6][0] == '\0');
+    /* sanitizeNodePrefs NUL-terminates every slot it is handed. */
+    memset(q.quick_reply[2], 'x', sizeof(q.quick_reply[2]));
+    sanitizeNodePrefs(&q);
+    CHECK(q.quick_reply[2][sizeof(q.quick_reply[2]) - 1] == '\0');
 }

@@ -1,0 +1,319 @@
+## Repeater
+
+Команды работы с приёмником GPS отображаются в help только при наличии GNSS в конфигурации платы. `gps advert` и ручные координаты доступны без GNSS. В сборке без GPS (`nogps`) приёмникозависимые команды уходят, а `gps advert`, `gps setloc` и `get/set lat|lon` остаются.
+
+### Remote CLI
+
+```text
+help
+├─ id
+│  ├─ get role
+│  ├─ get/set name
+│  ├─ get/set owner.info
+│  ├─ get public.key
+│  └─ set prv.key
+├─ access
+│  ├─ password <value>
+│  ├─ get/set guest.password
+│  └─ setperm <permissions> <pubkey>
+├─ rf
+│  ├─ get freq
+│  ├─ get freqerr (LR2021)
+│  ├─ get/set radio
+│  ├─ get/set tx
+│  ├─ get/set af
+│  ├─ get/set path.hash.mode
+│  ├─ get/set dutycycle
+│  ├─ get/set int.thresh
+│  ├─ get/set radio.rxgain (кроме SX127x)
+│  ├─ get/set extra.sf (LR2021)
+│  ├─ get/set radio.fem.rxgain (при lna-bypass-gpios)
+│  ├─ get/set rxduty (кроме SX127x)
+│  └─ tempradio <freq> <bw> <sf> <cr> <minutes>
+├─ region
+│  ├─ region
+│  ├─ region [def|get|put|remove|list|load|save]
+│  └─ region [allowf|denyf|home|default]
+├─ cad (кроме SX127x)
+│  ├─ get cad
+│  ├─ get cad.stats
+│  ├─ get txdelay
+│  ├─ set cad.reset
+│  ├─ get cad.auto
+│  ├─ get cad.offset
+│  ├─ get probe.interval
+│  ├─ get cad.busycap
+│  └─ set cad.auto|offset|busycap|probe.interval
+├─ lbt
+│  ├─ get lbt.stats
+│  └─ get/set cad.ceiling
+├─ mesh
+│  ├─ advert
+│  ├─ advert.zerohop
+│  ├─ get/set repeat
+│  ├─ get/set advert.interval
+│  ├─ get/set loop.detect
+│  ├─ get/set meshtimesync
+│  ├─ get/set multi.acks
+│  └─ get/set twin.guard
+├─ flood
+│  ├─ get/set flood.advert.interval
+│  ├─ get/set flood.max
+│  ├─ get/set flood.max.advert
+│  └─ get/set flood.max.unscoped
+├─ find
+│  ├─ discover.neighbors
+│  ├─ neighbors
+│  └─ neighbor.remove <pubkey>
+├─ gps
+│  ├─ gps [on|off|once|sync|fix|fix_stats|period|firstfix|setloc|advert] (при GNSS)
+│  ├─ gps advert (без GNSS)
+│  ├─ get gps diag (при GNSS)
+│  ├─ get/set gps duty (при GNSS)
+│  ├─ get/set gps standby (при GNSS)
+│  ├─ get/set lat
+│  └─ get/set lon
+├─ ui (при светодиодах или дисплее)
+│  ├─ get/set leds (при светодиодах)
+│  ├─ get/set leds.brightness (при светодиодах)
+│  ├─ get/set leds.hb (при heartbeat LED)
+│  ├─ get/set leds.radio (при radio LED)
+│  ├─ get/set display.rotate (при поддержке поворота панели)
+│  ├─ get/set bl.timeout (сек, при подсветке; 0 = off)
+│  ├─ get/set input.rotate (при дисплее)
+│  └─ get/set tz.offset (при дисплее)
+├─ power
+│  ├─ power
+│  ├─ powersaving [on|off] (при поддержке)
+│  ├─ get pwrmgt.support
+│  ├─ get pwrmgt.source (при поддержке)
+│  ├─ get pwrmgt.bootreason
+│  └─ get pwrmgt.bootmv (при поддержке)
+├─ bat
+│  ├─ bat
+│  ├─ get/set adc.multiplier (при battery ADC)
+│  ├─ get/set battery.alert
+│  ├─ get/set battery.alert.interval
+│  ├─ get/set battery.alert.threshold
+│  ├─ get/set battery.stats
+│  └─ get/set messages.group
+├─ sensor (при GNSS)
+│  ├─ sensor get <key>
+│  ├─ sensor set <key> <value>
+│  └─ sensor list <start>
+├─ bridge (только repeater-bridge)
+│  ├─ bridge [on|off|ping|unpair|bonds]
+│  ├─ bridge logs [N|clear]
+│  ├─ get bridge.delay
+│  └─ get bridge.mac
+├─ bridge.cfg (только repeater-bridge)
+│  ├─ set bridge.key <32-hex>
+│  ├─ get/set bridge.peer
+│  ├─ get/set bridge.priority
+│  └─ get/set bridge.type
+├─ uplink (только Wi-Fi/MQTT uplink)
+│  ├─ get uplink.status
+│  ├─ get/set uplink.enable
+│  ├─ set uplink.wifi.psk
+│  ├─ get/set uplink.mqtt.host|port|tls|user|iata
+│  ├─ set uplink.mqtt.password
+│  └─ get/set uplink.wifi.ssid
+├─ stat
+│  ├─ stats-packets
+│  ├─ stats-radio
+│  ├─ stats-core
+│  ├─ stats-charge
+│  ├─ clear stats
+│  ├─ get pm (при ESP32 light sleep)
+│  ├─ get mem [<n>]
+│  ├─ get pwr [<n>]
+│  └─ get loop.wakes
+├─ log
+│  ├─ log start
+│  └─ log stop
+└─ sys
+   ├─ ver
+   ├─ board
+   ├─ uptime
+   ├─ clock
+   ├─ clock sync
+   ├─ time <epoch>
+   ├─ get dc.restarts (кроме SX127x)
+   ├─ get bootloader.ver
+   ├─ start dfu (при поддержке)
+   ├─ reboot
+   └─ shutdown y (при CONFIG_POWEROFF)
+```
+
+Команды батареи вынесены в отдельную группу `help bat`; настройки `flood.*` — в группу `help flood`. `leds [on|off]` и `bl [on|off]` работают удалённо, но в `help ui` не перечислены. При ESP-NOW `help bridge`
+показывает только `bridge [on|off|ping]`, чтение и настройку моста;
+`bridge logs`, `bridge bonds` и `bridge unpair` доступны только при BLE.
+Группа `log` показывается только при `CONFIG_LOG`; `log erase` не указан,
+поскольку файл журнала в репиттере не реализован.
+Группа `cad` и настройка `rxduty` скрыты на SX127x, где драйвер не имеет CAD
+и приёмного duty cycle.
+Группа `sensor` скрыта без GNSS: единственная настройка этого интерфейса — `gps`.
+
+`get prv.key`, `set freq`, `get acl` и `erase` остаются только в полном локальном USB help.
+
+- `ver` — выводит версию прошивки.
+- `board` — выводит модель платы.
+- `battery (mV, %, uptime, alert settings)` — выводит напряжение, процент заряда, uptime и настройки уведомлений; вводить battery.
+- `uptime` — выводит время работы после загрузки.
+- `advert` — отправляет объявление узла с распространением по сети.
+- `advert.zerohop` — отправляет объявление только ближайшим узлам, без ретрансляции.
+- `clock sync` — синхронизирует часы по метке времени отправителя команды; более раннее время принимается и применяется плавно: часы идут на 11/12 скорости, пока не сравняются (ADR 0013). Время раньше даты сборки прошивки отклоняется.
+- `time <epoch>` — задаёт время Unix в секундах (UTC); более раннее время принимается с плавной подстройкой часов назад (ADR 0013), время раньше даты сборки прошивки отклоняется.
+- `gps` — статус в форме MeshCore 1.18: `> on, waiting, 7 sats 3m ago, periodic (300s)`; ответы `OK` / `Error, ...`.
+- `gps on|off|setloc|advert` — включает/выключает GPS; setloc сохраняет текущие координаты; advert none|share|prefs выбирает координаты в объявлении (без координат / текущие / сохранённые).
+- `gps once` — один поиск фикса: включает GPS на окно холодного старта и выключает после фикса; ничего не сохраняет.
+- `gps sync` — запрашивает свежий фикс; фикс выставляет часы.
+- `gps fix` / `gps fix_stats` — последний фикс и статистика времени до фикса.
+- `gps period [<time>]` — интервал поиска, имя MeshCore для `set gps duty` (`30m`, `1h`); значение включает GPS.
+- `gps firstfix [<time>]` — сколько искать первый фикс после выключения (по умолчанию 5 мин, `0` — до фикса).
+- `gps guard [on|off|accept]`, `gps fence [<m>]`, `gps ref` — защита от подмены GPS; только в сборках с `CONFIG_ZEPHCORE_GPS_GUARD` (в релизах выключена).
+- `password <value>` — задаёт пароль административного доступа.
+- `neighbors` — выводит список соседних узлов.
+- `neighbor.remove <pubkey>` — удаляет соседа по открытому ключу.
+- `discover.neighbors` — запускает поиск соседей.
+- `region def|get|put|remove|list|load|save` — управляет регионами: определение, чтение, изменение, удаление, список, загрузка и сохранение.
+- `region allowf|denyf|home|default` — управляет разрешением flood-пересылки и выбором домашнего/основного региона.
+- `tempradio <freq> <bw> <sf> <cr> <minutes>` — временно меняет радиопараметры на заданное число минут.
+- `setperm <permissions> <pubkey>` — задаёт права доступа узлу по открытому ключу.
+- `stats-packets` — выводит статистику пакетов.
+- `stats-radio` — выводит статистику радио.
+- `stats-core` — выводит системную статистику.
+- `stats-charge` — выводит накопленную за сегодня статистику заряда (включается `battery.stats on`): по строке на 4-часовое окно, `[00-04] 3.98V -> 3.94V`.
+- `clear stats` — сбрасывает статистику.
+- `get role` — выводит фактическую роль устройства.
+- `get public.key` — выводит открытый ключ.
+- `get gps diag` — выводит диагностику GPS и результат настройки модуля.
+- `get dc.restarts` — выводит число перезапусков при тайм-ауте RX duty cycle.
+- `get cad` — выводит параметры и статистику определения занятости эфира (CAD).
+- `get bootloader.ver` — выводит версию загрузчика, если поддерживается платой.
+- `get lbt.stats` — статистика listen-before-talk; `clear stats` её сбрасывает.
+- `get uplink.status` — выводит состояние Wi-Fi/MQTT uplink; только сборки с uplink.
+- `set cad.auto` — включает/выключает автоматическую настройку CAD: on|off|default.
+- `set cad.offset` — задаёт смещение порога CAD: -8..12 или default.
+- `set probe.interval` — задаёт интервал измерений радио в секундах: 10..255; 0 отключает периодические пробы.
+- `set cad.busycap` — задаёт порог доли проб с обнаруженным слабым сигналом: 10..90%; 0 отключает этот предел.
+- `set cad.reset` — сбрасывает статистику проб и возвращает смещение CAD к значению по умолчанию.
+- `set uplink.mqtt.password <password>` — задаёт пароль MQTT uplink.
+- `set uplink.wifi.psk <password>` — задаёт пароль Wi-Fi uplink.
+- `get/set adc.multiplier` — читает/задаёт коэффициент измерения батареи; 0 выбирает штатную калибровку платы.
+- `get/set advert.interval` — читает/задаёт интервал локальных объявлений в минутах (шаг хранения — 2 минуты).
+- `get/set af` — читает/задаёт коэффициент паузы после передачи; связан с dutycycle формулой 100/(af+1).
+- `get/set advert.loc` — имя MeshCore для `gps advert`: none|share|prefs.
+- `get/set battery.alert on|off (default on)` — включает/выключает уведомления о низком заряде; по умолчанию on.
+- `get/set battery.alert.interval <hours> (1..168, default 12)` — задаёт интервал повторных уведомлений в часах; по умолчанию 12.
+- `get/set battery.alert.threshold <mV> (0..5000, default: board; 0=no alerts)` — задаёт порог низкого заряда в мВ; по умолчанию 3250 на nRF52, 3500 на остальных платформах. 0 означает 0 мВ и фактически отключает уведомления.
+- `get/set battery.stats on|off (default off)` — включает ежедневную статистику заряда: напряжение в начале и конце каждых 4 часов местного дня, в 00:00 одним сообщением уходит в `messages.group`.
+- `get/set display.rotate` — читает/задаёт разворот дисплея на 180°; только поддерживаемые дисплеи.
+- `get/set bl.timeout` — читает/задаёт окно авто-гашения подсветки после последнего нажатия, секунды (0..3600); `0` — подсветка не включается вовсе. По умолчанию 10 с. Только платы с отдельной подсветкой (e-paper frontlight); экран BACKLIGHT перед LEDS переключает on/off (со звуковым подтверждением, как LEDS) и при включении возвращает последнее выбранное окно.
+- `leds [on|off]` — короткая форма `get leds` / `set leds on|off`, как у компаньена: без аргумента выводит `> on` / `> off`; `on|off` включает или выключает все светодиоды узла сразу и сохраняет выбор. Локально (USB) и удалённо (`help ui`).
+- `bl [on|off]` — без аргумента выводит состояние подсветки с окном в секундах (`> on (5 sec)` / `> off (5 sec)`; при `off` — окно, которое вернёт `bl on`), как `leds`; `off` выключает подсветку, как экран BACKLIGHT: сохраняет текущее окно и ставит `bl.timeout` в 0; `on` возвращает последнее выбранное окно (если его нет — штатное окно платы, 10 с) и сразу зажигает подсветку. Ответ `OK - bl on (5 sec)` / `OK - bl off (5 sec)`, состояние переживает перезагрузку. Пока подсветка выключена, уведомления миганием подсветки не зажигают её. Доступно локально (USB) и удалённо (`help ui`). Только платы с отдельной подсветкой.
+- `get/set dutycycle` — читает/задаёт ограничение доли времени передачи: 1..100%.
+- `get/set extra.sf` — читает/задаёт дополнительные SF для одновременного приёма на LR2021; не для SX1262.
+- `get/set flood.advert.interval` — читает/задаёт интервал сетевых объявлений в часах.
+- `get/set flood.max` — читает/задаёт предел числа переходов для flood-пакетов.
+- `get/set flood.max.advert` — читает/задаёт предел переходов для объявлений.
+- `get/set flood.max.unscoped` — читает/задаёт предел переходов для flood-пакетов без региона.
+- `get/set freq` — читает/задаёт частоту LoRa.
+- `get/set gps duty` — читает/задаёт интервал GPS в секундах; 0 — постоянная работа.
+- `get/set guest.password` — читает/задаёт пароль гостевого доступа; пустой пароль допускает открытый гостевой вход.
+- `get/set input.rotate` — читает/задаёт инверсию направлений джойстика/кнопок навигации.
+- `get/set int.thresh` — читает/задаёт порог обработки помех; set не поддерживается на companion, хотя присутствует в его help.
+- `get/set lat` — читает/задаёт сохранённую широту в десятичных градусах.
+- `get/set leds.hb` — читает/задаёт режим heartbeat: all|hb|unread|off.
+- `get/set leds.radio` — читает/задаёт режим индикатора радио: tx|rx|all|off.
+- `get/set lon` — читает/задаёт сохранённую долготу в десятичных градусах.
+- `get/set loop.detect` — читает/задаёт проверку петель: 0 — off, 1 — minimal, 2 — moderate, 3 — strict.
+- `get/set meshtimesync` — читает состояние/включает или выключает синхронизацию времени по mesh.
+- `get/set messages.group <name> (default #repeaters)` — задаёт группу уведомлений; по умолчанию #repeaters.
+- `get/set multi.acks` — читает/задаёт параметр повторных ACK.
+- `get/set name` — читает/задаёт имя узла.
+- `get/set output.power 22|28|default (nominal dBm)` — выбирает номинальную выходную мощность Heltec V4.3: 22 → SX1262 10 dBm, 28 → SX1262 22 dBm. Это не измеренная мощность; default возвращает штатный TX.
+- `get/set owner.info` — читает/задаёт текстовую информацию о владельце.
+- `get/set path.hash.mode` — читает/задаёт формат хешей узлов в маршруте: 0..2.
+- `get/set prv.key` — читает/задаёт секретный ключ identity. Не публикуйте ответ; изменение меняет идентичность узла.
+- `get/set radio` — читает/задаёт параметры LoRa: частоту, полосу, SF и CR.
+- `get/set radio.fem.rxgain` — читает/задаёт усиление внешнего приёмного усилителя; нужен поддерживаемый FEM.
+- `get/set radio.rxgain` — читает/задаёт усиленный приём: 0|1.
+- `get/set repeat` — читает/включает или выключает ретрансляцию пакетов: on|off.
+- `get/set rxduty` — читает/задаёт экономичный циклический приём: 0|1; требуется перезагрузка.
+- `get/set tx` — читает/задаёт мощность самого радиочипа в dBm, в пределах платы.
+- `get/set tz.offset (hours)` — читает/задаёт часовой пояс экрана: часы −12..+14 с шагом 0.25 (например 5.5 или 5.75); не меняет UTC и сетевые метки.
+- `get/set uplink.enable` — читает/включает или выключает uplink (при наличии в сборке).
+- `get/set uplink.mqtt.host` — читает/задаёт адрес MQTT-брокера uplink.
+- `get/set uplink.mqtt.iata` — читает/задаёт код местоположения uplink.
+- `get/set uplink.mqtt.port` — читает/задаёт порт MQTT uplink.
+- `get/set uplink.mqtt.tls` — читает/включает или выключает TLS для MQTT uplink.
+- `get/set uplink.mqtt.user` — читает/задаёт имя пользователя MQTT uplink.
+- `get/set uplink.wifi.ssid` — читает/задаёт SSID uplink.
+- `start dfu` — переводит устройство в режим обновления загрузчика (DFU); способ подключения зависит от платы.
+- `reboot` — перезагружает устройство.
+- `get/set cad.ceiling` — через сколько секунд пакет, задержанный занятым каналом, уходит всё равно: 5..59, по умолчанию 15.
+- `get/set twin.guard` — не ретранслировать повреждённые копии уже переданного flood-пакета (по умолчанию on); `get` показывает, сколько копий задержано.
+- `shutdown y` — выключает устройство при поддержке платой; y подтверждает действие.
+- `erase` — стирает файловое хранилище и перезагружает устройство. Опасная команда: удаляет сохранённые данные; доступна локально.
+- `help` — выводит список доступных команд.
+
+### Вид `help mesh` на устройстве
+
+```text
+advert[.zerohop]
+get/set repeat
+get/set advert.interval
+get/set loop.detect
+get/set meshtimesync
+get/set multi.acks
+get/set twin.guard
+```
+
+У каждой настройки своя строка `get/set`; настройки `flood.*` — в `help flood`.
+Ответ занимает 135 байт с NUL при пределе 158.
+
+### help rf — максимальная конфигурация
+
+```text
+get freq
+get freqerr
+get/set:
+radio
+tx
+af
+path.hash.mode
+dutycycle
+int.thresh
+radio.rxgain
+extra.sf
+radio.fem.rxgain
+rxduty
+tempradio f bw sf cr min
+```
+
+Размер с NUL: 149/158 байт.
+
+### help bridge и help bridge.cfg
+
+Группы есть только в роли repeater-bridge: `help bridge` — команды и `get`, `help bridge.cfg` — `set bridge.key` и настройки `get/set`.
+Одной группой с отдельной строкой `get/set` у каждой настройки BLE-вариант был бы 176 байт при пределе 158.
+
+```text
+[help bridge — BLE, 88/158]
+bridge [on|off|ping|unpair|bonds]
+bridge logs [N|clear]
+get bridge.delay
+get bridge.mac
+
+[help bridge — ESP-NOW, 53/158]
+bridge [on|off|ping]
+get bridge.delay
+get bridge.mac
+
+[help bridge.cfg — оба транспорта, 88/158]
+set bridge.key <32-hex>
+get/set bridge.peer
+get/set bridge.priority
+get/set bridge.type
+```

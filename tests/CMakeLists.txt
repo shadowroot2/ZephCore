@@ -36,6 +36,10 @@ add_executable(zephcore_unit
   unit/timesync_tests.cpp
   unit/clock_slew_tests.cpp
   unit/helper_tests.cpp
+  unit/tracking_backlog_tests.cpp
+  unit/battery_stat_tests.cpp
+  unit/timezone_tests.cpp
+  unit/sensor_manager_tests.cpp
   unit/radio_tests.cpp
   unit/sx126x_heltec_tests.cpp
   unit/sx126x_rx_gate_tests.cpp
@@ -50,6 +54,8 @@ add_executable(zephcore_unit
   unit/kiss_modem_tests.cpp
   unit/chat_contacts_tests.cpp
   unit/env_sensor_tests.cpp
+  unit/feed_tests.cpp
+  unit/display_charset_tests.cpp
   support/hash_capture.cpp
   support/identity_utils_boundary.cpp
   ${PRODUCTION}/src/Dispatcher.cpp
@@ -64,9 +70,11 @@ add_executable(zephcore_unit
   ${PRODUCTION}/helpers/AdvertDataHelpers.cpp
   ${PRODUCTION}/helpers/MeshTimeSync.cpp
   ${PRODUCTION}/helpers/battery_curve.c
+  ${PRODUCTION}/helpers/ui/ui_timezone.c
   ${PRODUCTION}/adapters/radio/CadController.cpp
   ${PRODUCTION}/helpers/PrefsCodec.cpp
   ${PRODUCTION}/helpers/PrefsJson.cpp
+  ${PRODUCTION}/adapters/sensors/ZephyrSensorManager.cpp
   ${PRODUCTION}/helpers/ConfigSerializer.cpp
   ${PRODUCTION}/helpers/ui/telemetry_text.cpp
   ${PRODUCTION}/helpers/gps_cli_text.cpp
@@ -76,14 +84,27 @@ add_executable(zephcore_unit
 )
 target_compile_features(zephcore_unit PRIVATE cxx_std_17)
 target_compile_definitions(zephcore_unit PRIVATE CONFIG_ZEPHCORE_PACKET_LOGGING=0
+  CONFIG_ZEPHCORE_ROLE_REPEATER_BASE=1
+  CONFIG_ZEPHCORE_GPS_SATELLITE_TELEMETRY=1
+  CONFIG_ZEPHCORE_UI_TIMEZONE_OFFSET_MINUTES=300
+  CONFIG_ZEPHCORE_UI_DISPLAY=1
   CONFIG_ZEPHCORE_UI_DESIGN_JOYSTICK=1 CONFIG_ZEPHCORE_UI_DESIGN_BUTTON=0)
+# sensor_manager_tests fakes the env_* layer under these names, so it does not
+# clash with the real ZephyrEnvSensors.cpp that env_sensor_tests links.
+set(_sensor_manager_fakes "env_sensors_init=fake_env_sensors_init"
+  "env_charge_power_read=fake_env_charge_power_read" "env_sensor_count=fake_env_sensor_count"
+  "env_sensor_is_board_local=fake_env_sensor_is_board_local" "env_sensor_read=fake_env_sensor_read")
+set_source_files_properties(${PRODUCTION}/adapters/sensors/ZephyrSensorManager.cpp unit/sensor_manager_tests.cpp
+  PROPERTIES COMPILE_DEFINITIONS "${_sensor_manager_fakes}")
 set_source_files_properties(${PRODUCTION}/adapters/sensors/ZephyrEnvSensors.cpp
   PROPERTIES COMPILE_DEFINITIONS "CONFIG_SENSOR=1;CONFIG_PM_DEVICE=1;CONFIG_ZEPHCORE_SENSORS_LOG_LEVEL=0")
 target_include_directories(zephcore_unit PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}" support unit ${PRODUCTION} ${PRODUCTION}/include ${PRODUCTION}/helpers ${PRODUCTION}/helpers/compat
+  ${PRODUCTION}/helpers/ui
   ${PRODUCTION}/lib/monocypher
   ${PRODUCTION}/adapters/radio
   ${PRODUCTION}/adapters/sensors
+  ${PRODUCTION}/adapters/gps
   ${PRODUCTION}/patches/zephyr-new/include ${PRODUCTION}/patches/zephyr-new/drivers/lora/lr11xx)
 if(MSVC)
   target_compile_options(zephcore_unit PRIVATE /W4)

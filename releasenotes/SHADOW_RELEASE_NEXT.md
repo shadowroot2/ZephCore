@@ -1,0 +1,220 @@
+# ZephCore 1.18.3-zephcore
+
+Tracking decides movement by distance alone, a standstill still reports, and the deferred buffer
+keeps two hours of points.
+
+> [!NOTE]
+> A normal upgrade keeps your identity, settings, contacts and phone pairing.
+
+> [!NOTE]
+> The private group flow — keys, `tracking join` slips and the confirm reboot —
+> is verified on hardware (2026-11-29).
+
+---
+
+## Tracking follows distance, not speed
+
+A tracking report now goes out when the position has moved **25 meters over one report interval**
+(measurement to measurement; was 50, and 100 while standing). GNSS speed no longer decides
+anything: within 25 m a fix is GPS drift, past it the node is walking — whatever the speed says. A
+slow walk that used to be filtered out as "standstill" now reports and counts.
+
+- A standstill is no longer silent: a `🅿️ 30м` heartbeat with the coordinates goes out every third
+  report interval after the last movement — "not moving for 30 minutes, link is up" — and the number
+  grows with each beat (`1ч`, `1ч30м`, …). A walk out of a standstill that never reached a
+  heartbeat opens with `🅿️ 20м` — how long it sat still; after a heartbeat the walk report is as
+  usual. All times use the compact form already known from summaries (`30м`, `1ч05м`,
+`1д9ч15м`); zero parts drop — `1ч` and `2д`, never `1ч00м` or `2д0ч00м`.
+  A heartbeat is a link-alive beacon, not a track point: it never enters the deferred backlog (a
+  send that cannot go out is simply dropped and retried next tick). A lost GPS fix keeps the
+  pre-gap state — standing through it stays a standstill, moving through it stays a walk — and one
+  `🛰️ Связь со спутниками потеряна...` goes out per outage.
+- Report lines: a walk is `🏃 12 км/ч ↗️ СВ` and the maps link; below 2 km/h the GNSS speed and
+  course are noise, so the report is just `🏃` and the link. A standstill heartbeat is `🅿️ 30м` and
+  the link.
+- Hike summary: every measurement window books its time and distance only under its own verdict —
+  a standstill books no distance, so drift in a stand stays out of the walked path. When the numbers
+  crowd the frame the walking and total-time
+  lines drop before the finish link ever gets cut.
+- Deferred buffer: 24 points, up from 16 — about two hours of track at the 5-minute minimum report
+  interval. A point no neighbour repeated still waits and goes out later as `🕓 HH:MM 📍 <link>`.
+
+## Backlight switch in the CLI
+
+`bl off` and `bl on` turn the display backlight off and back on from USB, the
+app's CLI or remote admin — the same switch as the BACKLIGHT page. `bl off`
+keeps the chosen `bl.timeout` window and `bl on` brings it back, so nothing has
+to be re-entered; a bare `bl` tells whether it is on, as `leds` does. While the backlight is off, a message blink no longer lights
+it. Repeaters and room servers now keep a saved `bl.timeout` across a reboot;
+before, it fell back to the board default. Boards with a separate backlight only
+(e-paper frontlight). The remote `help ui` of repeaters lists its settings under
+one `get/set:` line to make room. On the ThinkNode M9 the keyboard UI's screen-off
+setting no longer turns a switched-off backlight back on after a reboot.
+
+## Fall detection is off by default
+
+A fresh node, or one whose prefs are reset, starts with fall detection off;
+turn it on with `fall on`. A node that already saved its choice keeps it
+through the upgrade. Fall exists on the T1000-E and ThinkNode M3 only.
+
+## Repeater auto-shutdown: off by default, with a notice
+
+On repeaters and room servers `autoshutdown` now starts off (it was 3200 mV on nRF52); turn it
+on with `set autoshutdown on` (2800 mV there) or `set autoshutdown <mV>`; `off` turns it off. When it fires, the node posts `Отключение!` with the charge,
+voltage, temperature and uptime to `messages.group`, like the companion's notice without a
+position, and powers off as soon as it is on the air. A node that saved its choice keeps it.
+
+## Repeaters and room servers: no companion screens
+
+A room server with a display showed the companion's pages (messages, the group feed, SOS,
+tracking, navigation); it now shows the same status pages as a repeater. The quick-reply picker
+is built for companions only. SOS, tracking, `wp`, `nav` and `geo` were already companion-only in
+the CLI; the button UI of a repeater or room server no longer carries them either: the SOS hold
+gesture (arm and hold, one-button confirm, headless), the NAV and waypoint presses and the
+tracking toggle are built for companions only. A hold on the power key of a headless repeater now
+only shuts down. The message feed, the quick-reply picker and the messages, SOS, tracking, NAV and
+off-grid, Bluetooth and WiFi pages, the buzzer-mode page and key, and the Doom easter egg are no longer compiled into repeaters and room servers; repeaters and room servers with a
+display now have the LEDS page and, where the board has a backlight supply, the BACKLIGHT page, as on a companion (RAK4631 repeater: about
+30 KB smaller).
+
+## Repeater and room server buttons send adverts and switch the GPS
+
+On a repeater or room server the button gestures that did nothing now work: 5 taps send a flood
+advert, the GPS tap and the GPS hardware switch run `gps on` / `gps off` (saved in the prefs,
+as from the CLI), and the headless single-tap gesture sends an advert. Repeaters and room servers with a display on nRF52 and ESP32-S3 also get the
+DFU page (press twice to confirm), which does what `start dfu` does. The request is queued
+from the UI thread and runs on the main thread.
+
+## `leds on|off` on repeaters and room servers
+
+Repeaters, room servers and bridges accept `leds`, `leds on` and `leds off`, the short form of
+`get leds` / `set leds on|off` a companion already has. They are listed in the USB help and in
+`help ui`.
+
+## Remote CLI of repeaters and room servers
+
+`get/set autoshutdown` and `set repeat on|off` (the off-grid switch, on boards that have it) now run from a remote
+contact too, as `leds` and `bl` already did. The remote `help` changes: `help batt` is `help bat`, the
+`flood.*` settings moved from `help mesh` into the new `help flood`, every setting in `help mesh`
+and `help ui` has its own `get/set` line, the `get/set` bridge settings of a repeater-bridge moved from `help bridge` into `help bridge.cfg` (one `get/set` line each), and `help ui` no longer lists `leds [on|off]` and `bl [on|off]`
+(they still work).
+
+The remote `help` of a companion changes the same way: `help rf` lists one setting per line (`get freq`, `get radio`, `get tx`, `get/set af`, ...) and its advanced settings (`extra.sf`, `int.thresh`, `radio.rxgain`, `radio.fem.rxgain`) moved into the new `help rf.adv`,
+`help mesh` is now `help advert`, with a `get/set` line per setting (`meshtimesync` moved to `help sys`, after `tz`), and the `flood.*` settings moved into the new `help flood`.
+`set tracking.interval` and `get/set v.batteryalert` no longer run from a remote contact (`get tracking.interval` still does). `bat` runs remotely and is the first line of `help power`. `clock sync`, `time <epoch>` and `get/set tz.offset` no longer run from a remote contact and are gone from the remote `help sys`; `get bootloader.ver` no longer runs remotely either, and `get dc.restarts` moved from `help sys` to the end of `help stat`. `set autoshutdown.emergency`, `set wifi.enabled` and `get/set` of `display.rotate`, `input.rotate` and `v.contact` no longer run from a remote contact either (`get autoshutdown.emergency` and `get wifi.enabled` still do).
+
+## Geofence: `geo.center`
+
+`geo.point` is now `geo.center`. A bare `set geo.center` takes the center from the GPS, waits for a fix like `wp save`
+and confirms with the save melody, exactly as `geo save` does (`geo save` stays). `set geo.center <lat>,<lon>`
+overwrites the center by hand, also with the melody. `geo save`, a bare `set geo.center` and the coordinate form all
+run from a remote contact.
+
+## Deleted chats leave the companion's list
+
+A channel or contact deleted in the app (`set channel` with another or an empty name, `remove contact`)
+now disappears from the screen's chat list with its messages; until now it stayed there
+until the next reboot. A conversation open on screen is closed when the list shrinks.
+
+## Radio presets: the ShadoW profiles are back
+
+A node with no saved radio settings (a fresh one, or after a prefs reset) starts on 867.935 MHz, 62.5 kHz, SF8, CR 4/8;
+the 433 builds on 434.030 MHz with the same bandwidth, SF and CR. The port onto the author's 1.18 had replaced them with
+869.618 MHz, SF7, CR 4/5. Repeaters, room servers and observers take the same profile; an observer used to start on CR 4/5, now it uses CR 4/8 like the rest.
+A node that saved its radio settings keeps them through the upgrade.
+
+## Timezone defaults to UTC+5
+
+A node with no saved timezone starts at `tz.offset` 5 (it was 0, UTC). A saved choice, `0`
+included, is kept through the upgrade.
+
+## Find-me plays the whole Mario phrase
+
+`findme` now plays the Super Mario Bros. intro, its first phrase twice and the
+second phrase, in time: the intro had lost a beat before the high G and the
+triplet was played as three straight notes. It runs 22 seconds and the reply
+says so.
+
+## CLI help in a fixed order
+
+USB `help` on a companion lists the commands first and then every `get/set` setting in one
+alphabetical block; `geo.point` and `geo.radius` moved into that block. On repeaters and room
+servers the commands end with `tempradio` and `time`, then come all `get`, all `set` and all `get/set`
+lines, each alphabetical; the neighbor commands follow `clock sync`, `password <value>`, `power` and
+`powersaving` follow `gps`, `sensor` comes before `setperm`, and the tail runs `stats-*`, `clear stats`, `start dfu` and `reboot`;
+`gps` is one line there. On repeaters and room servers `bl [on|off]` comes before `gps`, followed by `leds [on|off]`, and every list of alternatives in the USB help is written in
+brackets, as `gps [on|off|sync|setloc|advert]` already was (`region [def|get|put|remove|list|load|save]`, `powersaving [on|off]`,
+`get/set battery.stats [on|off]`). The remote (LoRa) help writes its alternatives the same way (`gps [on|off|sync|setloc|advert]`,
+`region [def|get|put|remove|list|load|save]`, `powersaving [on|off]`, `bridge [on|off|ping|unpair|bonds]`). The app CLI groups list commands before
+their settings and the settings alphabetically, `wifi` reads `get`, `set`, then
+`get/set`, and the quick-reply group is now `help quick-reply`, right after
+`mesh`; the `reply get|set` commands themselves are unchanged. Every help lists `buzz`,
+`leds` and the Fall commands only where the board has a buzzer, a heartbeat LED or an
+accelerometer.
+
+## `bat` on every role
+
+`bat` (was `battery` on repeaters) now answers on companions and room servers too, not only on repeaters:
+`battery: 3.98 V (82%)`, or `battery: unavailable` on a board without a battery
+ADC. The percentage comes from the board's battery curve. Repeaters and room servers answer
+with uptime and the alert settings as well, and a room server now posts the same low-battery
+alert to a group as a repeater does, configured with `battery.alert`, `battery.alert.threshold`,
+`battery.alert.interval` and `messages.group` (default group `#repeaters`).
+
+`battery.stats on` (off by default) on repeaters and room servers collects the battery voltage
+through the local day (`tz.offset`) and, at 00:00, posts it to `messages.group` as one message:
+`🔋 Заряд:` and a line per 4 hours, `00-04 3.98->3.94V` (first and last reading of the window;
+windows without readings are left out). The statistics live in RAM and start over after each post or reboot.
+`stats-charge` prints the day collected so far, without the name and header, as `[00-04] 3.98V -> 3.94V`.
+
+## The button wakes the board from Power OFF again
+
+A board woke by its button after Power OFF only when the build knew its `sw0` node had no
+`zephcore,no-wake-after-poweroff` opt-out, and that check was true everywhere: the wake source was
+never armed, so the T1000-E, which has no RESET button, stayed dead after a power-off. The opt-out
+now reads the property's value, so only the T-Echo keeps reset-only power-on.
+
+On the T1000-E the sensor rail (P1.6) and the sensor enable (P0.4) are on only while the fall
+detector holds them, or while a battery or analog read does; they no longer stay powered through
+Power OFF.
+
+## The startup chime comes first
+
+The companion plays the startup melody as soon as the saved sound mode is read, before the
+contacts, channels and identity load and the radio starts; it used to play after all of them.
+The boot advert goes out right after, as before.
+
+A power-off, by the button or by the low-battery cutoff, no longer waits a fixed 8 seconds for the
+last advert and the notices: it powers off as soon as they are on the air; the v-contact copy for the
+app is not waited for (8 s stays only as the upper bound for a busy channel). The v-contact notice
+is queued first and the advert last, so the app gets its copy while the packets are on the air.
+
+## Private tracking group
+
+The tracking group can now be a real private group instead of a public
+`#hashtag`. A public channel derives its key from its name — anyone who knows
+the name reads the traffic. A private group carries its own 16-byte key.
+
+- `set tracking.private 1` turns the current group private, minting a random
+  key when the group has none yet — the reply carries it for the invite.
+- `get/set tracking.group.key` reads or sets that key (32 hex chars);
+  `tracking.group.key: group is public` while there is none.
+- `set tracking.private 0` turns the group back into its public `#name` form.
+
+A freshly generated key reaches the family as two vContact notes — `🔑 Трекинг-группа "name"` and, separately, a paste-ready `tracking join ZJ1…` command — the key itself never leaves local CLI. Members join with that
+one command: it previews the group name and a key mask (`0f3c…4f60`) for a voice
+cross-check, and `tracking join y` confirms, creates the group and reboots. A
+bare `tracking join` re-emits the slip for the current group at any time (same
+key, no rotation; a public group's slip carries no key — its key derives from
+the name), and `get tracking.group` shows the form:
+`tracking.group: #семья (public)` / `tracking.group: семья (private)`.
+
+The tracking commands moved into their own `tracking` help group, listed before
+`geo`. The key is kept in prefs.json as well: a lost group channel is rebuilt on the
+next tracking or nav send with the same key. The key reaches family devices
+through the phone app (companion channel sync);
+the node only stores it in its channel table. Key commands — `get/set
+tracking.group.key`, `set tracking.private` and `set tracking.group` with them
+(its reply carries a generated key) — are local-only; the key must never fly
+over the air. A group key is shared and cannot be
+revoked for one member: removing someone means re-issuing the group.
