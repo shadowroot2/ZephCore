@@ -825,13 +825,13 @@ Repeaters reject `start ota` and `stop ota` on USB and remote CLI.
 The shared `clkreboot` command is removed ([ADR 0010](adr/0010-remove-clkreboot.md)).
 The `stat`, `log` and `sys` groups follow all optional groups.
 The `log` group is present only with Zephyr logging; bridge help follows the
-selected BLE or ESP-NOW transport. RF and bridge help use a shared `get/set:` heading with individual setting names. The mesh help uses one setting per line under a shared `get/set:` heading; flood suffixes share one complete line. Remote help omits commands whose hardware
+selected BLE or ESP-NOW transport. RF help uses a shared `get/set:` heading with individual setting names. The `mesh`, `flood`, `ui` and `bridge.cfg` groups list one `get/set` line per setting. Remote help omits commands whose hardware
 support is absent or whose repeater callback has no implementation.
 Companion remote mesh CLI has the same packet-sized
 categorical `help` model and exposes operational ZephCore settings to contacts
-with remote CLI permission. Identity and WiFi secrets, BLE PIN, RF changes,
-battery calibration, automatic-shutdown changes, power-off, firmware update and
-erase remain local. Command handlers render into the full local scratch buffer before
+with remote CLI permission, one command per line (groups `rf`, `rf.adv`, `advert`, `flood`). Identity and WiFi secrets, BLE PIN, RF changes,
+battery calibration, automatic-shutdown changes, the battery alert threshold, `v.contact`, display and input rotation, the time commands (`clock sync`, `time`, `tz.offset`), `set tracking.interval`, `set wifi.enabled`, power-off, firmware update and
+erase remain local; `bat` and `geo save` run remotely. Command handlers render into the full local scratch buffer before
 the reply is bounded to the remote packet, so local handlers cannot overflow a
 remote reply. A remote `sos` or `tracking on|off` command carries a silent-operation
 flag into the asynchronous state machine: command acknowledgement, repeated waiting
@@ -1181,6 +1181,9 @@ into the list otherwise. Each row is `Name (unread)` with the count
 dropped at zero and a marker naming what is private: `[G]` a group,
 `[R]` a room — a direct chat is just its name. The selected
 row is a solid band. The bottom row reads `Long press ENTER`.
+A channel or contact the app deletes (`CMD_SET_CHANNEL` with another or an empty name, `CMD_REMOVE_CONTACT`)
+leaves the list at once with its messages (`ui_forget_chat`, `ui_chat_remove` in `UiFeed.h`); an open conversation
+closes when the list shrinks. The list lives in RAM and is seeded at boot from the channels and the chat/room contacts.
 
 Gestures on that page:
 

@@ -305,7 +305,7 @@ Companion builds of boards whose `zephcore.yml` declares `capabilities: wifi: tr
 
 ## Companion Extras (ZephCore only)
 
-Companion builds only. They run from USB, the app's CLI and, where listed by categorized `help`, from a contact with remote CLI permission. Every `set` here is persisted. Remote replies are limited to one CLI packet. Identity/WiFi secrets, BLE PIN, RF changes, ADC calibration, autoshutdown changes, power-off, OTA/DFU and erase remain local.
+Companion builds only. They run from USB, the app's CLI and, where listed by categorized `help`, from a contact with remote CLI permission. Every `set` here is persisted. Remote replies are limited to one CLI packet. Identity/WiFi secrets, BLE PIN, RF changes, ADC calibration, autoshutdown changes, power-off, OTA/DFU and erase remain local. Also local-only: `set tracking.interval`, `get/set v.batteryalert`, `get/set v.contact`, `get/set display.rotate`, `get/set input.rotate`, `set wifi.enabled`, `set autoshutdown.emergency`, `clock sync`, `time <epoch>`, `get/set tz.offset` and `get bootloader.ver`. `bat` and `geo save` run remotely. The remote help is split into one command per line (groups `rf`, `rf.adv`, `advert`, `flood`); `meshtimesync` is listed under `sys` and `dc.restarts` under `stat`.
 
 Remote `sos` and `tracking on|off` execute silently. This includes SOS waiting/final
 transmissions and every tracking report. USB, app CLI and UI launches keep their
