@@ -17,7 +17,8 @@ ESP32-компаньоны обновляются с телефона так ж�
 открывает окно на 10 минут, дальше в **nRF Connect Device Manager** загружается
 `<board>-update.bin`. Доступно на Heltec V4 / V4.3 / V4 R8 / Tracker V2, LilyGo
 T3S3, Meshnology W12, Station G2, XIAO ESP32-S3 и ESP32-C3. В этом выпуске
-ESP32-образов нет — функция относится к сборкам для этих плат.
+ESP32-образы — ThinkNode M5 и Heltec V3: BLE OTA для них не заявлена, прошивайте
+`-merged.bin` по USB.
 
 ### Чище эфир
 
@@ -195,13 +196,19 @@ SOS снова работает после отмены, взведение ок
 | ThinkNode M1 | companion | UF2 |
 | ThinkNode M3 | companion | UF2 |
 | T-ECHO 433 | companion | UF2 |
+| ThinkNode M5 | companion | merged BIN + update BIN |
+| Heltec V3 | companion | merged BIN + update BIN |
 | ThinkNode M6 | repeater | UF2 |
 | RAK4631 | repeater | UF2 |
 | XIAO nRF52840 + Wio-SX1262 | repeater | UF2 |
 | Raspberry Pi Pico W + Waveshare SX1262 | repeater | UF2 |
 
-ESP32-образов (в том числе ThinkNode M5) в этом выпуске нет. Образы собраны из
-коммита `3f0c9f2a5`; последующие коммиты — только документация.
+**ESP32:** для первичной прошивки использовать **`-merged.bin` с offset `0x0`**;
+`-update.bin` — подписанный образ приложения для обновления по OTA на платах,
+где оно есть.
+
+Образы nRF и RP2040 собраны из коммита `3f0c9f2a5`, ESP32 — из `097545c97`;
+разница между ними — только документация.
 
 ## Проверки и ограничения
 
@@ -214,6 +221,9 @@ ESP32-образов (в том числе ThinkNode M5) в этом выпус�
   **не подтверждены**; успешная сборка не заменяет проверку на железе.
 - Профили 867.935 / 434.030 МГц действуют только на узлах без сохранённых
   радионастроек.
+- **Heltec V3 на пределе по DRAM — 99,6%** (свободно меньше килобайта в образе).
+  Образ собирается, но на железе в этом выпуске не проверялся; ThinkNode M5
+  тоже не проверялся.
 
 ### Память приложения
 
@@ -227,3 +237,8 @@ ESP32-образов (в том числе ThinkNode M5) в этом выпус�
 | RAK4631 repeater | 286420 | 41,1% | 32,2% |
 | XIAO nRF52840 repeater | 239568 | 34,6% | 31,0% |
 | Pico W repeater | 231716 | 14,7% | 30,0% |
+
+| Образ ESP32 | Приложение (update.bin), байт | DRAM | IRAM |
+|---|---:|---:|---:|
+| M5 companion | 737948 | 78,7% | 21,4% |
+| Heltec V3 companion | 1041676 | 99,6% | 23,6% |
