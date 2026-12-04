@@ -110,12 +110,15 @@ On a board with no GPS receiver (such as a plain XIAO nRF52840) the USB help no 
 `get/set gps duty`, `get/set gps standby`, `get gps diag`, the `gps` commands and the tracking settings;
 those commands were never built there. The LoRa and app help already followed the hardware.
 
-## New defaults: `multi.acks 1`, mesh time sync on without GPS, XIAO auto-shutdown
+## New defaults: `multi.acks 1`, mesh time sync on without GPS, XIAO auto-shutdown, duty cycle, repeater adverts
 
 A new node sends the extra ACK (`multi.acks 1`) on every role. A node without GPS (no receiver on the
 board, or a `nogps` build) starts with `meshtimesync on`, so its clock follows the mesh; a node with GPS
 keeps it off. A new XIAO nRF52840 repeater or room server powers off below 2800 mV (`autoshutdown`
-on; the companion keeps 3200 mV). Settings already saved in `prefs.json` are not changed.
+on; the companion keeps 3200 mV). Every role starts with a 50% duty cycle (`af 1`, was 10%). A new
+repeater sends a local advert every 180 minutes (`advert.interval 180`, was off), floods it every 24 hours
+(`flood.advert.interval 24`, was 47) and forwards floods up to 32 hops (`flood.max 32`, was 64). Settings
+already saved in `prefs.json` are not changed.
 
 ## Remote CLI of repeaters and room servers
 

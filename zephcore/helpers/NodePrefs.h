@@ -385,6 +385,8 @@ static inline T sanePrefFloat(T v, T lo, T hi, T fallback) {
 
 /* Largest airtime factor a setter or the loader accepts (10 % duty cycle). */
 #define ZC_AIRTIME_FACTOR_MAX 9.0f
+/* Default airtime factor: 50 % duty cycle. */
+#define ZC_AIRTIME_FACTOR_DEFAULT 1.0f
 
 /* Duty cycle in whole percent for an airtime factor: 100 / (af + 1), rounded
  * to nearest and never under 1, since 0 means "no limit" to the Dispatcher. */
@@ -475,7 +477,7 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 #endif
 	p->wifi_enabled = saneBool(p->wifi_enabled, (uint8_t)1);
 
-	p->airtime_factor = sanePrefFloat(p->airtime_factor, 0.0f, ZC_AIRTIME_FACTOR_MAX, ZC_AIRTIME_FACTOR_MAX);
+	p->airtime_factor = sanePrefFloat(p->airtime_factor, 0.0f, ZC_AIRTIME_FACTOR_MAX, ZC_AIRTIME_FACTOR_DEFAULT);
 	p->rx_delay_base  = sanePrefFloat(p->rx_delay_base, 0.0f, 3600.0f, 0.0f);
 	p->adc_multiplier = sanePrefFloat(p->adc_multiplier, 0.0f, 30000.0f, 0.0f);
 	p->offgrid_home_freq = sanePrefFloat(p->offgrid_home_freq, ZC_RADIO_FREQ_MIN_MHZ,
@@ -633,7 +635,7 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 
 static inline void initNodePrefs(NodePrefs* prefs) {
 	memset(prefs, 0, sizeof(NodePrefs));
-	prefs->airtime_factor = 9.0f;  /* Arduino formula: duty% = 100 / (af + 1) → 10% */
+	prefs->airtime_factor = ZC_AIRTIME_FACTOR_DEFAULT;  /* duty% = 100 / (af + 1) → 50% */
 	prefs->node_lat = 0.0;
 	prefs->node_lon = 0.0;
 #ifdef CONFIG_ZEPHCORE_ADMIN_PASSWORD
@@ -651,8 +653,13 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->cr = mesh::LoRaConfig::CODING_RATE;   /* 5-8 = CR 4/5 through 4/8 */
 	prefs->tx_power_dbm = mesh::LoRaConfig::TX_POWER_DBM;
 	prefs->disable_fwd = 0;
+#if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BASE)
+	prefs->advert_interval = 90;      // 180 minutes (stored as minutes / 2)
+	prefs->flood_advert_interval = 24;  // hours
+#else
 	prefs->advert_interval = 0;       // 0 = periodic local advert off; else minutes = value * 2
 	prefs->flood_advert_interval = 47;  // hours
+#endif
 	prefs->rx_delay_base = 0.0f;
 	/* Unused (reactive backoff retired); 0.2 is the old default, so firmware
 	 * from before the retirement gets its default after a downgrade. */
@@ -662,7 +669,11 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->allow_read_only = 0;
 	prefs->multi_acks = 1;            // extra ACK transmit on
 	prefs->meshtimesync = MESHTIMESYNC_DEFAULT;
+#if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BASE)
+	prefs->flood_max = 32;            // max hops for flood packets (0 = blocking all!)
+#else
 	prefs->flood_max = 64;            // max hops for flood packets (0 = blocking all!)
+#endif
 	prefs->flood_max_unscoped = 64;  // un-scoped flood hop limit (defaults to flood_max)
 	prefs->flood_max_advert = 8;     // ADVERT flood hop limit (upstream default)
 	/* 2-byte path hashes (mode + 1 = hash size) for everything this node
