@@ -648,8 +648,8 @@ four radio parameters together, since they are one interop-critical set.
   decide it: `lora-tx-led` or `lora-tx-pwm-led` drives the radio activity LED, and `led0` (falling back
   to `led1`) drives the heartbeat. Of the 35 boards in tree:
   - **Separate pins (6)** — `rak4631`, `sensecap_solar`, `thinknode_m1`, `thinknode_m6`, `lilygo_techo`,
-    `xiao_nrf52840`. Both settings are fully independent. `xiao_nrf52840` has three LEDs: blue heartbeat,
-    green unread, red radio.
+    `xiao_nrf52840`. Both settings are fully independent. `xiao_nrf52840` has three LEDs, used as on `thinknode_m3`:
+    green heartbeat, red low battery and charge level, blue radio.
   - **One shared pin (8)** — `heltec_t114`, `heltec_t096`, `heltec_wireless_tracker_v2`, `ttgo_tbeam`,
     `gat562_30s`, `rak3401_1watt`, `rak_wismesh_tag`, `lilygo_timpulse_plus`. Here `lora-tx-led` **is** the
     heartbeat pin, so both settings drive one LED. Radio activity takes priority and the heartbeat yields

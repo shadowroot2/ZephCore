@@ -40,10 +40,11 @@
 		compatible = "gpio-leds";
 
 		/* MeshCore LED_STATE_ON 0 → active-low.
-		 * Red is the repeater heartbeat; blue marks LoRa transmission. */
+		 * As on ThinkNode M3: green heartbeat, red low battery and charge
+		 * level, blue LoRa TX. */
 		led_red: led_0 {
 			gpios = <&gpio0 26 GPIO_ACTIVE_LOW>;
-			label = "LED red (heartbeat)";
+			label = "LED red (low battery, charging)";
 		};
 
 		led_blue: led_1 {
@@ -53,7 +54,7 @@
 
 		led_green: led_2 {
 			gpios = <&gpio0 30 GPIO_ACTIVE_LOW>;
-			label = "LED green";
+			label = "LED green (heartbeat)";
 		};
 	};
 
@@ -133,8 +134,8 @@
 	};
 
 	aliases {
-		led0 = &led_red;
-		led1 = &led_green;
+		led0 = &led_green;
+		low-battery-led = &led_red;
 		lora-tx-led = &led_blue;
 		charge-detect = &charge_detect;
 		charge-current-100ma = &charge_current_100ma;

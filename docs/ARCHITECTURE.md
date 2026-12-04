@@ -1251,7 +1251,7 @@ the build date, and bottom-anchored
 `Tuned by ShadoW`. The button and joystick paths are separate and must both be
 checked during an upstream rebase.
 
-Battery percentage on both UIs is the board's own (`ZephyrBoard::getBattPercent()`: discharge curve, or the fuel gauge). Low-battery policy is not UI: see `app/PowerPolicy.cpp` (the UI only draws `ui_show_low_battery()`). The heartbeat suppresses its three-pulse low-battery warning while the board reports external power; charging nodes keep the normal one-pulse heartbeat. The XIAO nRF52840 charge indicator remains independent on its green LED.
+Battery percentage on both UIs is the board's own (`ZephyrBoard::getBattPercent()`: discharge curve, or the fuel gauge). Low-battery policy is not UI: see `app/PowerPolicy.cpp` (the UI only draws `ui_show_low_battery()`). The heartbeat suppresses its three-pulse low-battery warning while the board reports external power; charging nodes keep the normal one-pulse heartbeat. A board with a `low-battery-led` alias (ThinkNode M3, XIAO nRF52840; T-ECHO has its own scheme) shows the charge level on it in red series while on external power and a full cell as a solid heartbeat LED; USB presence comes from `charge-usb-detect` when the board has it, otherwise from the board's power-source provider.
 
 ```
 Hardware buttons → Zephyr input subsystem → Longpress filter → Multi-tap filter

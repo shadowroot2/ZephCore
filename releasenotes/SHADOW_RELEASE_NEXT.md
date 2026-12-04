@@ -91,6 +91,13 @@ Repeaters, room servers and bridges accept `leds`, `leds on` and `leds off`, the
 `get leds` / `set leds on|off` a companion already has. They are listed in the USB help and in
 `help ui`.
 
+## XIAO nRF52840 LEDs work as on the ThinkNode M3
+
+On every role the green LED is the heartbeat (two pulses with unread messages) and the blue LED shows
+LoRa transmits. The red LED gives three short flashes below 20 % battery and, on USB, flashes 1–3 times
+for the charge level; a full cell is solid green. Before, red was the heartbeat, and the green LED showed
+the charge on repeaters and unread messages on companions.
+
 ## Remote CLI of repeaters and room servers
 
 `get/set autoshutdown` and `set repeat on|off` (the off-grid switch, on boards that have it) now run from a remote
