@@ -73,8 +73,8 @@ package() {
                     "${ZEPHYR_DTS:-build/zephcore/zephyr/zephyr.dts}")
                 app_offset=$(sed -n '/slot0_partition: /,/};/s/^[[:space:]]*reg = <[[:space:]]*\([^[:space:]]*\).*/\1/p' \
                     "${ZEPHYR_DTS:-build/zephcore/zephyr/zephyr.dts}")
-                flash_mode=$(sed -n 's/^CONFIG_ESPTOOLPY_FLASHMODE="\([^"]*\)"/\1/p' build/mcuboot/zephyr/.config)
-                flash_freq=$(sed -n 's/^CONFIG_ESPTOOLPY_FLASHFREQ="\([^"]*\)"/\1/p' build/mcuboot/zephyr/.config)
+                flash_mode=$(sed -n 's/^CONFIG_SOC_FAMILY_ESPRESSIF_FLASH_MODE="\([^"]*\)"/\1/p' build/mcuboot/zephyr/.config)
+                flash_freq=$(sed -n 's/^CONFIG_SOC_FAMILY_ESPRESSIF_FLASH_FREQ="\([^"]*\)"/\1/p' build/mcuboot/zephyr/.config)
                 python -m esptool --chip "$chip" merge-bin \
                     --output "$out-merged.bin" \
                     --flash-mode "$flash_mode" --flash-freq "$flash_freq" --flash-size "$flash_size" \

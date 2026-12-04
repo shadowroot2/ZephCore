@@ -35,8 +35,8 @@ case $format in
 		}
 		flash_size=$(python3 zephcore/scripts/dts_flash_size.py "$dts")
 		app_offset=$(sed -n '/slot0_partition: /,/};/s/^[[:space:]]*reg = <[[:space:]]*\([^[:space:]]*\).*/\1/p' "$dts")
-		flash_mode=$(sed -n 's/^CONFIG_ESPTOOLPY_FLASHMODE="\([^"]*\)"/\1/p' "$boot_config")
-		flash_freq=$(sed -n 's/^CONFIG_ESPTOOLPY_FLASHFREQ="\([^"]*\)"/\1/p' "$boot_config")
+		flash_mode=$(sed -n 's/^CONFIG_SOC_FAMILY_ESPRESSIF_FLASH_MODE="\([^"]*\)"/\1/p' "$boot_config")
+		flash_freq=$(sed -n 's/^CONFIG_SOC_FAMILY_ESPRESSIF_FLASH_FREQ="\([^"]*\)"/\1/p' "$boot_config")
 		python3 -m esptool --chip "$chip" merge-bin \
 			--output "${out}-merged.bin" \
 			--flash-mode "$flash_mode" --flash-freq "$flash_freq" --flash-size "$flash_size" \
