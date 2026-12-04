@@ -1,5 +1,3 @@
-# ShadoW ZephCore 1.18.2 — 2026-12-04
-
 На базе [ZephCore автора liquidraver](https://github.com/liquidraver/ZephCore/releases/tag/1.18.2-zephcore), с совместимостью протокола [MeshCore](https://github.com/meshcore-dev/MeshCore/).
 
 Этот выпуск выходит с релиза от 17 ноября — ниже всё, что появилось в прошивке
