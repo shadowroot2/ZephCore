@@ -28,6 +28,7 @@
 - `stats-packets` — выводит статистику пакетов.
 - `stats-radio` — выводит статистику радио.
 - `stats-core` — выводит системную статистику.
+- `stats-charge` — выводит накопленную за сегодня статистику заряда (включается `battery.stats on`): по строке на 4-часовое окно, `[00-04] 3.98V -> 3.94V`.
 - `clear stats` — сбрасывает статистику.
 - `get role` — выводит фактическую роль устройства.
 - `get public.key` — выводит открытый ключ.
@@ -51,9 +52,9 @@
 - `get/set af` — читает/задаёт коэффициент паузы после передачи; связан с dutycycle формулой 100/(af+1).
 - `get/set backoff.multiplier` — читает/задаёт множитель задержки при дубликатах; 0 отключает механизм.
 - `get/set battery.alert on|off (default on)` — включает/выключает уведомления о низком заряде; по умолчанию on.
-- `get/set battery.group <name> (default #zephcore)` — задаёт группу уведомлений; по умолчанию #zephcore.
-- `get/set battery.interval <hours> (1..168, default 12)` — задаёт интервал повторных уведомлений в часах; по умолчанию 12.
-- `get/set battery.threshold <mV> (0..5000, default: board; 0=no alerts)` — задаёт порог низкого заряда в мВ; по умолчанию 3250 на nRF52, 3500 на остальных платформах. 0 означает 0 мВ и фактически отключает уведомления.
+- `get/set battery.alert.interval <hours> (1..168, default 12)` — задаёт интервал повторных уведомлений в часах; по умолчанию 12.
+- `get/set battery.alert.threshold <mV> (0..5000, default: board; 0=no alerts)` — задаёт порог низкого заряда в мВ; по умолчанию 3250 на nRF52, 3500 на остальных платформах. 0 означает 0 мВ и фактически отключает уведомления.
+- `get/set battery.stats on|off (default off)` — включает ежедневную статистику заряда: напряжение в начале и конце каждых 4 часов местного дня, в 00:00 одним сообщением уходит в `messages.group`.
 - `get/set bridge.peer <MAC> public|random` — читает/задаёт адрес партнёра и тип BLE-адреса; для BLE используйте адрес транспорта, не Wi-Fi MAC.
 - `get/set bridge.priority (0..7)` — читает/задаёт приоритет пересылки: 0 — высший, 7 — низший.
 - `get/set bridge.type ble|esp-now` — читает/задаёт транспорт моста на ESP32: ble|esp-now.
@@ -71,11 +72,13 @@
 - `get/set input.rotate` — читает/задаёт инверсию направлений джойстика/кнопок навигации.
 - `get/set int.thresh` — читает/задаёт порог обработки помех; set не поддерживается на companion, хотя присутствует в его help.
 - `get/set lat` — читает/задаёт сохранённую широту в десятичных градусах.
+- `leds [on|off]` — короткая форма `get leds` / `set leds on|off`, как у компаньена.
 - `get/set leds.hb` — читает/задаёт режим heartbeat: all|hb|unread|off.
 - `get/set leds.radio` — читает/задаёт режим индикатора радио: tx|rx|all|off.
 - `get/set lon` — читает/задаёт сохранённую долготу в десятичных градусах.
 - `get/set loop.detect` — читает/задаёт проверку петель: 0 — off, 1 — minimal, 2 — moderate, 3 — strict.
 - `get/set meshtimesync` — читает состояние/включает или выключает синхронизацию времени по mesh.
+- `get/set messages.group <name> (default #repeaters)` — задаёт группу уведомлений; по умолчанию #repeaters.
 - `get/set multi.acks` — читает/задаёт параметр повторных ACK.
 - `get/set name` — читает/задаёт имя узла.
 - `get/set output.power 22|28|default (nominal dBm)` — выбирает номинальную выходную мощность Heltec V4.3: 22 → SX1262 10 dBm, 28 → SX1262 22 dBm. Это не измеренная мощность; default возвращает штатный TX.

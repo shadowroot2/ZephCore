@@ -31,6 +31,8 @@ struct ServerRole {
 	void (*loop)(void);
 	void (*handle_command)(char *command, char *reply);
 	void (*note_gps_time_sync)(void);
+	bool (*send_shutdown_notice)(uint16_t battery_mv);  /* queued in the messages group */
+	bool (*tx_pending)(void);
 #endif
 };
 

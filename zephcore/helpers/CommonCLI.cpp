@@ -31,6 +31,9 @@ extern "C" void power_diag_line(int n, char *out, size_t cap);  /* TEMPORARY: he
 #if IS_ENABLED(CONFIG_ZEPHCORE_WIFI_OTA)
 #include "wifi_ota.h"
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
+#include "ble_ota.h"
+#endif
 
 /* Radio parameter ranges come from NodePrefs.h so the CLI, the BLE companion
  * protocol and the prefs loader cannot drift apart. */
@@ -330,6 +333,14 @@ void CommonCLI::scheduleReboot(uint8_t type)
  * not fold the input buffer: a value can be the second token (`password
  * <value>`). */
 void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, char* reply) {
+	/* "leds [on|off]": the short form of get/set leds, as on a companion. */
+	if (strcmp(command, "leds") == 0) {
+		command = "get leds";
+	} else if (strcmp(command, "leds on") == 0) {
+		command = "set leds on";
+	} else if (strcmp(command, "leds off") == 0) {
+		command = "set leds off";
+	}
 	if (handleRadioCmd(sender_timestamp, command, reply)) {  // is a radio CLI command?
 		return;
 	}
@@ -337,6 +348,29 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 	if (_board->handleCommand(command, sender_timestamp, reply)) {
 		return;
 	}
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	if (strcmp(command, "bl") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %s (%u sec)",
+			 _prefs->bl_timeout_ms != 0 ? "on" : "off",
+			 (unsigned)(backlightWindowMs(*_prefs) / 1000));
+		return;
+	}
+	if (strcmp(command, "bl on") == 0 || strcmp(command, "bl off") == 0) {
+		bool enabled = strcmp(command, "bl on") == 0;
+		uint32_t ms = setBacklightEnabled(*_prefs, enabled);
+		mc_display_set_auto_off_ms(ms);
+		if (enabled) {
+			mc_display_on();
+		}
+		ui_request_render();
+		savePrefs();
+		snprintf(reply, CLI_REPLY_SIZE, "OK - bl %s (%u sec)",
+			 enabled ? "on" : "off",
+			 (unsigned)(backlightWindowMs(*_prefs) / 1000));
+		return;
+	}
+#endif
 
 	if (strcmp(command, "start dfu") == 0) {
 		/* Reboot into the chip's own firmware-update mode: the UF2 bootloader on
@@ -365,10 +399,25 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		} else {
 			snprintf(reply, CLI_REPLY_SIZE, "Error starting OTA: %d", ota_ret);
 		}
-#else
+#elif IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
+		/* ESP32 companion: open the MCUmgr-over-BLE window (no reboot) */
+		int ota_ret = ble_ota_start();
+		if (ota_ret == 0) {
+			snprintf(reply, CLI_REPLY_SIZE, "BLE OTA open for %u s",
+				 (unsigned)CONFIG_ZEPHCORE_BLE_OTA_WINDOW_S);
+		} else if (ota_ret == -EALREADY) {
+			snprintf(reply, CLI_REPLY_SIZE, "BLE OTA already open (%u s left)",
+				 (unsigned)ble_ota_remaining_s());
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE, "Error starting BLE OTA: %d", ota_ret);
+		}
+#elif defined(CONFIG_SOC_SERIES_NRF52)
 		/* nRF52: Reboot into Adafruit BLE OTA DFU mode */
 		strcpy(reply, "OK - rebooting to BLE OTA DFU");
 		scheduleReboot(REBOOT_OTA);
+#else
+		/* No OTA path in this build: never reboot. */
+		strcpy(reply, "Err: no OTA in this build - flash over USB");
 #endif
 	} else if (memcmp(command, "stop ota", 8) == 0) {
 #if IS_ENABLED(CONFIG_ZEPHCORE_WIFI_OTA)
@@ -378,6 +427,8 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		} else {
 			strcpy(reply, "OTA not active");
 		}
+#elif IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
+		strcpy(reply, ble_ota_stop() == 0 ? "BLE OTA closed" : "OTA not active");
 #else
 		strcpy(reply, "Not supported");
 #endif
@@ -510,6 +561,15 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 			 solar_state,
 			 _board->isExternalPowered() ? "yes" : "no",
 			 _board->isChargerActive() ? "yes" : "no");
+	} else if (strcmp(command, "bat") == 0) {
+		const uint16_t mv = _board->getBattMilliVolts();
+		if (mv != 0) {
+			snprintf(reply, CLI_REPLY_SIZE, "battery: %u.%02u V (%u%%)", mv / 1000U,
+				 (mv % 1000U) / 10U,
+				 (unsigned)battery_curve_lookup(&battery_curve_default, mv));
+		} else {
+			strcpy(reply, "battery: unavailable");
+		}
 	} else if (memcmp(command, "sensor get ", 11) == 0) {
 		const char* key = command + 11;
 		const char* val = _sensors->getSettingByKey(key);
@@ -539,18 +599,29 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		if (start < 0 || start >= end) {
 			strcpy(reply, "no custom var");
 		} else {
-			snprintf(dp, CLI_REPLY_SIZE - (dp - reply), "%d vars\n", end);
+			/* As upstream 017db61c, but sized by replyCap(): entries that do
+			 * not fit move to the next page, one oversized entry is truncated,
+			 * and room is kept for the "... next:N" hint. */
+			const int reply_max = (int)replyCap(sender_timestamp);
+			const int next_reserve = 16;  // room for "... next:NNN"
+			snprintf(dp, reply_max, "%d vars\n", end);
 			dp = strchr(dp, 0);
 			int i;
-			for (i = start; i < end && (dp - reply < 134); i++) {
-				snprintf(dp, CLI_REPLY_SIZE - (dp - reply), "%s=%s\n",
-				    _sensors->getSettingName(i),
-				    _sensors->getSettingValue(i));
+			for (i = start; i < end; i++) {
+				const char* name = _sensors->getSettingName(i);
+				const char* value = _sensors->getSettingValue(i);
+				if (name == NULL) name = "?";
+				if (value == NULL) value = "";
+				int room = reply_max - next_reserve - (int)(dp - reply);
+				int need = snprintf(NULL, 0, "%s=%s\n", name, value);
+				if (need >= room && i > start) break;  // continue on the next page
+				snprintf(dp, room, "%s=%s\n", name, value);
 				dp = strchr(dp, 0);
+				if (need >= room) { i++; break; }
 			}
 			if (i < end) {
-				snprintf(dp, CLI_REPLY_SIZE - (dp - reply), "... next:%d", i);
-			} else {
+				snprintf(dp, reply_max - (int)(dp - reply), "... next:%d", i);
+			} else if (dp > reply && *(dp - 1) == '\n') {
 				*(dp - 1) = 0;  // remove last CR
 			}
 		}
@@ -1111,6 +1182,11 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		}
 	} else if (memcmp(config, "rxduty", 6) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %d", (int)_prefs->rx_duty_cycle);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	} else if (memcmp(config, "bl.timeout", 10) == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %u s",
+			 mc_display_get_auto_off_ms() / 1000);
+#endif
 	} else if (memcmp(config, "display.rotate", 14) == 0) {
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_ROTATE_SUPPORTED
 		// Report the live panel state, not the stored byte: they only
@@ -1483,12 +1559,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 	} else if (memcmp(config, "repeat ", 7) == 0) {
 		bool on = memcmp(&config[7], "on", 2) == 0;
 		if (_callbacks->hasOffgridMode() && (on || memcmp(&config[7], "off", 3) == 0)) {
-			/* Local only: it moves the node to another frequency. */
-			if (sender_timestamp == 0) {
-				_callbacks->setOffgridMode(on, reply);
-			} else {
-				strcpy(reply, "Error: local only");
-			}
+			_callbacks->setOffgridMode(on, reply);
 		} else if (on) {
 			_prefs->disable_fwd = 0;
 			savePrefs();
@@ -1676,6 +1747,29 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		} else {
 			strcpy(reply, "Error: must be 0, 1, on, or off");
 		}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	} else if (memcmp(config, "bl.timeout ", 11) == 0) {
+		/* Display auto-off window in seconds; 0 keeps the backlight
+		 * dark.  The display layer works in ms. */
+		char *end;
+		unsigned long v = strtoul(&config[11], &end, 10);
+
+		if ((*end != '\0' && *end != ' ') || v > 3600) {
+			strcpy(reply, "Error: bl.timeout <s> 0..3600 (0 = backlight off)");
+		} else {
+			_prefs->bl_timeout_ms = (uint32_t)(v * 1000);
+			if (v > 0) {
+				/* Remember the window: the BACKLIGHT toggle
+				 * brings it back after a 0. */
+				_prefs->bl_window_ms = _prefs->bl_timeout_ms;
+			}
+			savePrefs();
+			mc_display_set_auto_off_ms(_prefs->bl_timeout_ms);
+			mc_display_reset_auto_off();
+			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.timeout=%u",
+				 (unsigned)v);
+		}
+#endif
 	} else if (memcmp(config, "display.rotate ", 15) == 0) {
 		// Rotate the panel 180 degrees for cases that mount it upside down.
 		// Applied immediately -- the SSD1306/SH1106 remap is two bytes on

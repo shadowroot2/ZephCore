@@ -55,11 +55,49 @@ get/set nav.telemetry.interval
 - `nav.interval` — vContact-ритм (по умолчанию 1 мин; 0 = без уведомлений
   навигации в vContact). Подробности — в [cli/companion.md](cli/companion.md).
 
+## Tracking companion (при GNSS)
+
+- `tracking on|off` — периодические отчёты координат в группу `tracking.group`;
+  при выключении — итог маршрута.
+- `tracking join [<token>|y]` — присоединение к приватной группе по слепку
+  `ZJ1…`. Без аргументов — повторно выдать слепок текущей группы (тот же ключ,
+  без ротации): ответ и копия в vContact для пересылки новым участникам. Для
+  публичной группы слепок безключевой — её ключ и так выводится из имени.
+  Первый шаг с токеном показывает расшифрованное имя и маску ключа
+  (`Join "семья" (key 0f3c…4f60)?`, для публичной — `Join "#семья" (public)?`),
+  второй — `tracking join y` — создаёт группу,
+  включает `tracking.private` и перезагружает узел (приложение переподключается
+  и видит группу). Маска нужна для сверки голосом; целиком ключ в vContact не
+  уходит. Слепок — скрэмбл с фиксированной маской, CRC-16 и base32: утаивание
+  и защита от опечаток, не криптографическое шифрование. Только локально.
+- `get/set tracking.group <имя>` — группа отправки. Имя с `#` — публичный канал:
+  ключ детерминирован именем (SHA-256), трафик читает любой, кто знает имя. Имя
+  без `#` — приватная группа со своим ключом. Ответ: `tracking.group: #семья
+  (public)` / `tracking.group: семья (private)`. Установка — только локально; уже заданный
+  ключ группы сохраняется (перепривязка ключ не ротирует). Ключ дублируется в
+  prefs.json — потерянный канал группы пересоздаётся при первой отправке трека
+  или nav с тем же ключом.
+- `get/set tracking.group.key <hex>` — ключ группы: 32 hex-символа = 16 байт,
+  произвольное значение, главное — одинаковое у всех участников. Пока группа
+  публичная — `group is public`. Заданный ключ делает группу приватной.
+  **Только локально** — ключ не должен уходить в эфир.
+- `get/set tracking.private 0|1` — 0: группа снова `#имя` с ключом из имени;
+  1: приватная — действует заданный ключ, а если его нет, генерируется
+  (случайные 16 байт) и отдаётся в ответе для инвайта участникам. Сгенерированный
+  в vContact уходят два сообщения — `🔑 Трекинг-группа "имя"` и отдельно
+  слепок `tracking join ZJ1…` (команда одной строкой, копируется только она) —
+  их пересылают участникам; сам ключ в vContact не уходит, в группу по LoRa — тоже.
+  **Только локально** (ответ на 1 содержит ключ).
+- Ключ участникам кладёт приложение (companion `setChannel`: имя + 16 байт),
+  узел хранит его в канал-таблице. Смена ключа = перевыпуск группы: новый
+  ключ нужен всем участникам, старый остаётся у вышедших.
+
 ## Геозона companion (geo, при GNSS)
 
 ```text
 geo [on|off|save|log]
-get/set geo.point
+get geo.center
+set geo.center [<lat>,<lon>]
 get/set geo.radius
 ```
 
@@ -76,10 +114,27 @@ get/set geo.radius
 - `geo log` — время последних входа и выхода: `last in: 22.12.2006 17:44:22; out: 22.12.2006 17:50:03`
   (местное время по `tz.offset`; `-` пока событий не было) и статистика дня: `today: outside 2ч15м; in 3, out 3` (до часа — только минуты: `outside 8м`)
   (время вне зоны с начала местных суток, счётчики входов/выходов; всё переживает перезагрузку).
-- `geo save` — точка с текущего фикса (как `wp save`), local-only (на M3-MAMA доступно удалённо). Удалённо
-  координаты правятся только через `set geo.point 43.241117,76.927301`.
+- `geo save` и `set geo.center` без аргументов — центр с текущего GPS-фикса (как `wp save`), со звуковым подтверждением; доступны и удалённо. `set geo.center 43.241117,76.927301` — задать координаты вручную (тоже со звуком), доступно и удалённо.
 - `set geo.radius <m>` — радиус в метрах (50..50000, по умолчанию 3000),
   local-only. Подробности — в [cli/companion.md](cli/companion.md).
+
+## Быстрые ответы companion (reply)
+
+```text
+reply get <n>
+reply set <n> <text>
+```
+
+Только сборки с дисплеем (`CONFIG_ZEPHCORE_UI_DISPLAY`): без экрана нет
+ни ленты, ни слотов, ни команд `reply`. В BLE/app CLI они в группе
+`quick-reply` (`help quick-reply`), сразу после `mesh`.
+
+- Семь готовых фраз для отправки с экрана ленты сообщений; слоты `1..7`
+  (`qr0..qr6` в prefs.json), лимит — 30 символов, пробелы считаются.
+- `reply set <n> <text>` — текст до конца строки, ответ `OK - reply 3: Иду`;
+  пустой текст очищает слот (`OK - reply 3: cleared`), пустой слот ничего
+  не отправляет. Локально (USB/BLE), сохраняется в prefs.json.
+- `reply get <n>` — `> Иду`; пустой слот — `> `.
 
 ## Bluetooth companion (pin)
 
@@ -123,9 +178,8 @@ help
 │  └─ tempradio <freq> <bw> <sf> <cr> <minutes>
 ├─ region
 │  ├─ region
-│  ├─ region get|put|remove|list
-│  ├─ region def|load|save
-│  └─ region allowf|denyf|home|default
+│  ├─ region [def|get|put|remove|list|load|save]
+│  └─ region [allowf|denyf|home|default]
 ├─ cad (кроме SX127x)
 │  ├─ get cad
 │  ├─ get cad.stats
@@ -144,19 +198,19 @@ help
 │  ├─ get/set loop.detect
 │  ├─ get/set meshtimesync
 │  ├─ get/set multi.acks
+│  └─ get/set backoff.multiplier
+├─ flood
 │  ├─ get/set flood.advert.interval
 │  ├─ get/set flood.max
 │  ├─ get/set flood.max.advert
-│  ├─ get/set flood.max.unscoped
-│  └─ get/set backoff.multiplier
+│  └─ get/set flood.max.unscoped
 ├─ find
 │  ├─ discover.neighbors
 │  ├─ neighbors
 │  └─ neighbor.remove <pubkey>
 ├─ gps
 │  ├─ gps (при GNSS)
-│  ├─ gps on|off (при GNSS)
-│  ├─ gps sync|setloc|advert (при GNSS)
+│  ├─ gps [on|off|sync|setloc|advert] (при GNSS)
 │  ├─ gps advert (без GNSS)
 │  ├─ get gps diag (при GNSS)
 │  ├─ get/set gps duty (при GNSS)
@@ -169,32 +223,34 @@ help
 │  ├─ get/set leds.hb (при heartbeat LED)
 │  ├─ get/set leds.radio (при radio LED)
 │  ├─ get/set display.rotate (при поддержке поворота панели)
+│  ├─ get/set bl.timeout (сек, e-paper frontlight; 0 = off)
 │  ├─ get/set input.rotate (при дисплее)
 │  └─ get/set tz.offset (при дисплее)
 ├─ power
 │  ├─ power
-│  ├─ powersaving on|off (при поддержке)
+│  ├─ powersaving [on|off] (при поддержке)
 │  ├─ get pwrmgt.support
 │  ├─ get pwrmgt.source (при поддержке)
 │  ├─ get pwrmgt.bootreason
 │  └─ get pwrmgt.bootmv (при поддержке)
-├─ batt
-│  ├─ battery
+├─ bat
+│  ├─ bat
 │  ├─ get/set adc.multiplier (при battery ADC)
 │  ├─ get/set battery.alert
-│  ├─ get/set battery.group
-│  ├─ get/set battery.interval
-│  └─ get/set battery.threshold
+│  ├─ get/set battery.alert.interval
+│  ├─ get/set battery.alert.threshold
+│  ├─ get/set battery.stats
+│  └─ get/set messages.group
 ├─ sensor (при GNSS)
 │  ├─ sensor get <key>
 │  ├─ sensor set <key> <value>
 │  └─ sensor list <start>
 ├─ bridge (только repeater-bridge)
-│  ├─ bridge [on|off]
-│  ├─ bridge ping|logs|unpair|bonds
-│  ├─ bridge logs N|clear
+│  ├─ bridge [on|off|ping|unpair|bonds]
+│  ├─ bridge logs [N|clear]
 │  ├─ get bridge.delay
-│  ├─ get bridge.mac
+│  └─ get bridge.mac
+├─ bridge.cfg (только repeater-bridge)
 │  ├─ set bridge.key <32-hex>
 │  ├─ get/set bridge.peer
 │  ├─ get/set bridge.priority
@@ -210,6 +266,7 @@ help
 │  ├─ stats-packets
 │  ├─ stats-radio
 │  ├─ stats-core
+│  ├─ stats-charge
 │  ├─ clear stats
 │  ├─ get pm (при ESP32 light sleep)
 │  ├─ get mem [<n>]
@@ -244,7 +301,8 @@ help
   `lna-bypass-gpios` у радио.
 - SX127x не показывает `cad`, `radio.rxgain`, `rxduty` и `dc.restarts`.
 - LED-команды — при соответствующих светодиодах; `ui` скрыта без LED и дисплея.
-  `display.rotate` требует поддержки поворота панели.
+  `display.rotate` требует поддержки поворота панели; `bl [on|off]` и
+  `bl.timeout` — отдельной подсветки (`disp_pwr_enable` в devicetree).
 - DFU, powersaving и запросы источника питания/напряжения при загрузке —
   по Kconfig-возможностям платформы. `shutdown y` — при `CONFIG_POWEROFF`.
 - `get pm` — при ESP32 light sleep; `get mem`, `get pwr`, `get loop.wakes` —
@@ -252,32 +310,46 @@ help
 - `log` — при `CONFIG_LOG`. Файла журнала у репиттера нет, поэтому `log erase`
   и выгрузка `log` в help отсутствуют.
 
-В дерево не входит `get/set autoshutdown` — порог авто-выключения по низкому
-заряду живёт только в полном локальном USB help (общая команда companion и
-серверных ролей, детали в [CLI_commands.md](CLI_commands.md)). Удалённо не
-выполняется: подстройка порога с чужого контакта может и обезвредить защиту
-(`0`), и выключить узел (`5000`).
+`get/set autoshutdown` в дерево не входит (группа `bat` занята на 157/158 байт), но по LoRa работает так же, как по USB. `set repeat` на платах с off-grid режимом тоже выполняется удалённо и сразу переводит узел на off-grid частоту. `leds [on|off]` и `bl [on|off]` работают удалённо, но в `help ui` не перечислены.
 
 Максимальный размер группы: 158 байт с NUL. `rf` LR2021 — 149/158,
-`mesh` — 156/158, `bridge` BLE — 157/158, ESP-NOW — 133/158.
+`mesh` — 143/158, `flood` — 100/158, `ui` — 153/158, `bat` — 157/158, `bridge` BLE — 88/158, ESP-NOW — 53/158, `bridge.cfg` — 88/158.
 
-### Вид `help mesh` на устройстве
+### Вид `help mesh` и `help flood` на устройстве
 
 ```text
 advert[.zerohop]
-get/set:
-repeat
-advert.interval
-loop.detect
-meshtimesync
-multi.acks
-flood.{advert.interval,max,max.advert,max.unscoped}
-backoff.multiplier
+get/set repeat
+get/set advert.interval
+get/set loop.detect
+get/set meshtimesync
+get/set multi.acks
+get/set backoff.multiplier
 ```
 
-`get/set:` относится ко всем следующим настройкам. Скобки после `flood.`
-перечисляют суффиксы: например, `get flood.max` или `set flood.max 3`.
-Ответ занимает 156 байт с NUL при пределе 158; имена не разрываются между строками.
+```text
+get/set flood.advert.interval
+get/set flood.max
+get/set flood.max.advert
+get/set flood.max.unscoped
+```
+
+У каждой настройки своя строка `get/set`. Одной группой `mesh` с такими строками было бы больше 158 байт, поэтому настройки `flood.*` вынесены в `help flood`.
+
+### Вид `help ui` на устройстве — максимальная конфигурация
+
+```text
+get/set leds
+get/set leds.brightness
+get/set leds.hb
+get/set leds.radio
+get/set display.rotate
+get/set bl.timeout
+get/set input.rotate
+get/set tz.offset
+```
+
+Ответ занимает 153 байта с NUL при пределе 158.
 
 ### help rf — максимальная конфигурация
 
@@ -300,37 +372,29 @@ tempradio f bw sf cr min
 
 Размер с NUL: 149/158 байт.
 
-### help bridge — BLE
+### help bridge и help bridge.cfg
+
+Группы есть только в роли repeater-bridge: `help bridge` — команды и `get`, `help bridge.cfg` — `set bridge.key` и настройки `get/set`.
+Одной группой с отдельной строкой `get/set` у каждой настройки BLE-вариант был бы 176 байт при пределе 158.
 
 ```text
-bridge [on|off]
-bridge ping|unpair|bonds
+[help bridge — BLE, 88/158]
+bridge [on|off|ping|unpair|bonds]
 bridge logs [N|clear]
-get bridge.delay|mac
-set bridge.key <32-hex>
-get/set:
-bridge.peer
-bridge.priority
-bridge.type
-```
-
-Размер с NUL: 157/158 байт.
-
-### help bridge — ESP-NOW
-
-```text
-bridge [on|off]
-bridge ping
 get bridge.delay
 get bridge.mac
-set bridge.key <32-hex>
-get/set:
-bridge.peer
-bridge.priority
-bridge.type
-```
 
-Размер с NUL: 133/158 байт.
+[help bridge — ESP-NOW, 53/158]
+bridge [on|off|ping]
+get bridge.delay
+get bridge.mac
+
+[help bridge.cfg — оба транспорта, 88/158]
+set bridge.key <32-hex>
+get/set bridge.peer
+get/set bridge.priority
+get/set bridge.type
+```
 
 `get/set tz.offset`: −12..+14 часов с шагом 0.25; `get` сохраняет точность
 четверти часа. Это только экранный offset, UTC и сетевые метки не меняются.

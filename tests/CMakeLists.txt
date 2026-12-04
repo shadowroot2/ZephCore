@@ -15,6 +15,7 @@ add_executable(zephcore_unit
   unit/timesync_tests.cpp
   unit/helper_tests.cpp
   unit/tracking_backlog_tests.cpp
+  unit/battery_stat_tests.cpp
   unit/timezone_tests.cpp
   unit/sensor_manager_tests.cpp
   unit/radio_tests.cpp
@@ -24,6 +25,9 @@ add_executable(zephcore_unit
   unit/lpp_tests.cpp
   unit/telemetry_text_tests.cpp
   unit/kiss_modem_tests.cpp
+  unit/chat_contacts_tests.cpp
+  unit/feed_tests.cpp
+  unit/display_charset_tests.cpp
   support/hash_capture.cpp
   support/identity_utils_boundary.cpp
   ${PRODUCTION}/src/Dispatcher.cpp
@@ -32,6 +36,8 @@ add_executable(zephcore_unit
   ${PRODUCTION}/lib/monocypher/monocypher-ed25519.c
   ${PRODUCTION}/src/Packet.cpp
   ${PRODUCTION}/src/StaticPoolPacketManager.cpp
+  ${PRODUCTION}/src/Mesh.cpp
+  ${PRODUCTION}/helpers/BaseChatMesh.cpp
   ${PRODUCTION}/src/ContentionTracker.cpp
   ${PRODUCTION}/helpers/AdvertDataHelpers.cpp
   ${PRODUCTION}/helpers/MeshTimeSync.cpp
@@ -50,9 +56,11 @@ target_compile_definitions(zephcore_unit PRIVATE CONFIG_ZEPHCORE_PACKET_LOGGING=
   CONFIG_ZEPHCORE_ROLE_REPEATER_BASE=1
   CONFIG_ZEPHCORE_GPS_SATELLITE_TELEMETRY=1
   CONFIG_ZEPHCORE_UI_TIMEZONE_OFFSET_MINUTES=300
+  CONFIG_ZEPHCORE_UI_DISPLAY=1
   CONFIG_ZEPHCORE_UI_DESIGN_JOYSTICK=1 CONFIG_ZEPHCORE_UI_DESIGN_BUTTON=0)
 target_include_directories(zephcore_unit PRIVATE
   support unit ${PRODUCTION} ${PRODUCTION}/include ${PRODUCTION}/helpers ${PRODUCTION}/helpers/compat
+  ${PRODUCTION}/helpers/ui
   ${PRODUCTION}/lib/monocypher
   ${PRODUCTION}/adapters/radio
   ${PRODUCTION}/adapters/gps

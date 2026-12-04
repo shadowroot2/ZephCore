@@ -104,6 +104,10 @@ static bool available;
 static bool enabled = true;
 static bool sample_work_initialized;
 static bool accel_power_enabled;
+#if defined(CONFIG_BOARD_T1000_E)
+static bool sensor_power_held;
+static bool sensor_enable_held;
+#endif
 
 static const fall_profile &active_profile(void)
 {
@@ -191,11 +195,22 @@ static int accel_power_on(void)
 
 static void accel_power_off(void)
 {
-	if (!accel_power_enabled) {
-		return;
+#if defined(CONFIG_BOARD_T1000_E)
+	if (sensor_enable_held) {
+		(void)regulator_disable(t1000_sensor_enable);
+		sensor_enable_held = false;
 	}
-	(void)regulator_disable(accel_power);
-	accel_power_enabled = false;
+#endif
+	if (accel_power_enabled) {
+		(void)regulator_disable(accel_power);
+		accel_power_enabled = false;
+	}
+#if defined(CONFIG_BOARD_T1000_E)
+	if (sensor_power_held) {
+		(void)regulator_disable(t1000_sensor_power);
+		sensor_power_held = false;
+	}
+#endif
 }
 
 #if defined(CONFIG_BOARD_THINKNODE_M3)
@@ -260,17 +275,23 @@ static int accel_init(void)
 	    !device_is_ready(t1000_sensor_enable)) {
 		return -ENODEV;
 	}
-	rc = regulator_enable(t1000_sensor_power);
-	if (rc != 0) {
-		return rc;
+	if (!sensor_power_held) {
+		rc = regulator_enable(t1000_sensor_power);
+		if (rc != 0) {
+			return rc;
+		}
+		sensor_power_held = true;
 	}
 	rc = accel_power_on();
 	if (rc != 0) {
 		return rc;
 	}
-	rc = regulator_enable(t1000_sensor_enable);
-	if (rc != 0) {
-		return rc;
+	if (!sensor_enable_held) {
+		rc = regulator_enable(t1000_sensor_enable);
+		if (rc != 0) {
+			return rc;
+		}
+		sensor_enable_held = true;
 	}
 	k_sleep(K_MSEC(20));
 	/* The T1000-E QMA6100P can leave SDA low while its rail comes up.  The

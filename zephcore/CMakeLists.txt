@@ -42,7 +42,7 @@ list(APPEND BOARD_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 # Service advertises (CONFIG_BT_DIS_FW_REV_STR, generated from it below), what the
 # GitHub release is tagged/named, and what the Mesh America catalog uses as its
 # version key. The release workflow reads this line directly — keep its form.
-set(ZEPHCORE_FIRMWARE_VERSION "1.18.1-zephcore")
+set(ZEPHCORE_FIRMWARE_VERSION "1.18.2-zephcore")
 
 # ========== Helpers ==========
 # Append FILE to the overlay list once, keeping its FIRST position. Position is
@@ -231,6 +231,17 @@ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
     if(ZEPHCORE_BUILD_ROLE STREQUAL "repeater" AND NOT BOARD MATCHES "/esp32/")
         zephcore_add_conf(${_zc}/wifi_ota.conf)
         message(STATUS "  WiFi OTA: auto-enabled (ESP32 repeater)")
+    endif()
+
+    # BLE OTA (MCUmgr SMP) for companions on MCUboot images: S3/C-series built
+    # with --sysbuild, as every release is. A plain simple-boot build has no
+    # slot1 and the classic ESP32 has no MCUboot, so both go without; a board
+    # without the DRAM opts out with `ble_ota: false` in its zephcore.yml
+    # (devdocs/lld/08-connectivity.md, ADR 0011).
+    if(ZEPHCORE_BUILD_ROLE STREQUAL "companion" AND SYSBUILD AND NOT BOARD MATCHES "/esp32/"
+       AND NOT ZEPHCORE_BOARD_NO_BLE_OTA)
+        zephcore_add_conf(${_zc}/ble_ota.conf)
+        message(STATUS "  BLE OTA: auto-enabled (companion, MCUboot)")
     endif()
 
     # WiFi companion (app over TCP beside BLE and USB) on boards whose
@@ -591,6 +602,7 @@ if(CONFIG_ZEPHCORE_ROLE_REPEATER_BASE OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
   target_sources(app PRIVATE
     src/server_main_common.cpp
     app/RepeaterDataStore.cpp
+    app/BatteryAlert.cpp
     app/PowerPolicy.cpp
     helpers/ClientACL.cpp
     helpers/RegionMap.cpp
@@ -710,7 +722,8 @@ else()
     # COMPANION_SERIAL (e.g. plain ESP32/S3 companions) failed to link otherwise.
     helpers/CommonCLI.cpp
   )
-  if(BOARD MATCHES "^(thinknode_m3|t1000_e)(/|$)")
+  dt_alias(accel_power_path PROPERTY "accel-power")
+  if(accel_power_path)
     target_sources(app PRIVATE adapters/sensors/FallDetector.cpp)
   endif()
   # Companion transports: main_companion.cpp registers every one the build
@@ -794,6 +807,7 @@ if(CONFIG_ZEPHCORE_UI_DISPLAY)
   target_sources(app PRIVATE
     helpers/ui/display.c
     helpers/ui/cfb_font_0608.c
+    helpers/ui/cfb_font_1016_ext.c
   )
 endif()
 
@@ -872,6 +886,13 @@ if(CONFIG_ZEPHCORE_WIFI_OTA)
   # Register per-service HTTP resource iterable section (required by Zephyr HTTP server).
   # Without this, the linker can't find _http_resource_desc_ota_service_list_start/end.
   zephyr_linker_sources(SECTIONS ${CMAKE_CURRENT_SOURCE_DIR}/adapters/ota/sections-rom.ld)
+endif()
+
+# ========== BLE OTA (MCUmgr SMP, companion prototype) ==========
+if(CONFIG_ZEPHCORE_BLE_OTA)
+  message(STATUS "ZephCore BLE OTA: ENABLED")
+  target_sources(app PRIVATE adapters/ota/ble_ota.c)
+  target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/adapters/ota)
 endif()
 
 # ========== Post-build: Generate DFU zip for OTA updates (nRF52 only) ==========

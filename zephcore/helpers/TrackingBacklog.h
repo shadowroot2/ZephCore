@@ -21,7 +21,8 @@
 
 #include <TrackingMessage.h>
 
-#define TRACKING_BACKLOG_SLOTS 16
+/* 2 h of points at the 5-minute minimum report interval. */
+#define TRACKING_BACKLOG_SLOTS 24
 /* The verdict must cover ContentionTracker's whole dupe window: it asks
  * once (extractDupeCount finalizes the entry), so a deadline inside the
  * window throws away repeats still to come — the point is then re-sent to
@@ -32,8 +33,11 @@
  * is due only once the backlog is out and goes live as always. */
 #define TRACKING_BACKLOG_PROBE_LEAD_MS 150000
 /* With no report running (`tracking off`) the probe repeats on this period
- * so an ended session still flushes what accumulated. */
+ * so an ended session still flushes what accumulated — but only so many
+ * times: a send nobody repeats would otherwise go out again and again
+ * forever. */
 #define TRACKING_BACKLOG_PROBE_RETRY_MS 60000
+#define TRACKING_BACKLOG_PROBE_MAX_TRIES 10
 
 enum tracking_backlog_action {
 	TRACKING_BACKLOG_IDLE = 0,
@@ -53,6 +57,9 @@ struct tracking_backlog {
 	bool inflight_live;    /* a live report: its point is not in the ring */
 	struct tracking_deferred_point inflight_live_pt;
 	int64_t next_send_ms;   /* the drain deadline (valid while draining) */
+	uint8_t probe_tries;	/* consecutive unheard probes; the tap is
+				 * closed and re-sending the same message
+				 * again and again reaches nobody */
 };
 
 static inline void tracking_backlog_reset(struct tracking_backlog *b)
@@ -134,6 +141,12 @@ static inline void tracking_backlog_verdict(struct tracking_backlog *b, bool hea
 					      b->inflight_live_pt.lat_ndeg,
 					      b->inflight_live_pt.lon_ndeg);
 			b->draining = false;
+		} else {
+			/* The tap is open: the backlog may flush now. */
+			b->draining = true;
+			b->probe_tries = 0;
+			b->next_send_ms = b->inflight_sent_ms +
+					  TRACKING_BACKLOG_DRAIN_INTERVAL_MS;
 		}
 		b->inflight = false;
 		return;
@@ -148,11 +161,24 @@ static inline void tracking_backlog_verdict(struct tracking_backlog *b, bool hea
 		/* The tap is open: the next message goes out on the drain
 		 * cadence even if only the fresh report is left. */
 		b->draining = true;
+		b->probe_tries = 0;
 		b->next_send_ms = b->inflight_sent_ms + TRACKING_BACKLOG_DRAIN_INTERVAL_MS;
 	} else {
 		b->draining = false;
+		/* The tap is closed; a couple more probes and the message
+		 * has to wait for a live report to reopen it. */
+		if (b->probe_tries < 255) {
+			b->probe_tries++;
+		}
 	}
 	b->inflight = false;
+}
+
+/* Whether another probe send is worth trying: after tracking off a send
+ * nobody repeats is re-sent only TRACKING_BACKLOG_PROBE_MAX_TRIES times. */
+static inline bool tracking_backlog_may_probe(const struct tracking_backlog *b)
+{
+	return b->probe_tries < TRACKING_BACKLOG_PROBE_MAX_TRIES;
 }
 
 /* What to do at now_ms: VERDICT when the inflight send is due its heard

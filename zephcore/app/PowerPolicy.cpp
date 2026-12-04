@@ -7,6 +7,9 @@
 
 #include <adapters/board/zephyr_poweroff.h>
 #include <helpers/ui/ui_task.h>
+#if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
+#include "ble_ota.h"
+#endif
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -27,14 +30,20 @@ LOG_MODULE_REGISTER(zephcore_power_policy, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #define CONFIRM_COUNT      3       /* 3 x 30 s: a TX sag cannot trigger either */
 #define ALERT_REARM_MV     150     /* the alert re-arms this far above its threshold */
 
-/* With an app connected, the power-off waits this long so the notice's
- * notify -> fetch -> send round-trip can finish. */
+/* The power-off waits for the notices to go out, at most this long. */
 #define SHUTDOWN_GRACE_MS  8000
+#define SHUTDOWN_POLL_MS   100
 
 #if HAS_AUTO_SHUTDOWN
+static bool (*s_shutdown_busy)(void);
+static int64_t s_shutdown_deadline_ms;
+
 static void shutdown_work_fn(struct k_work *work)
 {
-	ARG_UNUSED(work);
+	if (s_shutdown_busy && s_shutdown_busy() && k_uptime_get() < s_shutdown_deadline_ms) {
+		k_work_reschedule(k_work_delayable_from_work(work), K_MSEC(SHUTDOWN_POLL_MS));
+		return;
+	}
 	zephcore_power_off();
 }
 static K_WORK_DELAYABLE_DEFINE(s_shutdown_work, shutdown_work_fn);
@@ -106,6 +115,14 @@ void PowerPolicy::checkAlert(uint16_t mv, bool on_battery)
 void PowerPolicy::checkShutdown(uint16_t mv, bool on_battery)
 {
 #if HAS_AUTO_SHUTDOWN
+#if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
+	/* An open OTA window owns the battery decision until it closes: the
+	 * upload's current draw is not a reason to cut the node mid-update. */
+	if (ble_ota_is_active()) {
+		_shutdown_low = 0;
+		return;
+	}
+#endif
 	uint16_t cutoff = _prefs->auto_shutdown_mv;
 
 	if (cutoff == 0 || mv >= cutoff) {
@@ -136,7 +153,9 @@ void PowerPolicy::checkShutdown(uint16_t mv, bool on_battery)
 #ifdef CONFIG_POWEROFF
 	if (grace) {
 		ui_show_low_battery(false);  /* draw only: the main loop must deliver */
-		k_work_schedule(&s_shutdown_work, K_MSEC(SHUTDOWN_GRACE_MS));
+		s_shutdown_busy = _hooks.shutdown_busy;
+		s_shutdown_deadline_ms = k_uptime_get() + SHUTDOWN_GRACE_MS;
+		k_work_schedule(&s_shutdown_work, K_NO_WAIT);
 		return;
 	}
 	ui_show_low_battery(true);
@@ -170,19 +189,30 @@ bool PowerPolicy::handleCommand(const char *line, char *reply, size_t cap)
 		while (*arg == ' ') {
 			arg++;
 		}
-		/* Digits only, then nothing but whitespace. */
+		/* on, off, or digits; then nothing but whitespace. */
 		char *end = NULL;
-		long v = strtol(arg, &end, 10);
+		long v;
 
+		if (strncmp(arg, "on", 2) == 0) {
+			v = AUTO_SHUTDOWN_ON_MV;
+			end = (char *)arg + 2;
+		} else if (strncmp(arg, "off", 3) == 0) {
+			v = 0;
+			end = (char *)arg + 3;
+		} else {
+			v = strtol(arg, &end, 10);
+		}
 		while (*end == ' ' || *end == '\r' || *end == '\n' || *end == '\t') {
 			end++;
 		}
-		if (arg[0] < '0' || arg[0] > '9' || *end != '\0') {
-			snprintf(reply, cap, "ERROR: numbers only (0 = off, 1-5000 mV)");
+		const bool word = arg[0] == 'o';
+
+		if ((!word && (arg[0] < '0' || arg[0] > '9')) || *end != '\0') {
+			snprintf(reply, cap, "ERROR: on, off or 1-5000 mV");
 			return true;
 		}
 		if (v > 5000) {
-			snprintf(reply, cap, "ERROR: must be 0 (off) or 1-5000 mV");
+			snprintf(reply, cap, "ERROR: on, off or 1-5000 mV");
 			return true;
 		}
 		_prefs->auto_shutdown_mv = (uint16_t)v;

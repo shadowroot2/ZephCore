@@ -13,6 +13,26 @@
       "source": "tests/unit/advert_tests.cpp"
     },
     {
+      "id": "UNIT-BATSTAT-001",
+      "name": "A bucket keeps its first and last sample and an empty one is skipped",
+      "source": "tests/unit/battery_stat_tests.cpp"
+    },
+    {
+      "id": "UNIT-BATSTAT-002",
+      "name": "The next day starts empty and a report is replaced, then cleared once sent",
+      "source": "tests/unit/battery_stat_tests.cpp"
+    },
+    {
+      "id": "UNIT-BATSTAT-003",
+      "name": "A full day fits the 160-byte group text with the longest node name",
+      "source": "tests/unit/battery_stat_tests.cpp"
+    },
+    {
+      "id": "UNIT-BATSTAT-004",
+      "name": "The day so far is listed without the prefix and header",
+      "source": "tests/unit/battery_stat_tests.cpp"
+    },
+    {
       "id": "UNIT-BATTERY-001",
       "name": "Battery endpoints interpolation multicell scaling and monotonicity",
       "source": "tests/unit/helper_tests.cpp"
@@ -68,23 +88,48 @@
       "source": "tests/unit/prefs_json_tests.cpp"
     },
     {
+      "id": "UNIT-PJSON-015",
+      "name": "Quick-reply presets fill the slots and qr0..qr6 round trip in prefs.json",
+      "source": "tests/unit/prefs_json_tests.cpp"
+    },
+    {
+      "id": "UNIT-PJSON-016",
+      "name": "Backlight off preserves its timeout across reloads",
+      "source": "tests/unit/prefs_json_tests.cpp"
+    },
+    {
+      "id": "UNIT-PJSON-017",
+      "name": "Fall detection defaults off, a saved fall_en is kept",
+      "source": "tests/unit/prefs_json_tests.cpp"
+    },
+    {
       "id": "UNIT-UI-002",
       "name": "Display timezone labels fit E-Paper rows and local epochs stay bounded",
       "source": "tests/unit/timezone_tests.cpp"
     },
     {
       "id": "UNIT-TRACK-001",
-      "name": "Tracking report carries speed and course only while moving",
+      "name": "Tracking report carries speed and course only above the noise floor",
       "source": "tests/unit/helper_tests.cpp"
     },
     {
       "id": "UNIT-TRACK-002",
-      "name": "Odometer counts moving distance, stops and max speed per session",
+      "name": "A standstill window books no distance",
       "source": "tests/unit/helper_tests.cpp"
     },
     {
       "id": "UNIT-TRACK-003",
       "name": "Session summary fits the mesh frame and pins the format",
+      "source": "tests/unit/helper_tests.cpp"
+    },
+    {
+      "id": "UNIT-TRACK-004",
+      "name": "A walk reports at once, a standstill heartbeats every third interval",
+      "source": "tests/unit/helper_tests.cpp"
+    },
+    {
+      "id": "UNIT-TRACK-005",
+      "name": "A join token round-trips the group name and key",
       "source": "tests/unit/helper_tests.cpp"
     },
     {
@@ -119,7 +164,7 @@
     },
     {
       "id": "UNIT-GEO-003",
-      "name": "set geo.point accepts exactly two in-range numbers",
+      "name": "set geo.center accepts exactly two in-range numbers",
       "source": "tests/unit/helper_tests.cpp"
     },
     {
@@ -145,6 +190,11 @@
     {
       "id": "UNIT-CLI-006",
       "name": "A set name survives every save; only FREE becomes SAVED",
+      "source": "tests/unit/helper_tests.cpp"
+    },
+    {
+      "id": "UNIT-CLI-007",
+      "name": "reply get/set parses the slot and pins the 30-char limit",
       "source": "tests/unit/helper_tests.cpp"
     },
     {
@@ -513,6 +563,16 @@
       "source": "tests/unit/policy_tests.cpp"
     },
     {
+      "id": "UNIT-CHAT-001",
+      "name": "An empty contact slot (all-zero key) matches no lookup",
+      "source": "tests/unit/chat_contacts_tests.cpp"
+    },
+    {
+      "id": "UNIT-CHAT-002",
+      "name": "sendGroupMessage refuses a negative text length",
+      "source": "tests/unit/chat_contacts_tests.cpp"
+    },
+    {
       "id": "UNIT-OFFGRID-001",
       "name": "Off-grid frequency: the three allowed, nearest per band, none above sub-GHz",
       "source": "tests/unit/policy_tests.cpp"
@@ -605,6 +665,11 @@
     {
       "id": "UNIT-PREFS-012",
       "name": "Timezone offset text: exact decimal hours and an 8-character clock label",
+      "source": "tests/unit/prefs_codec_tests.cpp"
+    },
+    {
+      "id": "UNIT-PREFS-013",
+      "name": "Fresh prefs carry the ShadoW 868 profile: 867.935 MHz, 62.5 kHz, SF8, CR 4/8",
       "source": "tests/unit/prefs_codec_tests.cpp"
     },
     {
@@ -785,6 +850,156 @@
     {
       "id": "UNIT-TRACKBUF-005",
       "name": "A full-ring drop keeps the verdict's accounting honest",
+      "source": "tests/unit/tracking_backlog_tests.cpp"
+    },
+    {
+      "id": "UNIT-CHARSET-001",
+      "name": "Cyrillic lands in 128-193 with yo in the slot after e",
+      "source": "tests/unit/display_charset_tests.cpp"
+    },
+    {
+      "id": "UNIT-CHARSET-002",
+      "name": "Latin-1 keeps 194-255, the lost range folds or drops",
+      "source": "tests/unit/display_charset_tests.cpp"
+    },
+    {
+      "id": "UNIT-CHARSET-003",
+      "name": "A Russian letter drawn like a Latin one borrows its glyph",
+      "source": "tests/unit/display_charset_tests.cpp"
+    },
+    {
+      "id": "UNIT-CHARSET-004",
+      "name": "Already display-encoded text survives a second sanitizing pass",
+      "source": "tests/unit/display_charset_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-001",
+      "name": "A chat keeps the newest message on top and evicts the oldest",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-002",
+      "name": "The list walks the kind blocks and sorts names inside one",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-003",
+      "name": "Unread counts an arrival and clears on the visit",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-004",
+      "name": "Line time is HH:MM today, +1d HH:MM yesterday, DD.MM HH:MM earlier",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-005",
+      "name": "An epoch-second clock with a negative offset stays on its own day",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-006",
+      "name": "A message reads as time, then text",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-007",
+      "name": "Emoji become text, unknown pictographs leave a mark, other text stays",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-008",
+      "name": "Rows break at a space and never split a UTF-8 sequence",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-009",
+      "name": "A row of only spaces still makes progress",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-010",
+      "name": "A lead byte cut off by the terminator never walks past it",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-011",
+      "name": "A page spills the overflow of a long message onto the next one",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-012",
+      "name": "A nickname keeps no smiley",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-013",
+      "name": "A direct chat carries its time on the text's own line",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-014",
+      "name": "Opening a chat at a row past the first never spins",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-015",
+      "name": "A message with map links keeps only the coordinates, one per row",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-016",
+      "name": "Two coordinates in one message stay on separate rows",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-017",
+      "name": "A long sender is cut to the row, never wrapped onto the text",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-018",
+      "name": "Paging past the last row wraps to the newest, never past the chat",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-019",
+      "name": "A message finds the conversation its nickname already opened",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-020",
+      "name": "A nickname loses the smiley and the gap it left behind",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-021",
+      "name": "A channel message with coordinates keeps its sender in the header",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-022",
+      "name": "A tracking report keeps its speed and sector beside the coordinates",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-023",
+      "name": "An own message wears the Я head with its outcome right-aligned",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-024",
+      "name": "An @[] quote keeps no smiley in the name it quotes",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-FEED-025",
+      "name": "A deleted channel or contact leaves the list with its messages",
+      "source": "tests/unit/feed_tests.cpp"
+    },
+    {
+      "id": "UNIT-TRACKBUF-006",
+      "name": "A send nobody repeats is probed a few times, not forever",
       "source": "tests/unit/tracking_backlog_tests.cpp"
     }
   ]

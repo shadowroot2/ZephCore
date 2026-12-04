@@ -15,11 +15,18 @@
  */
 
 #include "display.h"
+#include "display_charset.h"
+#include <zephyr/sys/iterable_sections.h>
 #include "doom_game.h"
 #include "pm_sleep_guard.h"
 
 #include <zephyr/device.h>
 #include <zephyr/display/cfb.h>
+
+/* The CFB font table lives in an iterable section; declaring its bounds lets
+ * this file index it the way cfb.c does (fb->fonts = TYPE_SECTION_START). */
+TYPE_SECTION_START_EXTERN(struct cfb_font, cfb_font);
+TYPE_SECTION_END_EXTERN(struct cfb_font, cfb_font);
 #include <zephyr/drivers/display.h>
 #include <zephyr/drivers/regulator.h>
 #include <zephyr/kernel.h>
@@ -73,6 +80,7 @@ static uint8_t  font_w;
 static uint8_t  font_h;
 static int small_font_idx;
 static int large_font_idx;
+static int active_font_idx;
 static bool     is_epd;       /* true for e-paper displays */
 
 #if MC_DISPLAY_COLOR_PANEL
@@ -195,7 +203,7 @@ static uint8_t backlight_blink_toggles_left;
 static void backlight_blink_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
-	if (backlight_blink_toggles_left == 0) {
+	if (backlight_blink_toggles_left == 0 || mc_display_get_auto_off_ms() == 0) {
 		return;
 	}
 	backlight_blink_toggles_left--;
@@ -207,7 +215,7 @@ static void backlight_blink_handler(struct k_work *work)
 
 void mc_display_backlight_blink(uint8_t times)
 {
-	if (!disp_initialized || backlight_blink_toggles_left > 0) {
+	if (!disp_initialized || mc_display_get_auto_off_ms() == 0 || backlight_blink_toggles_left > 0) {
 		return;
 	}
 	backlight_blink_toggles_left = (uint8_t)(times * 2U);
@@ -521,7 +529,9 @@ int mc_display_init(void)
 	}
 
 	/* Font selection: the smallest height by default; with LARGE_FONT the
-	 * smallest font at least 16 high, falling back to the smallest overall. */
+	 * smallest font at least 16 high, falling back to the smallest overall.
+	 * A font that does not start at ASCII (the 10x16 extension holds only
+	 * slots 128-255) is never the panel font — it would tofu every label. */
 	const bool want_large = IS_ENABLED(CONFIG_ZEPHCORE_DISPLAY_LARGE_FONT);
 	int num_fonts = cfb_get_numof_fonts(disp_dev);
 
@@ -535,6 +545,13 @@ int mc_display_init(void)
 
 		cfb_get_font_size(disp_dev, i, &fw, &fh);
 		LOG_DBG("  font[%d]: %ux%u", i, fw, fh);
+		{
+			const struct cfb_font *f = &TYPE_SECTION_START(cfb_font)[i];
+
+			if (f->first_char > ' ') {
+				continue;
+			}
+		}
 		if (want_large) {
 			if (fh >= 16 && fh < best_h) {
 				best_h = fh;
@@ -551,10 +568,19 @@ int mc_display_init(void)
 		/* No font satisfied the LARGE_FONT threshold — fall back to
 		 * the smallest so we still render something. */
 		best_idx = 0;
+		best_h = 255;
 		for (int i = 0; i < num_fonts; i++) {
 			uint8_t fw = 0, fh = 0;
 
 			cfb_get_font_size(disp_dev, i, &fw, &fh);
+			{
+				const struct cfb_font *f =
+					&TYPE_SECTION_START(cfb_font)[i];
+
+				if (f->first_char > ' ') {
+					continue;
+				}
+			}
 			if (fh < best_h) {
 				best_h = fh;
 				best_idx = i;
@@ -572,6 +598,14 @@ int mc_display_init(void)
 			uint8_t fw = 0, fh = 0;
 
 			cfb_get_font_size(disp_dev, i, &fw, &fh);
+			{
+				const struct cfb_font *f =
+					&TYPE_SECTION_START(cfb_font)[i];
+
+				if (f->first_char > ' ') {
+					continue;
+				}
+			}
 			if ((int)fw * 8 <= (int)mc_display_width() && fw > large_w) {
 				large_w = fw;
 				large_idx = i;
@@ -583,6 +617,7 @@ int mc_display_init(void)
 	}
 	small_font_idx = best_idx;
 	large_font_idx = large_idx;
+	active_font_idx = best_idx;
 	cfb_framebuffer_set_font(disp_dev, best_idx);
 	cfb_get_font_size(disp_dev, best_idx, &font_w, &font_h);
 	LOG_INF("display: selected font[%d] (%ux%u), NAV font[%d]",
@@ -670,6 +705,7 @@ void mc_display_on(void)
 		return;
 	}
 	k_work_cancel_delayable(&backlight_blink_work);
+	backlight_blink_toggles_left = 0;
 
 	if (!disp_on) {
 		/* EPD: content persists (bistable) — no need to unblank,
@@ -679,7 +715,8 @@ void mc_display_on(void)
 		}
 		disp_set_on(true);
 	}
-	backlight_set(true);
+	/* A 0 policy keeps the backlight dark forever. */
+	backlight_set(mc_display_get_auto_off_ms() > 0);
 
 	mc_display_reset_auto_off();
 }
@@ -713,6 +750,11 @@ bool mc_display_is_on(void)
 bool mc_display_is_epd(void)
 {
 	return is_epd;
+}
+
+bool mc_display_has_backlight(void)
+{
+	return backlight_reg != NULL;
 }
 
 int mc_display_set_rotated(bool rotated)
@@ -772,8 +814,57 @@ void mc_display_clear(void)
 	cfb_framebuffer_clear(disp_dev, false);
 }
 
+/* One already-sanitized display slot drawn from whichever font carries it.
+ * Zephyr's panel fonts stop at ASCII; slots 128-255 (Cyrillic, Latin-1) come
+ * from the ZephCore extension font at the same pitch, so a run of either
+ * script sits on one grid.  Returns the advance in pixels. */
+static int draw_slot(int x, int y, uint8_t slot)
+{
+	int idx = 0;
+	int best = -1;
+	int best_score = -1;
+	int w = font_w ? font_w : 1;
+
+	/* Several fonts may carry the slot (the 6x8 master covers 32-255):
+	 * prefer the one at the active font's pitch so a mixed string stays
+	 * on one grid. */
+	STRUCT_SECTION_FOREACH(cfb_font, f) {
+		if (slot >= f->first_char && slot <= f->last_char) {
+			int score = (f->width == font_w && f->height == font_h)
+					? 2
+					: 1;
+
+			if (score > best_score) {
+				best_score = score;
+				best = idx;
+			}
+		}
+		idx++;
+	}
+	if (best < 0) {
+		return w;
+	}
+	{
+		char one[2] = { (char)slot, '\0' };
+		uint8_t fw = 0, fh = 0;
+
+		if (cfb_get_font_size(disp_dev, (uint8_t)best, &fw, &fh) == 0) {
+			w = fw;
+		}
+		cfb_framebuffer_set_font(disp_dev, (uint8_t)best);
+		cfb_print(disp_dev, one, (int16_t)(x + DISP_INSET),
+			  (int16_t)(y + DISP_INSET));
+		cfb_framebuffer_set_font(disp_dev, (uint8_t)active_font_idx);
+	}
+	return w;
+}
+
 void mc_display_text(int x, int y, const char *text, bool invert)
 {
+	char slots[96];
+	bool all_ascii = true;
+	int i;
+
 	if (!disp_initialized || !text) {
 		return;
 	}
@@ -788,7 +879,41 @@ void mc_display_text(int x, int y, const char *text, bool invert)
 		epd_hash_u32(invert ? 1u : 0u);
 		epd_hash_bytes(text, strlen(text));
 	}
-	cfb_print(disp_dev, text, x + DISP_INSET, y + DISP_INSET);
+
+	/* Unicode -> 8-bit display slots.  Raw UTF-8 would be looked up byte
+	 * by byte and land on tofu in every panel font. */
+	utf8_to_display(slots, text, sizeof(slots));
+
+	for (i = 0; slots[i] != '\0'; i++) {
+		if ((uint8_t)slots[i] >= 128) {
+			all_ascii = false;
+			break;
+		}
+	}
+	if (all_ascii) {
+		/* Common case: one call, the panel's own font, its own wrap. */
+		cfb_print(disp_dev, slots, (int16_t)(x + DISP_INSET),
+			  (int16_t)(y + DISP_INSET));
+	} else {
+		for (i = 0; slots[i] != '\0'; i++) {
+			uint8_t slot = (uint8_t)slots[i];
+
+			if (slot < 128) {
+				/* One glyph at a time: cfb_print runs to the
+				 * end of the string, and everything past an
+				 * ASCII letter would be looked up in the panel
+				 * font's ASCII range and turn to tofu. */
+				char one[2] = { (char)slot, '\0' };
+
+				cfb_print(disp_dev, one,
+					  (int16_t)(x + DISP_INSET),
+					  (int16_t)(y + DISP_INSET));
+				x += font_w ? font_w : 1;
+			} else {
+				x += draw_slot(x, y, slot);
+			}
+		}
+	}
 
 	if (invert) {
 		cfb_framebuffer_invert(disp_dev);
@@ -798,11 +923,16 @@ void mc_display_text(int x, int y, const char *text, bool invert)
 #if MC_DISPLAY_COLOR_PANEL
 void mc_display_color_text(int x, int y, const char *text, uint16_t color)
 {
+	char slots[96];
+
 	if (!disp_initialized || !text) {
 		return;
 	}
+	/* The colour path draws bytes through the 6x8 glyph table, so it
+	 * wants display slots, not UTF-8. */
+	utf8_to_display(slots, text, sizeof(slots));
 
-	if (!color_queue(COLOR_OP_TEXT, x, y, 0, 0, text, color)) {
+	if (!color_queue(COLOR_OP_TEXT, x, y, 0, 0, slots, color)) {
 		mc_display_text(x, y, text, false);
 	}
 }
@@ -864,6 +994,16 @@ void mc_display_invert_rect(int x, int y, int w, int h)
 {
 	if (!disp_initialized) {
 		return;
+	}
+	if (is_epd) {
+		/* The band is part of the frame: without it a selection that
+		 * moves over the same text leaves the hash unchanged and the
+		 * panel never refreshes. */
+		epd_hash_u32(0x42414E44u);	/* "BAND" */
+		epd_hash_u32((uint32_t)x);
+		epd_hash_u32((uint32_t)y);
+		epd_hash_u32((uint32_t)w);
+		epd_hash_u32((uint32_t)h);
 	}
 	cfb_invert_area(disp_dev,
 		(uint16_t)(x + DISP_INSET), (uint16_t)(y + DISP_INSET),
@@ -948,27 +1088,59 @@ void mc_display_finalize(void)
 }
 
 static uint32_t auto_off_ms_override;
+static bool auto_off_override_set;	/* 0 is a real value: never light */
 
 void mc_display_set_auto_off_ms(uint32_t ms)
 {
 	auto_off_ms_override = ms;
+	auto_off_override_set = true;
+	if (ms == 0) {
+		/* The backlight never lights again. */
+		k_work_cancel_delayable(&backlight_blink_work);
+		backlight_blink_toggles_left = 0;
+		backlight_set(false);
+		k_work_cancel_delayable(&auto_off_work);
+	} else {
+		mc_display_reset_auto_off();
+	}
+}
+
+uint32_t mc_display_get_auto_off_ms(void)
+{
+	if (auto_off_override_set) {
+		return auto_off_ms_override;
+	}
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS
+	return CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS;
+#else
+	return 0;
+#endif
 }
 
 void mc_display_reset_auto_off(void)
 {
+	uint32_t timeout;
+
 	if (!disp_initialized) {
 		return;
 	}
-
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS
-	uint32_t timeout = auto_off_ms_override
-		? auto_off_ms_override
-		: CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS;
-
+	timeout = mc_display_get_auto_off_ms();
 	if (timeout > 0) {
 		k_work_reschedule(&auto_off_work, K_MSEC(timeout));
 	}
-#endif
+}
+
+void mc_display_on_for(uint32_t ms)
+{
+	if (!disp_initialized) {
+		return;
+	}
+	mc_display_on();
+	if (ms > 0) {
+		/* mc_display_on() armed the normal timeout; replace it with
+		 * the one-shot the caller asked for. */
+		k_work_reschedule(&auto_off_work, K_MSEC(ms));
+	}
 }
 
 void mc_display_set_auto_off_hold(bool hold)
@@ -1017,120 +1189,9 @@ const struct device *mc_display_get_device(void)
 
 /* ========== UTF-8 to display-charset sanitizer ==========
  *
- * The 6x8 font covers Latin-1 at its native code points (0xA0-0xFF) and
- * hosts 32 Latin Extended-A letters (Hungarian, Czech, Slovak, Polish, ...)
- * in the otherwise-unused C1 range 128-159 (see cfb_font_0608.c). */
-
-/* Latin Extended-A code points with a real glyph -> font slot 128-159 */
-static const struct {
-	uint16_t cp;
-	uint8_t slot;
-} latin2_slots[] = {
-	{ 0x0104, 132 }, { 0x0105, 133 },	/* A/a ogonek */
-	{ 0x0106, 134 }, { 0x0107, 135 },	/* C/c acute */
-	{ 0x010C, 136 }, { 0x010D, 137 },	/* C/c caron */
-	{ 0x0118, 140 }, { 0x0119, 141 },	/* E/e ogonek */
-	{ 0x011A, 138 }, { 0x011B, 139 },	/* E/e caron */
-	{ 0x0141, 142 }, { 0x0142, 143 },	/* L/l stroke */
-	{ 0x0143, 144 }, { 0x0144, 145 },	/* N/n acute */
-	{ 0x0150, 128 }, { 0x0151, 129 },	/* O/o double acute */
-	{ 0x0158, 146 }, { 0x0159, 147 },	/* R/r caron */
-	{ 0x015A, 148 }, { 0x015B, 149 },	/* S/s acute */
-	{ 0x0160, 150 }, { 0x0161, 151 },	/* S/s caron */
-	{ 0x016E, 152 }, { 0x016F, 153 },	/* U/u ring */
-	{ 0x0170, 130 }, { 0x0171, 131 },	/* U/u double acute */
-	{ 0x0179, 154 }, { 0x017A, 155 },	/* Z/z acute */
-	{ 0x017B, 156 }, { 0x017C, 157 },	/* Z/z dot above */
-	{ 0x017D, 158 }, { 0x017E, 159 },	/* Z/z caron */
-};
-
-/* Base-letter fold for all of Latin Extended-A (U+0100..U+017F), indexed by
- * cp - 0x100. Used for code points without a glyph slot above. */
-static const char latin_ext_a_fold[] =
-	"AaAaAa" "CcCcCcCc" "DdDd" "EeEeEeEeEe" "GgGgGgGg" "HhHh"
-	"IiIiIiIiIi" "Ii" "Jj" "Kkk" "LlLlLlLlLl" "NnNnNnnNn"
-	"OoOoOoOo" "RrRrRr" "SsSsSsSs" "TtTtTt" "UuUuUuUuUuUu"
-	"Ww" "YyY" "ZzZzZz" "s";
-
-static uint8_t display_charset_map(uint32_t cp)
-{
-	if (cp >= 0xA0 && cp <= 0xFF) {
-		return (uint8_t)cp;	/* native Latin-1 glyph */
-	}
-	if (cp >= 0x100 && cp <= 0x17F) {
-		for (size_t i = 0; i < ARRAY_SIZE(latin2_slots); i++) {
-			if (latin2_slots[i].cp == cp) {
-				return latin2_slots[i].slot;
-			}
-		}
-		return (uint8_t)latin_ext_a_fold[cp - 0x100];
-	}
-	switch (cp) {	/* Romanian uses comma-below variants */
-	case 0x218: return 'S';
-	case 0x219: return 's';
-	case 0x21A: return 'T';
-	case 0x21B: return 't';
-	default:    return 0;	/* drop: emoji, other scripts, ... */
-	}
-}
-
-void utf8_to_display(char *dst, const char *src, size_t dst_size)
-{
-	size_t di = 0;
-	size_t si = 0;
-
-	if (dst_size == 0) {
-		return;
-	}
-	while (src[si] && di < dst_size - 1) {
-		uint8_t c = (uint8_t)src[si];
-		uint32_t cp;
-		int len;
-
-		if (c < 0x80) {
-			dst[di++] = (char)c;
-			si++;
-			continue;
-		} else if ((c & 0xE0) == 0xC0) {
-			cp = c & 0x1F;
-			len = 2;
-		} else if ((c & 0xF0) == 0xE0) {
-			cp = c & 0x0F;
-			len = 3;
-		} else if ((c & 0xF8) == 0xF0) {
-			cp = c & 0x07;
-			len = 4;
-		} else {
-			/* Not a UTF-8 lead byte: already display-encoded text
-			 * (or junk) — pass through so a second sanitizing pass
-			 * is harmless. */
-			dst[di++] = (char)c;
-			si++;
-			continue;
-		}
-
-		bool valid = true;
-		for (int k = 1; k < len; k++) {
-			if (((uint8_t)src[si + k] & 0xC0) != 0x80) {
-				valid = false;
-				break;
-			}
-			cp = (cp << 6) | ((uint8_t)src[si + k] & 0x3F);
-		}
-		if (!valid) {
-			dst[di++] = (char)c;	/* lone lead byte: pass through */
-			si++;
-			continue;
-		}
-		si += len;
-
-		uint8_t out = display_charset_map(cp);
-		if (out) {
-			dst[di++] = (char)out;
-		}
-	}
-	dst[di] = '\0';
-}
+ * utf8_to_display() lives in display_charset.h (shared with host tests).
+ * The 6x8 font hosts the Russian alphabet in slots 128-193 and Latin-1
+ * A circumflex..y diaeresis in 194-255 (see cfb_font_0608.c). */
 
 /* Legacy entry point: transcode + trim leading spaces (names are sometimes
  * space-padded to game sort order). */
@@ -1154,6 +1215,7 @@ void mc_display_font_large(bool on)
 	}
 	int idx = on ? large_font_idx : small_font_idx;
 
+	active_font_idx = idx;
 	cfb_framebuffer_set_font(disp_dev, idx);
 	cfb_get_font_size(disp_dev, idx, &font_w, &font_h);
 }

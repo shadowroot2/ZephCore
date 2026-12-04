@@ -70,17 +70,17 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #if REPEATER_HELP_HAS_CAD
 		" | cad"
 #endif
-		" | mesh | find | gps"
+		" | mesh | flood | find | gps"
 #if REPEATER_HELP_HAS_UI
 		" | ui"
 #endif
 		" | "
-		"power | batt"
+		"power | bat"
 #if REPEATER_HELP_HAS_GNSS
 		" | sensor"
 #endif
 #if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
-		" | bridge"
+		" | bridge | bridge.cfg"
 #endif
 #if defined(CONFIG_ZEPHCORE_REPEATER_UPLINK) && defined(CONFIG_MQTT_LIB)
 		" | uplink"
@@ -119,20 +119,23 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"set cad.auto|offset|busycap|probe.interval");
 #endif
 	REMOTE_HELP_STRING(mesh,
-		"advert[.zerohop]\nget/set:\nrepeat\nadvert.interval\nloop.detect\n"
-		"meshtimesync\nmulti.acks\n"
-		"flood.{advert.interval,max,max.advert,max.unscoped}\nbackoff.multiplier");
+		"advert[.zerohop]\nget/set repeat\nget/set advert.interval\n"
+		"get/set loop.detect\nget/set meshtimesync\nget/set multi.acks\n"
+		"get/set backoff.multiplier");
+	REMOTE_HELP_STRING(flood,
+		"get/set flood.advert.interval\nget/set flood.max\n"
+		"get/set flood.max.advert\nget/set flood.max.unscoped");
 	REMOTE_HELP_STRING(find,
 		"discover.neighbors\nneighbors\nneighbor.remove <pubkey>");
 	REMOTE_HELP_STRING(region,
-		"region\nregion get|put|remove|list\nregion def|load|save\n"
-		"region allowf|denyf|home|default");
+		"region\nregion [def|get|put|remove|list|load|save]\n"
+		"region [allowf|denyf|home|default]");
 	REMOTE_HELP_STRING(access,
 		"password <value>\nget/set guest.password\n"
 		"setperm <permissions> <pubkey>");
 	REMOTE_HELP_STRING(gps,
 #if REPEATER_HELP_HAS_GNSS
-		"gps\ngps on|off\ngps sync|setloc|advert\nget gps diag\n"
+		"gps\ngps [on|off|sync|setloc|advert]\nget gps diag\n"
 		"get/set gps duty\nget/set gps standby\n"
 #else
 		"gps advert\n"
@@ -141,7 +144,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #if REPEATER_HELP_HAS_UI
 	REMOTE_HELP_STRING(ui,
 #if REPEATER_HELP_HAS_LEDS
-		"get/set leds\nget/set leds.brightness"
+		"\nget/set leds\nget/set leds.brightness"
 #endif
 #if REPEATER_HELP_HAS_HB_LED
 		"\nget/set leds.hb"
@@ -150,20 +153,20 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"\nget/set leds.radio"
 #endif
 #if REPEATER_HELP_HAS_DISPLAY
-#if REPEATER_HELP_HAS_LEDS
-		"\n"
-#endif
 #if REPEATER_HELP_HAS_DISPLAY_ROTATE
-		"get/set display.rotate\n"
+		"\nget/set display.rotate"
 #endif
-		"get/set input.rotate\nget/set tz.offset"
+#if MC_DISPLAY_HAS_BACKLIGHT
+		"\nget/set bl.timeout"
+#endif
+		"\nget/set input.rotate\nget/set tz.offset"
 #endif
 		);
 #endif
 	REMOTE_HELP_STRING(power,
 		"power\n"
 #if defined(CONFIG_ZEPHCORE_CLI_POWERSAVING)
-		"powersaving on|off\n"
+		"powersaving [on|off]\n"
 #endif
 		"get pwrmgt.support\n"
 #if defined(CONFIG_ZEPHCORE_CLI_PWRMGT)
@@ -174,19 +177,19 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"\nget pwrmgt.bootmv"
 #endif
 		);
-	REMOTE_HELP_STRING(batt,
-		"battery\n"
+	REMOTE_HELP_STRING(bat,
+		"bat\n"
 #if REPEATER_HELP_HAS_ADC
 		"get/set adc.multiplier\n"
 #endif
-		"get/set battery.alert\nget/set battery.group\n"
-		"get/set battery.interval\nget/set battery.threshold");
+		"get/set battery.alert\nget/set battery.alert.interval\n"
+		"get/set battery.alert.threshold\nget/set battery.stats\nget/set messages.group");
 #if REPEATER_HELP_HAS_GNSS
 	REMOTE_HELP_STRING(sensor,
 		"sensor get <key>\nsensor set <key> <value>\nsensor list <start>");
 #endif
 	REMOTE_HELP_STRING(stat,
-		"stats-packets\nstats-radio\nstats-core\nclear stats"
+		"stats-packets\nstats-radio\nstats-core\nstats-charge\nclear stats"
 #if REPEATER_HELP_HAS_PM
 		"\nget pm"
 #endif
@@ -220,12 +223,13 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		);
 #if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 	REMOTE_HELP_STRING(bridge_ble_help,
-		"bridge [on|off]\nbridge ping|unpair|bonds\nbridge logs [N|clear]\n"
-		"get bridge.delay|mac\nset bridge.key <32-hex>\n"
-		"get/set:\nbridge.peer\nbridge.priority\nbridge.type");
+		"bridge [on|off|ping|unpair|bonds]\nbridge logs [N|clear]\n"
+		"get bridge.delay\nget bridge.mac");
 	REMOTE_HELP_STRING(bridge_espnow_help,
-		"bridge [on|off]\nbridge ping\nget bridge.delay\nget bridge.mac\n"
-		"set bridge.key <32-hex>\nget/set:\nbridge.peer\nbridge.priority\nbridge.type");
+		"bridge [on|off|ping]\nget bridge.delay\nget bridge.mac");
+	REMOTE_HELP_STRING(bridge_cfg_help,
+		"set bridge.key <32-hex>\nget/set bridge.peer\n"
+		"get/set bridge.priority\nget/set bridge.type");
 #endif
 #if defined(CONFIG_ZEPHCORE_REPEATER_UPLINK) && defined(CONFIG_MQTT_LIB)
 	REMOTE_HELP_STRING(uplink,
@@ -243,13 +247,14 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 	if (strcmp(line, "help cad") == 0) return cad;
 #endif
 	if (strcmp(line, "help mesh") == 0) return mesh;
+	if (strcmp(line, "help flood") == 0) return flood;
 	if (strcmp(line, "help find") == 0) return find;
 	if (strcmp(line, "help gps") == 0) return gps;
 #if REPEATER_HELP_HAS_UI
-	if (strcmp(line, "help ui") == 0) return ui;
+	if (strcmp(line, "help ui") == 0) return ui + 1;  /* lines start with \n */
 #endif
 	if (strcmp(line, "help power") == 0) return power;
-	if (strcmp(line, "help batt") == 0) return batt;
+	if (strcmp(line, "help bat") == 0) return bat;
 #if REPEATER_HELP_HAS_GNSS
 	if (strcmp(line, "help sensor") == 0) return sensor;
 #endif
@@ -260,6 +265,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 	if (strcmp(line, "help sys") == 0) return sys;
 #if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 	if (strcmp(line, "help bridge") == 0) return bridge_ble ? bridge_ble_help : bridge_espnow_help;
+	if (strcmp(line, "help bridge.cfg") == 0) return bridge_cfg_help;
 #else
 	(void)bridge_ble;
 #endif

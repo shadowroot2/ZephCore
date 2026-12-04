@@ -32,9 +32,8 @@ help
 │  └─ tempradio <freq> <bw> <sf> <cr> <minutes>
 ├─ region
 │  ├─ region
-│  ├─ region get|put|remove|list
-│  ├─ region def|load|save
-│  └─ region allowf|denyf|home|default
+│  ├─ region [def|get|put|remove|list|load|save]
+│  └─ region [allowf|denyf|home|default]
 ├─ cad (кроме SX127x)
 │  ├─ get cad
 │  ├─ get cad.stats
@@ -53,19 +52,19 @@ help
 │  ├─ get/set loop.detect
 │  ├─ get/set meshtimesync
 │  ├─ get/set multi.acks
+│  └─ get/set backoff.multiplier
+├─ flood
 │  ├─ get/set flood.advert.interval
 │  ├─ get/set flood.max
 │  ├─ get/set flood.max.advert
-│  ├─ get/set flood.max.unscoped
-│  └─ get/set backoff.multiplier
+│  └─ get/set flood.max.unscoped
 ├─ find
 │  ├─ discover.neighbors
 │  ├─ neighbors
 │  └─ neighbor.remove <pubkey>
 ├─ gps
 │  ├─ gps (при GNSS)
-│  ├─ gps on|off (при GNSS)
-│  ├─ gps sync|setloc|advert (при GNSS)
+│  ├─ gps [on|off|sync|setloc|advert] (при GNSS)
 │  ├─ gps advert (без GNSS)
 │  ├─ get gps diag (при GNSS)
 │  ├─ get/set gps duty (при GNSS)
@@ -78,32 +77,34 @@ help
 │  ├─ get/set leds.hb (при heartbeat LED)
 │  ├─ get/set leds.radio (при radio LED)
 │  ├─ get/set display.rotate (при поддержке поворота панели)
+│  ├─ get/set bl.timeout (сек, при подсветке; 0 = off)
 │  ├─ get/set input.rotate (при дисплее)
 │  └─ get/set tz.offset (при дисплее)
 ├─ power
 │  ├─ power
-│  ├─ powersaving on|off (при поддержке)
+│  ├─ powersaving [on|off] (при поддержке)
 │  ├─ get pwrmgt.support
 │  ├─ get pwrmgt.source (при поддержке)
 │  ├─ get pwrmgt.bootreason
 │  └─ get pwrmgt.bootmv (при поддержке)
-├─ batt
-│  ├─ battery
+├─ bat
+│  ├─ bat
 │  ├─ get/set adc.multiplier (при battery ADC)
 │  ├─ get/set battery.alert
-│  ├─ get/set battery.group
-│  ├─ get/set battery.interval
-│  └─ get/set battery.threshold
+│  ├─ get/set battery.alert.interval
+│  ├─ get/set battery.alert.threshold
+│  ├─ get/set battery.stats
+│  └─ get/set messages.group
 ├─ sensor (при GNSS)
 │  ├─ sensor get <key>
 │  ├─ sensor set <key> <value>
 │  └─ sensor list <start>
 ├─ bridge (только repeater-bridge)
-│  ├─ bridge [on|off]
-│  ├─ bridge ping|logs|unpair|bonds
-│  ├─ bridge logs N|clear
+│  ├─ bridge [on|off|ping|unpair|bonds]
+│  ├─ bridge logs [N|clear]
 │  ├─ get bridge.delay
-│  ├─ get bridge.mac
+│  └─ get bridge.mac
+├─ bridge.cfg (только repeater-bridge)
 │  ├─ set bridge.key <32-hex>
 │  ├─ get/set bridge.peer
 │  ├─ get/set bridge.priority
@@ -119,6 +120,7 @@ help
 │  ├─ stats-packets
 │  ├─ stats-radio
 │  ├─ stats-core
+│  ├─ stats-charge
 │  ├─ clear stats
 │  ├─ get pm (при ESP32 light sleep)
 │  ├─ get mem [<n>]
@@ -141,8 +143,8 @@ help
    └─ shutdown y (при CONFIG_POWEROFF)
 ```
 
-Команды батареи вынесены в отдельную группу `help batt`. При ESP-NOW `help bridge`
-показывает только `bridge [on|off]`, `bridge ping`, чтение и настройку моста;
+Команды батареи вынесены в отдельную группу `help bat`; настройки `flood.*` — в группу `help flood`. `leds [on|off]` и `bl [on|off]` работают удалённо, но в `help ui` не перечислены. При ESP-NOW `help bridge`
+показывает только `bridge [on|off|ping]`, чтение и настройку моста;
 `bridge logs`, `bridge bonds` и `bridge unpair` доступны только при BLE.
 Группа `log` показывается только при `CONFIG_LOG`; `log erase` не указан,
 поскольку файл журнала в репиттере не реализован.
@@ -172,6 +174,7 @@ help
 - `stats-packets` — выводит статистику пакетов.
 - `stats-radio` — выводит статистику радио.
 - `stats-core` — выводит системную статистику.
+- `stats-charge` — выводит накопленную за сегодня статистику заряда (включается `battery.stats on`): по строке на 4-часовое окно, `[00-04] 3.98V -> 3.94V`.
 - `clear stats` — сбрасывает статистику.
 - `get role` — выводит фактическую роль устройства.
 - `get public.key` — выводит открытый ключ.
@@ -192,10 +195,13 @@ help
 - `get/set af` — читает/задаёт коэффициент паузы после передачи; связан с dutycycle формулой 100/(af+1).
 - `get/set backoff.multiplier` — читает/задаёт множитель задержки при дубликатах; 0 отключает механизм.
 - `get/set battery.alert on|off (default on)` — включает/выключает уведомления о низком заряде; по умолчанию on.
-- `get/set battery.group <name> (default #zephcore)` — задаёт группу уведомлений; по умолчанию #zephcore.
-- `get/set battery.interval <hours> (1..168, default 12)` — задаёт интервал повторных уведомлений в часах; по умолчанию 12.
-- `get/set battery.threshold <mV> (0..5000, default: board; 0=no alerts)` — задаёт порог низкого заряда в мВ; по умолчанию 3250 на nRF52, 3500 на остальных платформах. 0 означает 0 мВ и фактически отключает уведомления.
+- `get/set battery.alert.interval <hours> (1..168, default 12)` — задаёт интервал повторных уведомлений в часах; по умолчанию 12.
+- `get/set battery.alert.threshold <mV> (0..5000, default: board; 0=no alerts)` — задаёт порог низкого заряда в мВ; по умолчанию 3250 на nRF52, 3500 на остальных платформах. 0 означает 0 мВ и фактически отключает уведомления.
+- `get/set battery.stats on|off (default off)` — включает ежедневную статистику заряда: напряжение в начале и конце каждых 4 часов местного дня, в 00:00 одним сообщением уходит в `messages.group`.
 - `get/set display.rotate` — читает/задаёт разворот дисплея на 180°; только поддерживаемые дисплеи.
+- `get/set bl.timeout` — читает/задаёт окно авто-гашения подсветки после последнего нажатия, секунды (0..3600); `0` — подсветка не включается вовсе. По умолчанию 10 с. Только платы с отдельной подсветкой (e-paper frontlight); экран BACKLIGHT перед LEDS переключает on/off (со звуковым подтверждением, как LEDS) и при включении возвращает последнее выбранное окно.
+- `leds [on|off]` — короткая форма `get leds` / `set leds on|off`, как у компаньена: без аргумента выводит `> on` / `> off`; `on|off` включает или выключает все светодиоды узла сразу и сохраняет выбор. Локально (USB) и удалённо (`help ui`).
+- `bl [on|off]` — без аргумента выводит состояние подсветки с окном в секундах (`> on (5 sec)` / `> off (5 sec)`; при `off` — окно, которое вернёт `bl on`), как `leds`; `off` выключает подсветку, как экран BACKLIGHT: сохраняет текущее окно и ставит `bl.timeout` в 0; `on` возвращает последнее выбранное окно (если его нет — штатное окно платы, 10 с) и сразу зажигает подсветку. Ответ `OK - bl on (5 sec)` / `OK - bl off (5 sec)`, состояние переживает перезагрузку. Пока подсветка выключена, уведомления миганием подсветки не зажигают её. Доступно локально (USB) и удалённо (`help ui`). Только платы с отдельной подсветкой.
 - `get/set dutycycle` — читает/задаёт ограничение доли времени передачи: 1..100%.
 - `get/set extra.sf` — читает/задаёт дополнительные SF для одновременного приёма на LR2021; не для SX1262.
 - `get/set flood.advert.interval` — читает/задаёт интервал сетевых объявлений в часах.
@@ -213,6 +219,7 @@ help
 - `get/set lon` — читает/задаёт сохранённую долготу в десятичных градусах.
 - `get/set loop.detect` — читает/задаёт проверку петель: 0 — off, 1 — minimal, 2 — moderate, 3 — strict.
 - `get/set meshtimesync` — читает состояние/включает или выключает синхронизацию времени по mesh.
+- `get/set messages.group <name> (default #repeaters)` — задаёт группу уведомлений; по умолчанию #repeaters.
 - `get/set multi.acks` — читает/задаёт параметр повторных ACK.
 - `get/set name` — читает/задаёт имя узла.
 - `get/set output.power 22|28|default (nominal dBm)` — выбирает номинальную выходную мощность Heltec V4.3: 22 → SX1262 10 dBm, 28 → SX1262 22 dBm. Это не измеренная мощность; default возвращает штатный TX.
@@ -278,34 +285,26 @@ tempradio f bw sf cr min
 
 Размер с NUL: 149/158 байт.
 
-### help bridge — BLE
+### help bridge и help bridge.cfg
+
+Группы есть только в роли repeater-bridge: `help bridge` — команды и `get`, `help bridge.cfg` — `set bridge.key` и настройки `get/set`.
+Одной группой с отдельной строкой `get/set` у каждой настройки BLE-вариант был бы 176 байт при пределе 158.
 
 ```text
-bridge [on|off]
-bridge ping|unpair|bonds
+[help bridge — BLE, 88/158]
+bridge [on|off|ping|unpair|bonds]
 bridge logs [N|clear]
-get bridge.delay|mac
-set bridge.key <32-hex>
-get/set:
-bridge.peer
-bridge.priority
-bridge.type
-```
-
-Размер с NUL: 157/158 байт.
-
-### help bridge — ESP-NOW
-
-```text
-bridge [on|off]
-bridge ping
 get bridge.delay
 get bridge.mac
-set bridge.key <32-hex>
-get/set:
-bridge.peer
-bridge.priority
-bridge.type
-```
 
-Размер с NUL: 133/158 байт.
+[help bridge — ESP-NOW, 53/158]
+bridge [on|off|ping]
+get bridge.delay
+get bridge.mac
+
+[help bridge.cfg — оба транспорта, 88/158]
+set bridge.key <32-hex>
+get/set bridge.peer
+get/set bridge.priority
+get/set bridge.type
+```

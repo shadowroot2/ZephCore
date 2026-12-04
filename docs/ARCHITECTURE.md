@@ -92,7 +92,8 @@ zephcore/
 │   ├── gps/gps_power.cpp, gps_module_cfg.cpp, gps_internal.h  # module power; module configuration + diag
 │   ├── mqtt/ZephyrMQTTPublisher.c/h    # MQTT packet publisher (observer / uplink)
 │   ├── mqtt/uplink_creds.h             # WiFi/MQTT/location credentials struct (persisted by app/observer_creds)
-│   ├── ota/wifi_ota.c/h           # WiFi SoftAP + HTTP firmware upload
+│   ├── ota/wifi_ota.c/h           # WiFi SoftAP + HTTP firmware upload (ESP32 repeaters)
+│   ├── ota/ble_ota.c/h            # MCUmgr SMP over BLE firmware upload (ESP32 companions)
 │   ├── rng/ZephyrRNG.cpp/h        # Hardware CSPRNG with PRNG fallback
 │   ├── sensors/                   # ZephyrSensorManager (upstream SensorManager) over the I2C env sensors + power monitors
 │   ├── transport/                 # TCP companion (native Linux) + serial companion (STM32WL)
@@ -428,6 +429,19 @@ startReceive();                 // CAS(REST → RX) clears latch + IRQ
 
 This walks the chip through REST so the driver's `lora_recv_async` entry CAS (`REST_STATE → RX`) actually succeeds — a bare `startReceive()` from `state == RX` would fail with `-EBUSY` and set `_in_recv_mode = 0` while the driver still thinks it's in RX. After recovery, the dispatcher fires `_tx_queued_cb(1, ...)` to re-wake the loop promptly.
 
+### 5.2.3 Received Header Without Payload CRC
+
+In explicit-header mode the chip checks the payload CRC only when the received header says one is present. ZephCore and MeshCore always transmit with CRC on, so with `packet_crc_disable` false every driver rejects a frame whose received header has the CRC flag off, as it rejects a CRC error: not delivered, counted as a receive error, RX restarted.
+
+| Driver | Flag read at RX done |
+|---|---|
+| SX126x, incl. STM32WL | register `0x076B` bit 4 (DS Table 12-1), patch 0003 |
+| LR11xx | `lr11xx_radio_get_lora_rx_info()` (`GetLoRaRxHeaderInfos`, UM §7.2.14) |
+| LR20xx | `crc` of `lr20xx_radio_lora_get_packet_status()` |
+| SX127x | `RegHopChannel` `CrcOnPayload` in loramac-node `SX1276OnDio0Irq` (module patch 0001) |
+
+One register or command read per received LoRa frame. GFSK and a CRC-off configuration are unchanged. Evidence and limits: `devdocs/lld/03-radio-contract.md` §15.
+
 ### 5.3 Noise Floor EMA
 
 Algorithm in `triggerNoiseFloorCalibrate()`:
@@ -579,8 +593,8 @@ sleep.
 
 | Parameter | Default | Notes |
 |-----------|---------|-------|
-| Frequency | 869.618 MHz | EU 869.4-869.65 MHz band (500mW ERP allowed) |
-| Bandwidth | 62 kHz | |
+| Frequency | 867.935 MHz | ShadoW 868 profile; 434.030 MHz with `CONFIG_ZEPHCORE_DEFAULT_LORA_433` |
+| Bandwidth | 62.5 kHz | |
 | Spreading Factor | 8 | |
 | Coding Rate | 4/8 | |
 | Preamble | 16 symbols | |
@@ -637,7 +651,10 @@ and is not silent. All of them still appear in the boot log.
 With an app connected, button-initiated power-off queues `Powering off: button`
 on the mesh thread and leaves eight seconds for the app to fetch it before
 System OFF. Without a connected app, shutdown proceeds immediately; the
-offline queue does not survive System OFF.
+offline queue does not survive System OFF. Power-on after System OFF is the
+`sw0` button by default — the T1000-E lives by its single button. A board
+whose RESET button alone should power it on opts out with
+`zephcore,no-wake-after-poweroff` on its `sw0` node (the T-Echo does).
 
 **Identity**: seed = `SHA256("zc-vcontact" || self_prv_key || counter)`,
 pubkey = that seed's Ed25519 public point — stable per node, unique per device.
@@ -726,9 +743,11 @@ restart-reason message partially compensates) and bounded by
 
 **Low-battery policy** (`app/PowerPolicy.cpp`, companion and the server roles,
 UI or headless): the v-contact alert above (companion only) and auto-shutdown
-(`get|set autoshutdown <mV>`, 0 = off; default
+(`get|set autoshutdown <mV>`, 0 = off; companion default
 `CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS`, **3200 mV on nRF52**, 0 elsewhere
-because ESP32 cannot tell USB power from battery). Both sample every 30 s on the
+because ESP32 cannot tell USB power from battery; the server roles start with 0
+and, when it fires, post a notice in `messages.group` and power off once it is
+on the air). Both sample every 30 s on the
 housekeeping tick, act on the third low reading in a row, skip on external power,
 and treat anything under 2000 mV as "no battery" (a board without a cell reads
 0). A shutdown with an app connected sends a v-contact notice and waits a short
@@ -745,7 +764,7 @@ companion-only ones.
 Autonomous operation features:
 - **Authentication**: Password-based login with timestamp replay protection (120s window)
 - **Permission levels**: GUEST(0), READ_ONLY(1), READ_WRITE(2), ADMIN(3)
-- **Region filtering**: `RegionMap` with transport key matching per flood packet. Un-scoped floods (`mesh::isUnscopedFlood()`: plain floods, and transport floods with code 0 as upstream 1.18.0) go to the wildcard `*`, whose deny-flood flag and `flood.max.unscoped` apply to both; upstream exempts the code-0 case from both (LLD 02 section 16)
+- **Region filtering**: `RegionMap` with transport key matching per flood packet. Un-scoped floods (`mesh::isUnscopedFlood()`: plain floods, and transport floods with code 0 as upstream 1.18.0) go to the wildcard `*`, whose deny-flood flag and `flood.max.unscoped` apply to both, as upstream since `bd882a2a` (LLD 02 sections 16-17)
 - **Rate limiting**: 4 requests per 120s (discovery), 4 per 180s (anonymous), 4 failed logins per 180s
 - **Node discovery**: answers discovery requests only while forwarding is on. With `advert.interval` and `flood.advert.interval` both `0` the node is hidden and does not answer, as upstream (`isHiddenNode()`); the request still counts against the discovery rate limit
 - **Neighbor tracking**: RSSI/SNR/name/timestamp table (`CONFIG_ZEPHCORE_MAX_NEIGHBOURS`, default 50 slots)
@@ -800,19 +819,19 @@ complete role catalogue. Remote mesh admin uses categorical help: `help` lists
 groups and `help <group>` returns one group. A tagged remote reply has 158 bytes
 including its terminator; local-only secrets and destructive commands are not
 advertised remotely. Repeater power and battery commands have separate `power`
-and `batt` groups; bridge controls and configuration share `bridge`.
+and `bat` groups, and the `flood.*` settings have their own `flood` group; bridge controls and configuration share `bridge`.
 The `access` group follows `id` and contains both password settings and `setperm`.
 Repeaters reject `start ota` and `stop ota` on USB and remote CLI.
 The shared `clkreboot` command is removed ([ADR 0010](adr/0010-remove-clkreboot.md)).
 The `stat`, `log` and `sys` groups follow all optional groups.
 The `log` group is present only with Zephyr logging; bridge help follows the
-selected BLE or ESP-NOW transport. RF and bridge help use a shared `get/set:` heading with individual setting names. The mesh help uses one setting per line under a shared `get/set:` heading; flood suffixes share one complete line. Remote help omits commands whose hardware
+selected BLE or ESP-NOW transport. RF help uses a shared `get/set:` heading with individual setting names. The `mesh`, `flood`, `ui` and `bridge.cfg` groups list one `get/set` line per setting. Remote help omits commands whose hardware
 support is absent or whose repeater callback has no implementation.
 Companion remote mesh CLI has the same packet-sized
 categorical `help` model and exposes operational ZephCore settings to contacts
-with remote CLI permission. Identity and WiFi secrets, BLE PIN, RF changes,
-battery calibration, automatic-shutdown changes, power-off, firmware update and
-erase remain local. Command handlers render into the full local scratch buffer before
+with remote CLI permission, one command per line (groups `rf`, `rf.adv`, `advert`, `flood`). Identity and WiFi secrets, BLE PIN, RF changes,
+battery calibration, automatic-shutdown changes, the battery alert threshold, `v.contact`, display and input rotation, the time commands (`clock sync`, `time`, `tz.offset`), `set tracking.interval`, `set wifi.enabled`, power-off, firmware update and
+erase remain local; `bat` and `geo save` run remotely. Command handlers render into the full local scratch buffer before
 the reply is bounded to the remote packet, so local handlers cannot overflow a
 remote reply. A remote `sos` or `tracking on|off` command carries a silent-operation
 flag into the asynchronous state machine: command acknowledgement, repeated waiting
@@ -930,10 +949,35 @@ cycle) does not redirect the save, and a set name is never overwritten (only an 
 becomes `SAVED`). Navigation pins its target the same way (`nav_slot` at `nav start`): a re-selection
 does not redirect a running route.
 
+**Tracking reports (companion)**
+
+Every report interval measures displacement measurement to measurement: 25 m or more is a walk and
+reports at once (`helpers/TrackingMessage.h`, host-tested), anything within it is GPS drift and
+stands still — GNSS speed takes no part in the decision. A standstill is not silent: a `🅿️ <dur>`
+heartbeat — how long the node has not been moving — goes out every third interval after the last
+movement, and the walk that resumes one opens with the same number (`🅿️ <dur>`) only when no
+heartbeat went out; a heartbeated stand already told the story. A heartbeat is a link-alive beacon,
+not a track point: it never waits in the deferred backlog and is dropped when it cannot go out. A
+lost fix keeps the pre-gap state — standing through it stays a standstill, moving through it stays a
+walk — and sends one `🛰️` notice per outage. A report no neighbour repeated
+is deferred (below).
+
+**Tracking group (companion)**
+
+Reports go to one group channel (`prefs.tracking_group_name` + `tracking_private`). A `#name`
+group derives its key from the name — public by construction; a bare name carries a custom 16-byte
+key (created by the app, or minted by `set tracking.private 1`) and is a private group. The lookup
+(`companion_get_tracking_channel`) fails closed for a private group with no channel: a report is
+dropped rather than sent under a derived key. Key material never leaves local CLI or vContact, and
+re-pointing at a group never rotates a key it already carries. A `ZJ1` join
+token (`helpers/JoinToken.h`, host-tested) packs name+key into one pasteable
+slip for `tracking join`: scrambled with a fixed mask, CRC-16 guarded, base32
+packed — obscured and typo-proof, not encrypted.
+
 **Tracking deferred backlog (companion)**
 
 A tracking report that no neighbour repeated reached nobody. Its point (fix time + coords) waits in a
-16-slot ring (`helpers/TrackingBacklog.h`, host-tested) and is re-sent as `🕓 HH:MM 📍 <link>` lines —
+24-slot ring (`helpers/TrackingBacklog.h`, host-tested) and is re-sent as `🕓 HH:MM 📍 <link>` lines —
 two points per message, the one place where the fix's wall-clock time is shown (`tz.offset` local).
 Live reports keep their format while the ring is empty. The head is probed 2.5 min before each
 report — the whole ring drains before the report is due, so the scheduled point goes out live as
@@ -942,7 +986,7 @@ an earlier one. A send's verdict is the ContentionTracker dupe
 count asked after the whole 10 s dupe window (`extractDupeCount > 0` = heard, the joystick's criterion): heard drops
 the points the message carried and the ring then flushes one message per 10 s; not heard keeps them
 and the head is probed again in the next report window (every 60 s while `tracking off`, so an ended
-session still flushes). The ring evicts the oldest of its 16 points (~80 min at the 5-minute minimum
+session still flushes). The ring evicts the oldest of its 24 points (~2 h at the 5-minute minimum
 interval) — the newest positions are the ones a searcher needs.
 
 **Boot advert (all roles)**
@@ -966,12 +1010,12 @@ the low-battery policy, both keeping their 8 s grace so the notice reaches the a
 
 **Geofence (`geo`, companion)**
 
-One saved point (`prefs.geo_lat_e7/geo_lon_e7`, via `geo save` or `set geo.point`) and one radius in meters
+One saved point (`prefs.geo_lat_e7/geo_lon_e7`, via `geo save`, a bare `set geo.center` or `set geo.center <lat>,<lon>`) and one radius in meters
 (`prefs.geo_radius_m`, default 3000, range 50..50000) guard the node itself (ADR 0011). `geo on` pins
 the GPS at 500 s when it is the only user (see the ownership rules above) and is refused only while a
 point save is running. The toggle persists (`prefs.geo_on`): a stored `on` re-pins the duty at boot and
-the first fix reports the zone state once (`geofence_boot_arm`). `geo save` is the `wp save` pipeline
-with a geo target. Evaluation is per fresh fix (age ≤ 30 s)
+the first fix reports the zone state once (`geofence_boot_arm`). `geo save` (also a bare `set geo.center`) is the `wp save` pipeline
+with a geo target; it and a coordinate `set geo.center` play the save melody. Evaluation is per fresh fix (age ≤ 30 s)
 on the main-thread fix event (`helpers/GeoFence.h`, host-tested): exit fires on the first fix
 beyond the radius, return on dropping below radius − 50 m (hysteresis clamped to radius/2 under
 100 m, so a minimum-radius zone keeps a return band), and each event fires once per state change.
@@ -1046,7 +1090,14 @@ driver. Persisted in `prefs.json` as `zc.leds_brightness`; it is not part of the
   session.
   TLS is used without certificate verification, but the chain still has to be parsed: the uplink and observer
   builds carry P-256 and P-384 with SHA-256 and SHA-384 for that.
-- **`adapters/ota/wifi_ota.c`**: WiFi SoftAP + HTTP firmware upload to MCUboot slot1 (ESP32, requires `--sysbuild`)
+- **`adapters/ota/wifi_ota.c`**: WiFi SoftAP + HTTP firmware upload to MCUboot slot1 (ESP32 repeaters, requires `--sysbuild`)
+- **`adapters/ota/ble_ota.c`**: MCUmgr SMP over BLE into MCUboot slot1 (ESP32 companions built with `--sysbuild`, `boards/common/ble_ota.conf`
+  auto-included; a board opts out with `ble_ota: false` in `zephcore.yml`). The SMP service is registered only while an OTA
+  window is open (`start ota` or the UI's DFU entry, 600 s, held open while an upload runs; `stop ota` closes it), so the boot
+  GATT table is unchanged; it needs a passkey-bonded link. Payload: `<board>-update.bin` via nRF Connect Device Manager;
+  MCUboot copies it on the client's reset. 1 KB x 4 SMP buffers, progressive erase. ~7.5 KB DRAM. ([ADR 0011](adr/0011-esp32-companion-ble-ota.md))
+  While the window is open the companion parks SOS (a live one is cancelled), Fall, Tracking, Nav and GPS on the mesh
+  thread (`MESH_EVENT_BLE_OTA`), and the low-battery auto-shutdown holds off; a closed window restores Fall and GPS.
 
 Companion transports, as upstream's `companion_radio`: each is a `BaseSerialInterface`
 (`adapters/transport/CompanionInterfaces.h`) registered in one `MultiSerialInterface`, so
@@ -1091,11 +1142,105 @@ Color TFT panels (T114, T096, Wireless Tracker) are wrapped as 1bpp displays for
 
 ### 8.2 Pages (Button UI)
 
-**Companion** (up to 16 pages): Messages, Recent, Radio, Traffic, Bluetooth,
-WiFi (WiFi companion builds only), Advert, GPS, Tracking, SOS, Buzzer (if
-buzzer present), LEDs, Sensors, Offgrid, DFU, Shutdown. Manual shutdown renders
-`Power OFF` before entering the shared power-off path; e-paper retains the final
-frame.
+**Repeater and room server** (`ZEPHCORE_UI_SERVER`, `helpers/ui/ui_task.h`): Status, Radio, Backlight
+(boards with a frontlight supply), LEDs, Shutdown, and DFU on nRF52 and ESP32-S3 (a double press runs
+`start dfu`); a bridge adds Bridge and Bridge info after Radio. Everything a companion owns is not
+compiled in: the messages, feed and quick-reply code (and the `ui_state` they need), the SOS, tracking,
+NAV, off-grid, Bluetooth, WiFi and buzzer-mode pages and their key actions, the SOS hold gesture and the
+Doom easter egg. The button UI of these roles still reaches the mesh only through posted requests: 5 taps
+send a flood advert, the GPS tap and switch run `gps on|off`, the DFU page runs `start dfu`; all are
+applied on the main thread (`MESH_EVENT_UI_ACTION` in `server_main_common.cpp`).
+
+**Companion** (up to 17 pages): Messages, Public, Recent, Radio, Traffic,
+Bluetooth, WiFi (WiFi companion builds only), Advert, GPS, Tracking, SOS,
+Buzzer (if buzzer present), Backlight (e-paper frontlight boards),
+LEDs, Sensors, Offgrid, DFU (nRF52: reboot to the
+BLE DFU bootloader; ESP32 BLE OTA builds: open the BLE OTA window; absent
+elsewhere), Shutdown. Manual shutdown renders `Power OFF` before entering the
+shared power-off path; e-paper retains the final frame.
+
+The **Backlight** page and the `bl [on|off]` command are one switch
+(`setBacklightEnabled()` in `helpers/NodePrefs.h`): off moves `bl_timeout_ms` into
+`bl_window_ms` and stores `0`, on brings the window back (the board default when
+none was kept). `0` means the backlight never lights, message blinks included.
+Every role applies the stored `bl.timeout` at boot, right after the prefs load.
+On joystick and keyboard UIs the screen-off setting sets the lit window only while the backlight is on: it never
+re-lights a backlight that `bl off` switched off.
+
+The **Messages** page is the status it has always been — message count,
+link state, offgrid and uptime. The **Public** page holds the conversation
+list and the feed under it: the list until a hold opens a conversation,
+then that conversation's messages; a hold inside one opens the quick-reply
+picker, and a double press walks back out to the list.
+
+The list runs `Public` first, then the open channels (the well-known
+key), the `#` channels, the private groups, the rooms and the direct
+chats — each block alphabetical — and only nodes that can answer
+(`ADV_TYPE_CHAT` and `ADV_TYPE_ROOM`); repeaters and sensors advertise
+into the list otherwise. Each row is `Name (unread)` with the count
+dropped at zero and a marker naming what is private: `[G]` a group,
+`[R]` a room — a direct chat is just its name. The selected
+row is a solid band. The bottom row reads `Long press ENTER`.
+A channel or contact the app deletes (`CMD_SET_CHANNEL` with another or an empty name, `CMD_REMOVE_CONTACT`)
+leaves the list at once with its messages (`ui_forget_chat`, `ui_chat_remove` in `UiFeed.h`); an open conversation
+closes when the list shrinks. The list lives in RAM and is seeded at boot from the channels and the chat/room contacts.
+
+Gestures on that page:
+
+| | list | chat | quick replies | any other page |
+|---|---|---|---|---|
+| page key, one press | next screen | next screen | next screen | next screen |
+| page key, two presses | previous screen | previous screen | previous screen | previous screen |
+| action, one press | next conversation | next messages | next row | the page's action |
+| action, second press | previous conversation | back to the list | previous row | — |
+| action, hold | open the conversation | open the quick replies | take the row | the page's hold |
+
+The page keys never touch the list: they are the screen flip and taking
+them over for the list made the pages unreachable.
+
+The quick-reply picker sits over the open conversation: the
+conversation's name centred above the non-empty presets in slot order
+with a centred `Отмена` last. The walk starts on `Отмена`; one press
+steps down the rows, a second press steps back up, and a hold takes the
+row — a preset goes into the conversation like any other message,
+`Отмена` only closes the picker. A preset past the panel is cut at a
+word and marked `...`. The presets live in `NodePrefs.quick_reply` (seven
+slots of 30 characters) and are set over the `reply` CLI group.
+
+A channel message reads as its head line and the text below it —
+`+1d 13:02 Nick` banded like a list row, then the message. The head line
+carries the time as `HH:MM` today, `+1d HH:MM` yesterday, `DD.MM HH:MM`
+any earlier day. An own message wears the same head with `Я` in place of
+the sender and its outcome right-aligned at the row's end: `+3`
+neighbours repeated it, `x` nobody heard it, and a direct message is
+only delivered (`+`) or not (`x`) — no counts there. Every head row
+reads inset by a column at both ends. The same outcome reaches the phone-app mirror as
+`(>>✓) `/`(>>✗) ` for a direct message and `(>>N) ` with the neighbour
+count for a channel one. A direct
+chat keeps the time and the text on one line, the time inverted inside a
+column's inset so one message does not run into the next. Both are cut to the panel
+width rather than wrapped onto each other. A message that carries map
+links keeps the coordinates, one pair per line; a tracking report keeps
+its speed and sector ahead of the first pair, without its pictographs
+(`12км/ч СВ 55.75580,37.61730`). A nickname keeps no
+pictograph — including one inside an `@[...]` reply quote, which would
+otherwise reach the panel as a bare `. ` before the name; the bitmap font
+carries the Russian alphabet in slots 128-193
+and borrows the Latin glyph for the twenty-one letters drawn like one
+(`UiFeed.h`, `display_charset.h`).
+
+Each conversation keeps its own ten-message ring (`CONFIG_ZEPHCORE_UI_CHAT_MSGS`,
+twelve conversations, `CONFIG_ZEPHCORE_UI_CHAT_COUNT`), so a busy channel cannot
+wash a quiet one out of the buffer. The action button pages the conversation
+after a beat and a second press inside that window walks back. Long lines wrap
+at the display width without splitting a UTF-8 sequence and spill onto the
+next page; the bitmap font carries the Russian alphabet in slots 128-193,
+borrows the Latin glyph for the twenty-one letters that are drawn like one,
+and keeps Latin-1 A circumflex..y diaeresis in 194-255 (`UiFeed.h`,
+`display_charset.h`). A message arriving while the viewer reads older pages
+lands in the ring and the feed jumps to it at once: the ring is only a
+few messages deep, and a page being read can be evicted before any held
+redraw would reach it.
 
 Connection state on these pages: "an app is connected" (`UI_EVENT_APP_CONNECTED` / `_DISCONNECTED`, any transport) gates the buzzer, the message LED flash and the "Connected" line; which transport it is comes from `ui_set_link_transports()` (`UI_LINK_BLE` / `_USB` / `_TCP`, pushed by `process_link_change()` on every link edge). The Messages badge names the transport; the Bluetooth page says "Connected" only for a BLE client. The WiFi page shows the persisted on/off state, station state, SSID, the endpoint as `IPv4:port`, and whether an app is on the socket; there is no separate port row. ENTER toggles `prefs.wifi_enabled`, saves it on the main thread and cold-reboots because the WiFi stack is a boot-time composition. Runtime state is pushed every housekeeping tick by `companion_wifi_ui_refresh()` through `ui_set_wifi()` (redraws only on a change, e-paper included). The joystick UI exposes the same toggle and details under System > Info > WiFi (`WifiScreen`) on WiFi companion builds (ThinkNode M9); elsewhere its hooks are no-ops. WiFi companion builds expose their WiFi settings as a separate `wifi` help group in both BLE and local USB CLI.
 
@@ -1168,6 +1313,12 @@ DFU and Power Off act on a second ENTER inside `CONFIG_ZEPHCORE_UI_CONFIRM_WINDO
 of 500 ms is for a direct-tap ENTER; a board whose ENTER is a long press must set 3000 in its `board.conf`, or the
 confirmation can never be given.
 
+On the first page the action key of the two-button boards runs the SOS pair: a short press arms a 3 s window
+without a tone, and the hold inside it starts the SOS (a bare hold arms one too). A running manual SOS owns the
+short press as its cancel; the button takes the pending flag as it queues the cancel, so the next press arms the
+pair again instead of counting as a second cancel, and the action batch runs a cancel before a request queued
+behind it.
+
 ### 8.4 Buzzer and vibration
 
 Non-blocking RTTTL parser on dedicated work queue. Predefined melodies for startup, shutdown, messages, ACKs. 2-second safety watchdog auto-silences on work queue stall.
@@ -1212,7 +1363,7 @@ prj.conf (base: console; production defaults — LOG=n, ASSERT=n)
 - **nRF52840**: Zephyr open-source BLE controller, UF2 bootloader, partial flash erase for BLE coexistence
 - **nRF54L15**: Same BLE controller as nRF52, CMSIS-DAP via SAMD11 bridge, no native USB
 - **nRF54LM20A** (the LR2021 EVK with a XIAO nRF54LM20A, its own board directory): built and flashed like the nRF54L15 (`--no-sysbuild`, CMSIS-DAP); source-only, no published firmware
-- **ESP32-C3/C6/S3**: Espressif proprietary BLE blob, 32KB heap, asserts disabled (blob IRQ false positives); simple-boot by default, MCUboot only with `--sysbuild` (WiFi OTA)
+- **ESP32-C3/C6/S3**: Espressif proprietary BLE blob, 32KB heap, asserts disabled (blob IRQ false positives); simple-boot by default, MCUboot only with `--sysbuild` (releases; WiFi OTA on repeaters, BLE OTA on companions)
 - **ESP32 classic (PICO-D4)**: much smaller DRAM — contact/queue caps shrunk in `board.conf`; console/CLI on `uart0` (no native USB); DIO flash mode required (QIO bootloops)
 - **EFR32MG24**: SiLabs proprietary BLE blob, 32KB heap, SEMAILBOX enabled for hardware TRNG/crypto entropy, ADC disabled (no battery divider), CMSIS-DAP via onboard SAMD11
 - **STM32WL (LoRa-E5)**: no BLE, no USB device — companion protocol and CLI run over USART1; 64KB SRAM caps contacts/queues hard; TRNG entropy; single app partition, flash via SWD

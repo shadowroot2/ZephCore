@@ -13,6 +13,14 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+
+#include <helpers/ui/ui_task.h>
+
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
+/* The conversation list, its feed and the emoji map are display-only: a
+ * headless board has no screen to draw them and no RAM to carry them. */
+#include <helpers/ui/UiFeed.h>
+#endif
 #include <zephyr/devicetree.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 
@@ -28,6 +36,7 @@ extern "C" {
 /* ========== Page Definitions ========== */
 enum ui_page {
 	UI_PAGE_MESSAGES = 0,   /* MSG count + connection status */
+	UI_PAGE_PUBLIC,         /* ZEPHCORE: incoming message feed, newest first */
 	UI_PAGE_RECENT,         /* Recently heard contacts */
 	UI_PAGE_RADIO,          /* LoRa params (freq, SF, BW, CR, power, noise) */
 	UI_PAGE_TRAFFIC,        /* TX/RX packet activity graph */
@@ -36,6 +45,7 @@ enum ui_page {
 	UI_PAGE_ADVERT,         /* Send broadcast advert */
 	UI_PAGE_GPS,            /* GPS status / position */
 	UI_PAGE_BUZZER,         /* Buzzer mute toggle */
+	UI_PAGE_BACKLIGHT,      /* Backlight window toggle (e-paper frontlight) */
 	UI_PAGE_LEDS,           /* LED enable/disable toggle */
 	UI_PAGE_SENSORS,        /* Environment sensor data */
 	UI_PAGE_OFFGRID,        /* Offgrid mode (client repeat) toggle */
@@ -72,6 +82,28 @@ struct ui_state {
 		uint32_t age_s;       /* seconds since heard (recomputed each refresh) */
 	} recent[4];
 	uint8_t  recent_count;
+
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
+	/* PUBLIC feed: last incoming messages, newest first. Written from the
+	 * mesh thread, read by the UI task; see ui_chat_push() for the
+	 * publication order that makes that safe. A headless board has no
+	 * screen to show it and no RAM to spare for it. */
+	struct ui_chat_list chats;	/* channels first, then direct chats */
+	uint8_t  chat_sel;		/* list index in display order */
+	bool     chat_open;		/* inside the selected conversation */
+	struct ui_feed_cursor chat_view; /* row at the top of its feed */
+	/* The quick-reply picker over an open conversation: the non-empty
+	 * presets in slot order, then "Отмена" as the last row. */
+	bool     qr_open;
+	uint8_t  qr_sel;		/* picker row, wraps over all rows */
+	uint8_t  qr_count;		/* preset rows shown */
+	int8_t   qr_slot[7];		/* picker row -> quick_reply slot */
+	/* One preset's text.  7 is QUICK_REPLY_SLOTS and 61 is
+	 * QUICK_REPLY_LEN in NodePrefs.h (30 Cyrillic characters + NUL),
+	 * spelled out — that header is C++-only and this one is included
+	 * from C. */
+	char     qr_text[7][61];
+#endif
 
 	/* Radio page */
 	uint32_t lora_freq_hz;
@@ -169,6 +201,9 @@ void ui_pages_sos_waiting(void);
 void ui_pages_sos_sent(bool success);
 void ui_pages_sos_clear(void);
 void ui_pages_set_tracking(bool enabled, uint16_t interval_minutes);
+/* How many text rows the PUBLIC feed shows per page (the N/M counter takes
+ * the last row).  Used to step the feed cursor by one page. */
+int ui_pages_feed_page_rows(void);
 
 /* GPS HOME page state (ZEPHCORE). */
 #define HOME_STATUS_IDLE    0

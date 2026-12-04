@@ -6,6 +6,7 @@
 #include "CompanionMesh.h"
 #include <mesh/Utils.h>
 #include <helpers/TxtDataHelpers.h>
+#include <helpers/TrackingMessage.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,7 @@
 #include <helpers/CommonCLI.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON) || IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_JOYSTICK)
 #include <ui_task.h>
+#include <UiFeed.h>
 #define ZEPHCORE_HAS_UI_TASK 1
 #endif
 #include <joystick_ui_hooks.h>
@@ -34,10 +36,14 @@ LOG_MODULE_REGISTER(zephcore_companion, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 /* UI notification helper => path_len extraction + uniform call through ui_task.h */
 #if ZEPHCORE_HAS_UI_TASK
 static void notify_contact_msg_ui(
-	const ContactInfo &contact, mesh::Packet *pkt, const char *text, int queue_count
+	const ContactInfo &contact, mesh::Packet *pkt, const char *text,
+	uint32_t sender_timestamp, int queue_count
 ){
 	uint8_t path_len = (pkt && pkt->isRouteFlood()) ? pkt->path_len : OUT_PATH_UNKNOWN;
-	ui_notify_contact_msg(path_len, contact.name, text, (uint16_t)queue_count);
+	ui_notify_contact_msg(path_len, contact.name, text, sender_timestamp,
+			      (uint16_t)queue_count,
+			      contact.type == ADV_TYPE_ROOM ? UI_CHAT_KIND_ROOM
+							    : UI_CHAT_KIND_DIRECT);
 }
 #endif
 
@@ -788,6 +794,12 @@ ContactInfo *CompanionMesh::processAck(const uint8_t *data)
 			return lookupContactByPubKey(recipient_pubkey, 6);
 		}
 	}
+	{
+		uint8_t recipient_pubkey[6];
+		if (ui_send_try_match_ack(ack_crc, recipient_pubkey)) {
+			return lookupContactByPubKey(recipient_pubkey, 6);
+		}
+	}
 	return checkConnectionsAck(data);
 }
 
@@ -807,7 +819,7 @@ void CompanionMesh::onMessageRecv(const ContactInfo &contact, mesh::Packet *pkt,
 	queueMessage(contact, TXT_TYPE_PLAIN, pkt, sender_timestamp, nullptr, 0, text);
 	pushMsgWaiting();
 #if ZEPHCORE_HAS_UI_TASK
-	notify_contact_msg_ui(contact, pkt, text, _offline_queue_count);
+	notify_contact_msg_ui(contact, pkt, text, sender_timestamp, _offline_queue_count);
 #endif
 }
 
@@ -912,10 +924,16 @@ void CompanionMesh::queueLocalSentContactMessage(const ContactInfo &contact,
 }
 
 void CompanionMesh::queueLocalSentChannelMessage(uint8_t channel_idx,
-	uint32_t timestamp, const char *text, bool heard_repeat)
+	uint32_t timestamp, const char *text, int repeaters)
 {
-	queueLocalChannelMessage(channel_idx, timestamp, text,
-		heard_repeat ? "(>>\xe2\x9c\x93) " : "(>>\xe2\x9c\x97) ");
+	/* "(>>N)": how many neighbours repeated the message on its way out. */
+	char marker[12];
+
+	if (repeaters < 0) {
+		repeaters = 0;
+	}
+	snprintf(marker, sizeof(marker), "(>>%d) ", repeaters);
+	queueLocalChannelMessage(channel_idx, timestamp, text, marker);
 }
 
 void CompanionMesh::queueLocalAutomatedChannelMessage(
@@ -1068,7 +1086,7 @@ void CompanionMesh::onSignedMessageRecv(const ContactInfo &contact, mesh::Packet
 	queueMessage(contact, TXT_TYPE_SIGNED_PLAIN, pkt, sender_timestamp, sender_prefix, 4, text);
 	pushMsgWaiting();
 #if ZEPHCORE_HAS_UI_TASK
-	notify_contact_msg_ui(contact, pkt, text, _offline_queue_count);
+	notify_contact_msg_ui(contact, pkt, text, sender_timestamp, _offline_queue_count);
 #endif
 }
 
@@ -1141,9 +1159,15 @@ void CompanionMesh::onChannelMessageRecv(const mesh::GroupChannel &channel, mesh
 	{
 		ChannelDetails ch;
 		const char *ch_name = "";
-		if (getChannel(channel_idx, ch)) ch_name = ch.name;
+		uint8_t kind = UI_CHAT_KIND_GROUP;
+
+		if (getChannel(channel_idx, ch)) {
+			ch_name = ch.name;
+			kind = ui_chat_kind_channel(ch.name, channel_is_public(ch));
+		}
 		ui_notify_channel_msg(
-			ch_name, text, timestamp, path_len, (uint16_t)_offline_queue_count
+			ch_name, text, timestamp, path_len,
+			(uint16_t)_offline_queue_count, kind
 		);
 	}
 #endif
@@ -2356,7 +2380,12 @@ bool CompanionMesh::handleCmdRemoveContact(const uint8_t *data, size_t len)
 {
 	if (len >= 1 + PUB_KEY_SIZE) {
 		ContactInfo *c = lookupContactByPubKey(&data[1], PUB_KEY_SIZE);
+		char name[sizeof(c->name)] = {};
+		if (c) {
+			memcpy(name, c->name, sizeof(name) - 1);
+		}
 		if (c && removeContact(*c)) {
+			ui_forget_chat(name);
 			_store->deleteBlobByKey(&data[1], PUB_KEY_SIZE);
 			markContactsDirty();
 			writeOKFrame();
@@ -3027,8 +3056,19 @@ bool CompanionMesh::handleCmdSetChannel(const uint8_t *data, size_t len)
 		// Copy 16-byte secret, zero upper 16 bytes
 		memset(ch.channel.secret, 0, sizeof(ch.channel.secret));
 		memcpy(ch.channel.secret, &data[2 + 32], 16);
+		ChannelDetails old;
+		const bool had = getChannel(data[1], old) && old.name[0] != '\0';
 		// setChannel computes the hash based on whether upper 16 bytes are zero
 		if (setChannel(data[1], ch)) {
+			if (had && strcmp(old.name, ch.name) != 0) {
+				ui_forget_chat(old.name);
+			}
+			/* Keep the prefs backup true to the channel: a lost
+			 * channel is rebuilt from it on the next send. */
+			if (strcmp(ch.name, prefs.tracking_group_name) == 0) {
+				tracking_key_hex(prefs.tracking_group_key_hex,
+						 ch.channel.secret);
+			}
 			markChannelsDirty();
 			writeOKFrame();
 		} else {

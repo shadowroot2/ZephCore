@@ -53,9 +53,8 @@ void ObserverMesh::begin(RepeaterDataStore *store, struct ObserverCreds *creds)
 
 	/* Initialize prefs with observer-specific defaults */
 	initNodePrefs(&_prefs);
-	_prefs.cr           = 5;   /* Observer-specific CR 4/5 */
 	_prefs.tx_power_dbm = 0;   /* observer never TXes anyway */
-	/* Board-specific frequency and SF are set by initNodePrefs. */
+	/* The radio profile (frequency, bandwidth, SF, CR) is initNodePrefs'. */
 
 	/* Persisted prefs override the defaults above; on a fresh unit the store
 	 * saves these defaults as they are. */

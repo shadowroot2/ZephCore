@@ -319,7 +319,7 @@ TEST(prefs_tz_quarter_hours, "UNIT-PREFS-011", "Timezone offset: quarter hours a
     CHECK(tz_offset_minutes(5.75f) == 345 && tz_offset_minutes(-3.5f) == -210);
     CHECK(tz_offset_minutes(14.0f) == 840 && tz_offset_minutes(-12.0f) == -720);
     NodePrefs p; initNodePrefs(&p);
-    CHECK(p.tz_offset == 0.0f);
+    CHECK(p.tz_offset == 5.0f);
     p.tz_offset = NAN;
     sanitizeNodePrefs(&p);
     CHECK(p.tz_offset == 0.0f);
@@ -356,4 +356,12 @@ TEST(prefs_tz_text, "UNIT-PREFS-012", "Timezone offset text: exact decimal hours
             throw std::runtime_error(std::to_string(t.min) + " -> " + h + " / " + l);
         CHECK(std::strlen(l) <= 8);
     }
+}
+
+TEST(prefs_radio_profile, "UNIT-PREFS-013", "Fresh prefs carry the ShadoW 868 profile: 867.935 MHz, 62.5 kHz, SF8, CR 4/8") {
+    NodePrefs p = defaults();
+    CHECK(p.freq == 867.935f);
+    CHECK(p.bw == 62.5f);
+    CHECK(p.sf == 8);
+    CHECK(p.cr == 8);
 }

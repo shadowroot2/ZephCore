@@ -20,7 +20,7 @@
 
 ### BLE CLI: Companion
 
-На сборке без WiFi `help` выводит `Groups: id | rf | cad | mesh | gps | extra | ui | power | stat | sys`. На WiFi companion между `gps` и `extra` добавляется `wifi`; команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
+Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | nav | tracking | geo | wifi | extra | ui | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion; команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
 
 ```text
 help
@@ -29,8 +29,8 @@ help
 │  ├─ get/set name
 │  ├─ get/set owner.info
 │  ├─ get/set prv.key
-│  ├─ get/set pin
-│  └─ get public.key
+│  ├─ get public.key
+│  └─ get/set pin
 ├─ rf
 │  ├─ get/set freq
 │  ├─ get/set radio
@@ -45,19 +45,22 @@ help
 ├─ cad
 │  ├─ get cad
 │  ├─ set cad.auto
-│  ├─ set cad.offset
-│  ├─ set probe.interval
 │  ├─ set cad.busycap
-│  └─ set cad.reset
+│  ├─ set cad.offset
+│  ├─ set cad.reset
+│  └─ set probe.interval
 ├─ mesh
 │  ├─ advert
 │  ├─ advert.zerohop
 │  ├─ get/set advert.interval
-│  ├─ get/set meshtimesync
 │  ├─ get/set flood.advert.interval
 │  ├─ get/set flood.max
 │  ├─ get/set flood.max.advert
-│  └─ get/set flood.max.unscoped
+│  ├─ get/set flood.max.unscoped
+│  └─ get/set meshtimesync
+├─ quick-reply                  (при дисплее)
+│  ├─ reply get <n> (1..7)
+│  └─ reply set <n> <text> (max 30 chars)
 ├─ gps
 │  ├─ gps [on|off|setloc|advert]
 │  ├─ get/set gps duty
@@ -71,36 +74,43 @@ help
 │  ├─ wp name [n] <name>
 │  ├─ get/set nav.interval
 │  └─ get/set nav.telemetry.interval
+├─ tracking                    (при GPS)
+│  ├─ tracking [on|off]
+│  ├─ tracking join [<token>|y]
+│  ├─ get/set tracking.group
+│  ├─ get/set tracking.group.key
+│  ├─ get/set tracking.interval
+│  └─ get/set tracking.private
 ├─ geo                         (при GPS)
 │  ├─ geo [on|off|save|log]
-│  ├─ get/set geo.point
+│  ├─ get geo.center
+│  ├─ set geo.center [<lat>,<lon>]
 │  └─ get/set geo.radius
 ├─ wifi                         (только WiFi companion)
-│  ├─ get wifi.status
 │  ├─ get wifi.ip
-│  ├─ get wifi.ssid
-│  ├─ set wifi.ssid <name>
-│  ├─ get wifi.pwd
-│  ├─ set wifi.pwd <password>
-│  ├─ get wifi.enabled
-│  ├─ set wifi.enabled 0|1
-│  └─ set wifi.clear
+│  ├─ get wifi.status
+│  ├─ set wifi.clear
+│  ├─ get/set wifi.enabled 0|1
+│  ├─ get/set wifi.pwd <password>
+│  └─ get/set wifi.ssid <name>
 ├─ extra
-│  ├─ findme
+│  ├─ findme (при buzzer)
 │  ├─ sos
-│  ├─ tracking [on|off]
-│  ├─ get/set tracking.group
-│  ├─ get/set tracking.interval
 │  ├─ fall on|off
 │  ├─ get/set fall.sens (1-5)
 │  ├─ get/set v.contact
 │  └─ offgrid on|off
 ├─ ui
-│  ├─ buzz [on|off]
-│  ├─ leds [on|off]
+│  ├─ buzz [on|off] (при buzzer)
+│  ├─ leds [on|off] (при LED)
+│  ├─ bl [on|off] (при подсветке)
+│  ├─ get/set bl.timeout (при подсветке)
+│  ├─ get/set display.rotate (при дисплее)
+│  ├─ get/set input.rotate (при дисплее)
 │  ├─ get/set leds.hb
 │  └─ get/set leds.radio
 ├─ power
+│  ├─ bat
 │  ├─ get/set adc.multiplier
 │  ├─ get/set autoshutdown
 │  ├─ get/set autoshutdown.emergency
@@ -127,7 +137,7 @@ help
    └─ erase
 ```
 
-Команды Fall в BLE help показываются только на T1000-E и ThinkNode M3; `display.rotate` и `input.rotate` добавляются в `ui` на сборках с дисплеем.
+Команды Fall во всех help показываются на платах с питанием акселерометра (alias `accel-power` в devicetree; сейчас T1000-E и ThinkNode M3); `buzz` — при buzzer (`CONFIG_ZEPHCORE_UI_BUZZER`), `leds` — при heartbeat LED (`led0`/`led1` с `gpios`); `display.rotate` и `input.rotate` добавляются в `ui` на сборках с дисплеем, `bl [on|off]` и `bl.timeout` — на платах с отдельной подсветкой (`disp_pwr_enable` в devicetree). Группа `quick-reply` (команды `reply get|set`) есть только на сборках с дисплеем и стоит в `help` сразу после `mesh`.
 
 ### Remote LoRa CLI: Companion
 
@@ -144,45 +154,61 @@ help
 │  ├─ get/set owner.info
 │  └─ get public.key
 ├─ rf
-│  ├─ get freq | radio | tx
-│  ├─ get/set af | path.hash.mode | dutycycle
-│  └─ get/set extra.sf | int.thresh | radio.rxgain | radio.fem.rxgain
+│  ├─ get freq
+│  ├─ get radio
+│  ├─ get tx
+│  ├─ get/set af
+│  ├─ get/set path.hash.mode
+│  └─ get/set dutycycle
+├─ rf.adv
+│  ├─ get/set extra.sf
+│  ├─ get/set int.thresh
+│  ├─ get/set radio.rxgain
+│  └─ get/set radio.fem.rxgain
 ├─ cad
 │  ├─ get cad
-│  └─ set cad.auto | cad.offset | probe.interval | cad.busycap | cad.reset
-├─ mesh
-│  ├─ advert | advert.zerohop
-│  ├─ get/set advert.interval | meshtimesync
-│  └─ get/set flood.advert.interval | flood.max | flood.max.advert | flood.max.unscoped
+│  └─ set cad.auto | cad.busycap | cad.offset | cad.reset | probe.interval
+├─ advert
+│  ├─ advert
+│  ├─ advert.zerohop
+│  └─ get/set advert.interval
+├─ flood
+│  ├─ get/set flood.advert.interval
+│  ├─ get/set flood.max
+│  ├─ get/set flood.max.advert
+│  └─ get/set flood.max.unscoped
 ├─ gps
 │  ├─ gps [on|off|setloc|advert]
 │  └─ get/set gps duty | lat | lon
 ├─ nav                         (при GPS)
 │  └─ nav | wp list
+├─ tracking                    (при GPS)
+│  ├─ tracking [on|off]
+│  ├─ get tracking.group
+│  └─ get tracking.interval
 ├─ wifi
-│  ├─ get wifi.status | wifi.ip | wifi.enabled
-│  └─ set wifi.enabled 0|1
+│  └─ get wifi.status | wifi.ip | wifi.enabled
 ├─ extra
-│  ├─ findme | sos | tracking [on|off]
-│  ├─ get/set tracking.group | tracking.interval
-│  ├─ fall on|off | get/set fall.sens (1-5)
-│  └─ get/set v.contact
+│  ├─ findme (при buzzer) | sos
+│  └─ fall on|off | get/set fall.sens (1-5)
 ├─ ui
-│  ├─ buzz [on|off] | leds [on|off]
-│  ├─ get/set display.rotate | input.rotate
+│  ├─ buzz [on|off] (при buzzer) | leds [on|off] (при LED) | bl [on|off] (при подсветке)
+│  ├─ get/set bl.timeout
 │  └─ get/set leds.hb | leds.radio
 ├─ power
+│  ├─ bat
 │  ├─ get adc.multiplier | autoshutdown
-│  └─ get/set autoshutdown.emergency | v.batteryalert
+│  └─ get autoshutdown.emergency
 ├─ stat
-│  └─ stats-packets | stats-radio | stats-core
+│  ├─ stats-packets | stats-radio | stats-core
+│  └─ get dc.restarts
 └─ sys
-   ├─ ver | board | uptime | tz | clock sync | time <epoch>
-   ├─ get dc.restarts | bootloader.ver | get/set tz.offset
+   ├─ ver | board | uptime | tz
+   ├─ get/set meshtimesync
    └─ reboot
 ```
 
-`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `offgrid on|off`, `clear stats`, `shutdown`, `poweroff`, OTA/DFU и `erase`.
+`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `get bootloader.ver`, `set autoshutdown.emergency`, `get/set display.rotate`, `get/set input.rotate`, `get/set v.contact`, `set wifi.enabled`, `clock sync`, `time <epoch>`, `get/set tz.offset`, `set tracking.interval`, `get/set v.batteryalert`, `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `set tracking.group`, `set tracking.private`, `get/set tracking.group.key`, `offgrid on|off`, `clear stats`, `shutdown`, `poweroff`, OTA/DFU и `erase`.
 
 ### Команды и описание
 
@@ -194,8 +220,10 @@ help
 - `advert.zerohop` — отправляет объявление только ближайшим узлам, без ретрансляции.
 - `clock sync` — синхронизирует часы по метке времени отправителя команды; перевод назад запрещён. Для локального задания времени используйте time.
 - `time <epoch>` — задаёт время Unix в секундах (UTC); обработчик не разрешает перевод назад.
-- `findme` — запускает звуковой поиск устройства; нужен поддерживаемый буззер.
+- `findme` — запускает звуковой поиск устройства: тема Super Mario Bros. (вступление, фраза A дважды и фраза B, 22 с), звучит даже при buzzer off. Ответ `OK - findme melody (22 s)`; без буззера — `ERROR: no buzzer on this board`, и в help команды нет.
 - `sos` — запускает SOS; при ожидании GPS отправляет предварительные сообщения, затем основное. При buzzer off SOS беззвучный. Запуск через удалённый LoRa CLI всегда беззвучный, включая подтверждение, промежуточные и финальную отправки. На T-1000E и M3 одно короткое нажатие во время ожидания SOS отменяет сценарий, воспроизводит сигнал отмены Fall, восстанавливает состояние GPS и отправляет в `#sos` сообщение `❌ SOS отменён`.
+- `reply get <n>` — выводит быстрый ответ `n` (1..7) в формате `> <text>`; пустой слот — `> `. Локально (USB/BLE).
+- `reply set <n> <text>` — записывает быстрый ответ `n` (1..7): текст до конца строки, до 30 символов (пробелы считаются); пустой текст очищает слот. Отвечает `OK - reply 3: Иду` или `OK - reply 3: cleared`. Локально (USB/BLE), сохраняется в prefs.json (`qr0..qr6`), переживает перезагрузку. Только сборки с дисплеем — без экрана нет ни ленты, ни слотов.
 - `gps [on|off|setloc|advert]` — без аргумента выводит статус GPS: `on, active|standby, fix|no fix, N sats`, `off` или `Can't find GPS`; on|off включает/выключает GPS; setloc сохраняет текущие координаты; advert none|share|prefs выбирает координаты в объявлении (без координат / текущие / сохранённые).
 - `get wifi.status` — выводит состояние подключения WiFi: `connected` или `disconnected`.
 - `get wifi.ip` — выводит текущий IPv4-адрес или сообщает, что подключения нет.
@@ -216,11 +244,12 @@ help
 - `nav telemetry [on|off]` — LoRa-телеметрия навигации в группу tracking (`tracking_group`, по умолчанию `#tracks`), по умолчанию выключена. При активной навигации шлёт в группу отчёт `📍 1-GPS HOME` + `📏 2.34 км  СВ  ↗️` со ссылкой на текущую позицию по первому фиксу и далее раз в `nav.telemetry.interval`, и сообщение о прибытии (`🏁 Прибыл!` с точкой, временем в пути, пройденным расстоянием и ссылкой на Google Maps) при подходе на 25 м. Отчёт уходит, только когда расстояние до точки изменилось на 50 м (правило движения tracking); при потере фикса — одно сообщение `🛰️ Связь со спутниками потеряна...`, отправка возобновляется по его восстановлении. Неверный маршрут и сохранение точки по LoRa не отправляются. Локально (USB/BLE).
 - `get/set nav.telemetry.interval <min>` — интервал LoRa-телеметрии в минутах (`nav.telemetry.interval: 10 min`), по умолчанию 10, минимум 5 — как у `tracking.interval`. Локально (USB/BLE).
 - `geo on|off` — геозона вокруг одной точки (тумблер, доступен во всех CLI). `on` держит GPS включённым с duty 500 с, пока geo — единственный пользователь GPS, и проверяет расстояние до точки по каждому свежему фиксу; `off` выключает GPS и возвращает `gps duty` из памяти, если GPS не используют tracking, nav или sos. Пользователи GPS (tracking, nav, geo, sos) проверяют друг друга перед выключением; tracking, nav и sos приоритетнее geo — при них `geo on|off` не трогает GPS и duty. Тумблер переживает перезагрузку: при `on` в prefs после ребута duty снова пинится, а первый фикс один раз сообщает состояние зоны — `✅ Вернулся в геозону` внутри или `🚪 Вышел из геозоны` за радиусом. При уходе за радиус (с первого фикса) и возврате (ниже радиуса − 50 м) в группу tracking уходит по LoRa и скрытно (не в исходящих, без vContact): `🚪 Вышел из геозоны` / `✅ Вернулся в геозону` с `📐 <радиус>`, `📏 <расстояние>` и ссылкой на Google Maps. Локального сигнала нет.
-- `geo save` — сохраняет текущий GPS-фикс как точку геозоны (тот же конвейер, что у `wp save`: ожидание фикса, тайм-аут 5 минут). Локально (USB/BLE), на M3-MAMA ещё и удалённо; запрещено при навигации, сохранении и активном tracking. `geo log` отдаёт время последних входа и выхода: `last in: 22.12.2006 17:44:22; out: 22.12.2006 17:50:03` (местное время по `tz.offset`; `-` пока событий не было) и статистику дня — `today: outside 2ч15м; in 3, out 3` (до часа — только минуты: `outside 8м`; время вне зоны с начала местных суток и счётчики входов/выходов; стартовый отчёт после перезагрузки не считается). Всё переживает перезагрузку.
-- `get/set geo.point <lat>,<lon>` — читает/пишет точку геозоны вручную (`geo.point: 43.24112,76.92730 (saved)` или `(default)`). Пример: `set geo.point 43.241117,76.927301`. Единственная правка координат, доступная из удалённого CLI.
+- `geo save` и `set geo.center` без аргументов — одно и то же: сохраняют текущий GPS-фикс как центр геозоны, со звуковым подтверждением (тот же конвейер, что у `wp save`: ожидание фикса, тайм-аут 5 минут). Доступны и удалённо; запрещено при навигации, сохранении и активном tracking. `geo log` отдаёт время последних входа и выхода: `last in: 22.12.2006 17:44:22; out: 22.12.2006 17:50:03` (местное время по `tz.offset`; `-` пока событий не было) и статистику дня — `today: outside 2ч15м; in 3, out 3` (до часа — только минуты: `outside 8м`; время вне зоны с начала местных суток и счётчики входов/выходов; стартовый отчёт после перезагрузки не считается). Всё переживает перезагрузку.
+- `get geo.center`, `set geo.center <lat>,<lon>` — читает/пишет центр геозоны вручную (`geo.center: 43.24112,76.92730 (saved)` или `(default)`), также со звуком. Пример: `set geo.center 43.241117,76.927301`. Единственная правка координат, доступная из удалённого CLI.
 - `get/set geo.radius <m>` — радиус зоны **в метрах**, одно глобальное значение (`geo.radius: 3000 m (50..50000)`), по умолчанию 3000, диапазон 50–50000. Смена радиуса пере-армит проверку. Локально (USB/BLE).
-- `tracking [on|off]` — без аргумента отдаёт текущее состояние (`tracking: on (5 min)`); on|off включает/выключает периодическую отправку координат. При включении через удалённый LoRa CLI запуск, остановка и все периодические отправки выполняются без звука. При выключении в группу tracking отправляется итог маршрута (путь, время в движении и на стоянках, число остановок, средняя и максимальная скорость, точка финиша).
-- `fall on|off` — включает/выключает детекцию падения и мониторинг акселерометра (M3, T-1000E). Падение звучит даже при buzzer off.
+- `tracking join [<token>|y]` — присоединение к приватной группе по слепку `ZJ1…` (имя+ключ). Без аргументов — повторно выдать слепок текущей группы (тот же ключ, без ротации) в ответ и в vContact; для публичной группы слепок безключевой. С токеном первый шаг показывает имя группы и маску ключа (для публичной — `Join "#семья" (public)?`) (`Join "семья" (key 0f3c…4f60)? To confirm use tracking join y`), подтверждение `tracking join y` создаёт группу и перезагружает узел — приложение переподключается и видит её. Слепок — скрэмбл с фиксированной маской + CRC-16 + base32: утаивание и контроль опечаток, не шифрование; целиком ключ в vContact не уходит. Только локально.
+- `tracking [on|off]` — без аргумента отдаёт текущее состояние (`tracking: on (5 min)`); on|off включает/выключает периодическую отправку координат. Замер раз в интервал: сдвиг ≥ 25 м за интервал (замер к замеру) — отчёт движения, меньше — дрейф GPS (только расстояние, скорость не участвует). На стоянке на третий интервал после последнего движения и далее каждый третий уходит `🅿️ 30м` с координатами (сколько не двигаюсь). Короткая стоянка без хартбита открывает следующий отчёт движения префиксом `🅿️ 20м` — длительность простоя; после хартбита — без префикса. Хартбит в отложенные не попадает (не отправился — пропущен); потеря фикса сохраняет состояние (стоял — простой продолжается, шёл — движение) и шлёт одно сообщение `🛰️ Связь со спутниками потеряна...` на каждый случай. При включении через удалённый LoRa CLI запуск, остановка и все периодические отправки выполняются без звука. При выключении в группу tracking отправляется итог маршрута (путь, время в движении и на стоянках, число остановок, средняя и максимальная скорость, точка финиша).
+- `fall on|off` — включает/выключает детекцию падения и мониторинг акселерометра (M3, T-1000E); по умолчанию off, значение сохраняется. Падение звучит даже при buzzer off.
 - `leds [on|off]` — без аргумента выводит текущий статус индикации; on|off включает/выключает программную LED-индикацию; зарядная индикация зависит от платы.
 - `buzz [on|off]` — без аргумента выводит текущий режим буззера; on|off включает/выключает обычные звуковые уведомления; исключение — тревога падения.
 - `offgrid on|off` — включает/выключает пересылку пакетов компаньеном.
@@ -249,6 +278,8 @@ help
 - `get/set autoshutdown.emergency` — читает/задаёт on|off для аварийного сообщения перед автоматическим выключением.
 - `get/set buzzer off|on|vibrate|sound` — читает/задаёт режим уведомлений: выключено, звук и вибрация, только вибрация, только звук; зависит от оборудования.
 - `get/set display.rotate` — читает/задаёт разворот дисплея на 180°; только поддерживаемые дисплеи.
+- `get/set bl.timeout` — читает/задаёт окно авто-гашения подсветки после последнего нажатия, секунды (0..3600); `0` — подсветка не включается вовсе. По умолчанию 10 с. Только платы с отдельной подсветкой (e-paper frontlight); экран BACKLIGHT перед LEDS переключает on/off (со звуковым подтверждением, как LEDS) и при включении возвращает последнее выбранное окно.
+- `bl [on|off]` — без аргумента выводит состояние подсветки с окном в секундах (`> on (5 sec)` / `> off (5 sec)`; при `off` — окно, которое вернёт `bl on`), как `leds`; `off` выключает подсветку, как экран BACKLIGHT: сохраняет текущее окно и ставит `bl.timeout` в 0; `on` возвращает последнее выбранное окно (если его нет — штатное окно платы, 10 с) и сразу зажигает подсветку. Ответ `OK - bl on (5 sec)` / `OK - bl off (5 sec)`, состояние переживает перезагрузку. Пока подсветка выключена, уведомления миганием подсветки не зажигают её. Доступно локально (USB/BLE) и удалённо. Только платы с отдельной подсветкой.
 - `get/set dutycycle` — читает/задаёт ограничение доли времени передачи: 1..100%.
 - `get/set extra.sf` — читает/задаёт дополнительные SF для одновременного приёма на LR2021; не для SX1262.
 - `get/set fall.sens (1-5)` — читает/задаёт чувствительность падения: 1 — максимальная, 3 — обычная, 5 — минимальная (M3, T-1000E).
@@ -274,15 +305,17 @@ help
 - `get/set radio` — читает/задаёт параметры LoRa: частоту, полосу, SF и CR.
 - `get/set radio.fem.rxgain` — читает/задаёт усиление внешнего приёмного усилителя; нужен поддерживаемый FEM.
 - `get/set radio.rxgain` — читает/задаёт усиленный приём: 0|1.
-- `get/set tracking.group` — читает/задаёт группу для отправки координат.
+- `get/set tracking.group` — читает/задаёт группу для отправки координат; имя с `#` — публичный канал (ключ детерминирован именем), без `#` — приватная группа со своим ключом. Ответ показывает форму: `tracking.group: #семья (public)`. Уже заданный ключ группы сохраняется — перепривязка ключ не ротирует. Ключ дублируется в prefs.json: потерянный канал группы пересоздаётся при первой отправке трека или nav с тем же ключом.
+- `get/set tracking.group.key` — читает/задаёт ключ группы (32 hex-символа); `group is public`, пока группа публичная. Заданный ключ делает группу приватной. Только локально.
+- `get/set tracking.private` — 0 = публичная группа `#имя` (ключ из имени), 1 = приватная: ключом служит заданный или сгенерированный (случайные 16 байт, отдаётся в ответе для инвайта). В vContact уходят два сообщения — `🔑 Трекинг-группа "имя"` и отдельно слепок `tracking join ZJ1…` (команда одной строкой, чтобы копировать только её) — их пересылают участникам; сам ключ в vContact не уходит, в группу по LoRa — тоже. Только локально.
 - `get/set tracking.interval` — читает/задаёт интервал отправки координат в минутах.
 - `get/set tx` — читает/задаёт мощность самого радиочипа в dBm, в пределах платы.
 - `get/set tz.offset (hours)` — читает/задаёт часовой пояс экрана: часы −12..+14 с шагом 0.25 (например 5.5 или 5.75); не меняет UTC и сетевые метки.
 - `get/set v.batteryalert` — читает/задаёт порог уведомления о низком заряде в vContact, в мВ; 0 отключает, default возвращает штатный порог.
 - `get/set v.contact` — читает/задаёт доступность виртуального контакта уведомлений; обработчика команд в этом чате нет.
-- `start ota` — запускает поддерживаемый платой режим OTA-обновления.
+- `start ota` — nRF52: перезагрузка в BLE OTA DFU. ESP32-S3/C с BLE OTA (сборки `--sysbuild`, не Heltec V3/Tracker/C6): открывает окно BLE OTA на 600 с, загрузка `<board>-update.bin` через nRF Connect Device Manager. ESP32 repeater: WiFi AP + HTTP OTA. Иная сборка: `Err: no OTA in this build`.
 - `start dfu` — переводит устройство в режим обновления загрузчика (DFU); способ подключения зависит от платы.
-- `stop ota` — останавливает OTA, если это поддерживается сборкой.
+- `stop ota` — закрывает WiFi OTA сервер или окно BLE OTA; `Not supported` без активного OTA.
 - `reboot` — перезагружает устройство.
 - `shutdown y` — выключает устройство при поддержке платой; y подтверждает действие.
 - `erase` — стирает файловое хранилище и перезагружает устройство. Опасная команда: удаляет сохранённые данные; доступна локально.

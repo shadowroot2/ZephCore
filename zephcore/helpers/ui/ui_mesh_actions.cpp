@@ -16,6 +16,11 @@
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/sys/reboot.h>
+#include <errno.h>
+#include <string.h>
+#if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
+#include "ble_ota.h"
+#endif
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(zephcore_ui_actions, CONFIG_ZEPHCORE_UI_ACTIONS_LOG_LEVEL);
@@ -29,6 +34,8 @@ LOG_MODULE_REGISTER(zephcore_ui_actions, CONFIG_ZEPHCORE_UI_ACTIONS_LOG_LEVEL);
 #include <ZephyrBLE.h>
 #include <ZephyrSensorManager.h>
 #include "ui_task.h"
+#include "display.h"
+#include "buzzer.h"
 #include <joystick_ui_hooks.h>
 #include "ui_mesh_actions.h"
 #include "ui_radio_state.h"
@@ -58,9 +65,11 @@ LOG_MODULE_REGISTER(zephcore_ui_actions, CONFIG_ZEPHCORE_UI_ACTIONS_LOG_LEVEL);
 #define UI_ACTION_HOME_SAVE         BIT(20) /* ZEPHCORE: GPS HOME */
 #define UI_ACTION_NAV_TOGGLE        BIT(21)
 #define UI_ACTION_WP_CYCLE           BIT(22)
+#define UI_ACTION_QUICK_REPLY       BIT(23) /* ZEPHCORE: quick replies */
+#define UI_ACTION_BL_TIMEOUT_TOGGLE BIT(24) /* ZEPHCORE: backlight window */
 
 extern "C" void companion_sos_request_from_ui(void);
-extern "C" bool companion_sos_cancel_available(void);
+extern "C" bool companion_sos_cancel_take(void);
 extern "C" void companion_sos_cancel_from_ui(void);
 extern "C" void companion_fall_alarm_acknowledge_from_ui(void);
 extern "C" void companion_tracking_toggle_from_ui(void);
@@ -68,6 +77,10 @@ extern "C" bool companion_tracking_gps_control_allowed(void);
 extern "C" void companion_home_save_from_ui(void);
 extern "C" void companion_nav_toggle_from_ui(void);
 extern "C" void companion_wp_cycle_from_ui(void);
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+extern "C" void companion_quick_reply_send_from_ui(int slot, const char *chat_name,
+						   bool is_group);
+#endif
 
 /* Module-local pointers, set by init */
 static CompanionMesh *s_mesh;
@@ -99,6 +112,12 @@ static atomic_t pending_path_hash_mode;
 static atomic_t pending_gps_duty_sec;
 static atomic_t pending_display_rotate;
 static atomic_t pending_input_rotate;
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+static atomic_t pending_qr_slot;
+static atomic_t pending_qr_group;
+/* Written before atomic_or on pending_ui_actions like the rest. */
+static char pending_qr_chat[32];
+#endif
 
 extern "C" void ui_mesh_actions_init(struct k_event *mesh_events,
 				     uint32_t mesh_event_ui_action,
@@ -137,7 +156,9 @@ extern "C" void mesh_send_sos(void)
 
 extern "C" bool mesh_sos_cancel_if_active(void)
 {
-	if (!companion_sos_cancel_available()) {
+	/* Take the pending flag with the cancel: the next press must arm the
+	 * launch pair again instead of reading as another cancel. */
+	if (!companion_sos_cancel_take()) {
 		return false;
 	}
 	atomic_or(&pending_ui_actions, UI_ACTION_SOS_CANCEL);
@@ -177,6 +198,36 @@ extern "C" void mesh_wp_cycle(void)
 	atomic_or(&pending_ui_actions, UI_ACTION_WP_CYCLE);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+extern "C" const char *mesh_quick_reply_text(int slot)
+{
+	if (s_mesh == NULL || slot < 0 || slot >= QUICK_REPLY_SLOTS) {
+		return "";
+	}
+	return s_mesh->prefs.quick_reply[slot];
+}
+
+extern "C" void mesh_quick_reply_send(int slot, const char *chat_name,
+				      bool is_group)
+{
+	if (s_mesh == NULL || slot < 0 || slot >= QUICK_REPLY_SLOTS ||
+	    chat_name == NULL || chat_name[0] == '\0') {
+		return;
+	}
+	size_t n = strlen(chat_name);
+
+	if (n >= sizeof(pending_qr_chat)) {
+		n = sizeof(pending_qr_chat) - 1;
+	}
+	memcpy(pending_qr_chat, chat_name, n);
+	pending_qr_chat[n] = '\0';
+	atomic_set(&pending_qr_slot, slot);
+	atomic_set(&pending_qr_group, is_group ? 1 : 0);
+	atomic_or(&pending_ui_actions, UI_ACTION_QUICK_REPLY);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+#endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
 
 extern "C" void mesh_gps_set_enabled(bool enable)
 {
@@ -235,6 +286,16 @@ extern "C" void mesh_save_screen_off_secs(uint16_t secs)
 	atomic_or(&pending_ui_actions, UI_ACTION_SCREEN_OFF_SAVE);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+extern "C" void mesh_bl_timeout_toggle(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_BL_TIMEOUT_TOGGLE);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+#else
+extern "C" void mesh_bl_timeout_toggle(void) {}
+#endif
 
 extern "C" void mesh_save_display_rotate(bool rotated)
 {
@@ -312,6 +373,26 @@ extern "C" void mesh_reboot_to_ota_dfu(void)
 	}
 }
 
+extern "C" bool mesh_ble_ota_open(void)
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
+	int err = ble_ota_start();
+
+	return err == 0 || err == -EALREADY;
+#else
+	return false;
+#endif
+}
+
+extern "C" uint32_t mesh_ble_ota_remaining_s(void)
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
+	return ble_ota_remaining_s();
+#else
+	return 0;
+#endif
+}
+
 /* ========== Deferred action processing (runs on mesh thread) ========== */
 
 extern "C" void mesh_handle_ui_actions(void)
@@ -333,11 +414,14 @@ extern "C" void mesh_handle_ui_actions(void)
 		}
 	}
 
-	if (actions & UI_ACTION_SOS) {
-		companion_sos_request_from_ui();
-	}
+	/* CANCEL runs before SOS: the cancel belongs to the emergency behind
+	 * it, while a request queued after it is a new launch that must not
+	 * meet the old one still pending. */
 	if (actions & UI_ACTION_SOS_CANCEL) {
 		companion_sos_cancel_from_ui();
+	}
+	if (actions & UI_ACTION_SOS) {
+		companion_sos_request_from_ui();
 	}
 	if (actions & UI_ACTION_FALL_ACK) {
 		companion_fall_alarm_acknowledge_from_ui();
@@ -354,6 +438,13 @@ extern "C" void mesh_handle_ui_actions(void)
 	if (actions & UI_ACTION_WP_CYCLE) {
 		companion_wp_cycle_from_ui();
 	}
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+	if (actions & UI_ACTION_QUICK_REPLY) {
+		companion_quick_reply_send_from_ui((int)atomic_get(&pending_qr_slot),
+						  pending_qr_chat,
+						  atomic_get(&pending_qr_group) != 0);
+	}
+#endif
 
 	/* Save prefs if any toggle action changed them */
 	bool need_save = false;
@@ -435,6 +526,23 @@ extern "C" void mesh_handle_ui_actions(void)
 		LOG_INF("display_rotate=%d (button)", s_mesh->prefs.display_rotate);
 		need_save = true;
 	}
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+	if (actions & UI_ACTION_BL_TIMEOUT_TOGGLE) {
+		uint32_t ms = setBacklightEnabled(s_mesh->prefs, s_mesh->prefs.bl_timeout_ms == 0);
+		mc_display_set_auto_off_ms(ms);
+		if (ms > 0) {
+			mc_display_on();
+		}
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		/* The same confirm the LEDS toggle gives. */
+		buzzer_play(ms > 0 ? MELODY_LED_ON : MELODY_LED_OFF);
+#endif
+		ui_request_render();
+		LOG_INF("bl_timeout=%u ms (button)", (unsigned)ms);
+		need_save = true;
+	}
+#endif
 
 	if (actions & UI_ACTION_INPUT_ROTATE_SAVE) {
 		s_mesh->prefs.input_rotate = atomic_get(&pending_input_rotate) ? 1 : 0;

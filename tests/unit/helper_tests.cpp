@@ -15,6 +15,8 @@
 #define CONFIG_MQTT_LIB 1
 #define CONFIG_ZEPHCORE_RADIO_LR2021 1
 #define CONFIG_ZEPHCORE_UI_DISPLAY 1
+#define CONFIG_ZEPHCORE_UI_BUZZER 1
+#define MC_DISPLAY_HAS_BACKLIGHT 1
 #define CONFIG_ZEPHCORE_WIFI_OTA 1
 #define CONFIG_ZEPHCORE_MEM_STATS 1
 #define CONFIG_ZEPHCORE_POWER_DIAG 1
@@ -30,6 +32,7 @@
 #include <GpsLease.h>
 #include <SendFeedbackIndex.h>
 #include <TrackingMessage.h>
+#include <JoinToken.h>
 #include <GeoFence.h>
 #include <RepeaterCLIHelp.h>
 #undef CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE
@@ -42,6 +45,8 @@
 #undef CONFIG_MQTT_LIB
 #undef CONFIG_ZEPHCORE_RADIO_LR2021
 #undef CONFIG_ZEPHCORE_UI_DISPLAY
+#undef CONFIG_ZEPHCORE_UI_BUZZER
+#undef MC_DISPLAY_HAS_BACKLIGHT
 #undef CONFIG_ZEPHCORE_WIFI_OTA
 #undef CONFIG_ZEPHCORE_MEM_STATS
 #undef CONFIG_ZEPHCORE_POWER_DIAG
@@ -88,9 +93,9 @@ TEST(rtc_unique, "UNIT-RTC-001", "Unique timestamps survive repeated and backwar
 TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized and packet bounded") {
     const char *commands[] = {
         "help", "?", "help id", "help rf", "help cad",
-        "help mesh", "help find", "help region", "help access", "help gps",
-		"help ui", "help power", "help batt", "help sensor", "help stat",
-		"help log", "help sys", "help bridge", "help uplink"
+        "help mesh", "help flood", "help find", "help region", "help access", "help gps",
+		"help ui", "help power", "help bat", "help sensor", "help stat",
+		"help log", "help sys", "help bridge", "help bridge.cfg", "help uplink"
     };
     for (const char *command : commands) {
         const char *reply = repeater_remote_cli_help(command);
@@ -102,17 +107,18 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(repeater_cli_ota_command("stop ota"));
 	CHECK(repeater_cli_ota_command("start ota now"));
 	CHECK(!repeater_cli_ota_command("start dfu"));
-	CHECK(std::strstr(repeater_remote_cli_help("help"), "bridge.cfg") == nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help bridge"), "set bridge.key") != nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help bridge"), "bridge [on|off]\n") ==
+	CHECK(std::strstr(repeater_remote_cli_help("help"), "| bridge | bridge.cfg |") != nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help bridge"), "get bridge.mac") != nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help bridge"), "set bridge.key") == nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help bridge"), "bridge [on|off|ping|unpair|bonds]\n") ==
 	      repeater_remote_cli_help("help bridge"));
-	CHECK(std::strstr(repeater_remote_cli_help("help bridge"),
-	                  "get/set:\nbridge.peer\nbridge.priority\nbridge.type") != nullptr);
+	CHECK(std::strcmp(repeater_remote_cli_help("help bridge.cfg"),
+	                  "set bridge.key <32-hex>\nget/set bridge.peer\n"
+	                  "get/set bridge.priority\nget/set bridge.type") == 0);
 	CHECK(std::strstr(repeater_remote_cli_help("help bridge", false), "bridge unpair") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help bridge", false), "bridge logs") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help bridge", false), "bridge bonds") == nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help bridge", false), "bridge ping") != nullptr);
-	CHECK(repeater_remote_cli_help("help bridge.cfg") == nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help bridge", false), "bridge [on|off|ping]\n") != nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help"), "uplink") != nullptr);
 	const char *groups_help = repeater_remote_cli_help("help");
 	CHECK(std::strstr(groups_help, "id") < std::strstr(groups_help, "access"));
@@ -131,9 +137,12 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(std::strstr(access_help, "password <value>") != nullptr);
 	CHECK(std::strstr(access_help, "get/set guest.password") != nullptr);
 	CHECK(std::strstr(access_help, "setperm") != nullptr);
+	CHECK(std::strcmp(repeater_remote_cli_help("help ui"),
+	                  "get/set leds\nget/set leds.brightness\nget/set leds.hb\nget/set leds.radio\n"
+	                  "get/set display.rotate\nget/set bl.timeout\nget/set input.rotate\n"
+	                  "get/set tz.offset") == 0);
 	const char *gps_help = repeater_remote_cli_help("help gps");
-	CHECK(std::strstr(gps_help, "gps on|off\n") != nullptr);
-	CHECK(std::strstr(gps_help, "gps sync|setloc|advert") != nullptr);
+	CHECK(std::strstr(gps_help, "gps [on|off|sync|setloc|advert]\n") != nullptr);
 	CHECK(std::strstr(gps_help, "\nget gps\n") == nullptr);
 	CHECK(std::strcmp(repeater_remote_cli_help("help log"), "log start\nlog stop") == 0);
     CHECK(std::strstr(repeater_remote_cli_help("help rf"), "set freq") == nullptr);
@@ -144,10 +153,11 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	const char *cad_help = repeater_remote_cli_help("help cad");
 	CHECK(std::strstr(cad_help, "get cad.stats\nget txdelay\nset cad.reset\n") != nullptr);
 	CHECK(std::strstr(cad_help, "set cad.reset") < std::strstr(cad_help, "get cad.auto"));
-	CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "advert[.zerohop]\nget/set:\nrepeat\n") ==
+	CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "advert[.zerohop]\nget/set repeat\n") ==
 	      repeater_remote_cli_help("help mesh"));
-	CHECK(std::strstr(repeater_remote_cli_help("help mesh"),
-	                  "flood.{advert.interval,max,max.advert,max.unscoped}\n") != nullptr);
+	CHECK(std::strcmp(repeater_remote_cli_help("help flood"),
+	                  "get/set flood.advert.interval\nget/set flood.max\n"
+	                  "get/set flood.max.advert\nget/set flood.max.unscoped") == 0);
 	CHECK(std::strstr(repeater_remote_cli_help("help find"), "discover.neighbors\n") ==
 	      repeater_remote_cli_help("help find"));
 	CHECK(std::strstr(repeater_remote_cli_help("help uplink"),
@@ -155,7 +165,7 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	      repeater_remote_cli_help("help uplink"));
     CHECK(repeater_remote_cli_help("help radio") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help id"), "guest.password") == nullptr);
-    CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "flood.") != nullptr);
+    CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "flood.") == nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "backoff.multiplier") != nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help find"), "discover.neighbors") != nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help find"), "flood.") == nullptr);
@@ -163,10 +173,11 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
     CHECK(std::strstr(repeater_remote_cli_help("help access"), "setperm") != nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "start ota") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "stop ota") == nullptr);
-    CHECK(repeater_remote_cli_help("help flood") == nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help"), "batt") != nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help power"), "battery.threshold") == nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help batt"), "battery.threshold") != nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help"), "| bat |") != nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help"), "batt") == nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help power"), "battery.alert.threshold") == nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help bat"), "battery.alert.threshold") != nullptr);
+	CHECK(repeater_remote_cli_help("help batt") == nullptr);
 	CHECK(repeater_remote_cli_help("help battery") == nullptr);
 	CHECK(repeater_remote_cli_help("help power.2") == nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help sys"), "shutdown y") != nullptr);
@@ -183,20 +194,58 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
         CHECK(std::strlen(reply) <= 172);
     }
 	for (const char *command : app_commands) {
-		const char *reply = companion_remote_cli_help(command);
+		const char *reply = companion_remote_cli_help(
+			std::strcmp(command, "help mesh") == 0 ? "help advert" : command);
 		CHECK(reply != nullptr);
 		CHECK(std::strlen(reply) < 158);
 	}
+	CHECK(std::strstr(companion_app_cli_help("help ui"), "buzz [on|off]\nleds [on|off]\nbl [on|off]\n") ==
+	      companion_app_cli_help("help ui"));
+	CHECK(!companion_remote_cli_command_allowed("set tracking.interval 10"));
+	CHECK(companion_remote_cli_command_allowed("get tracking.interval"));
+	CHECK(std::strcmp(companion_remote_cli_help("help cad"),
+	                  "get cad\nset cad.auto\nset cad.busycap\nset cad.offset\n"
+	                  "set cad.reset\nset probe.interval") == 0);
+	CHECK(std::strstr(companion_remote_cli_help("help stat"), "stats-core\nget dc.restarts") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help sys"), "dc.restarts") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help sys"), "tz\nget/set meshtimesync\nreboot") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help advert"), "meshtimesync") == nullptr);
+	CHECK(companion_remote_cli_command_allowed("get meshtimesync"));
+	CHECK(companion_remote_cli_command_allowed("set meshtimesync 1"));
+	CHECK(std::strstr(companion_remote_cli_help("help sys"), "bootloader") == nullptr);
+	CHECK(std::strlen(companion_remote_cli_help("help rf.adv")) < 158);
+	CHECK(std::strstr(companion_remote_cli_help("help rf"), "get/set:") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help rf"), "extra.sf") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help rf.adv"), "get/set radio.fem.rxgain") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help advert"), "advert\nadvert.zerohop\n") != nullptr);
+	CHECK(companion_remote_cli_help("help mesh") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help"), "id | rf | rf.adv | cad") != nullptr);
+	CHECK(std::strlen(companion_remote_cli_help("help flood")) < 158);
+	CHECK(std::strstr(companion_remote_cli_help("help advert"), "flood") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help"), "advert | flood | gps") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help ui"), "leds [on|off]\nbl [on|off]\n") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help ui"), "get/set bl.timeout\n") != nullptr);
+	CHECK(!companion_remote_cli_command_allowed("bl on extra"));
+	CHECK(!companion_remote_cli_command_allowed("bl offline"));
+	CHECK(std::strstr(companion_app_cli_help("help"), "| mesh | quick-reply | gps") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help quick-reply"), "reply get <n>") != nullptr);
+	CHECK(companion_app_cli_help("help reply") == nullptr);
+	CHECK(companion_remote_cli_help("help quick-reply") == nullptr);
 	CHECK(companion_remote_cli_help("help unknown") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help id"), "prv.key") == nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help extra"), "v.contact") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help extra"), "v.contact") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help ui"), "rotate") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help wifi"), "set wifi.enabled") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help power"), "set autoshutdown.emergency") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help power"), "get autoshutdown.emergency") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help extra"), "offgrid") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help wifi"), "wifi.ssid") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help stat"), "clear stats") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help sys"), "start ota") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help sys"), "start dfu") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help sys"), "erase") == nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help geo"), "geo save") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help geo"), "geo [on|off|save|log]") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help geo"), "geo.point") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help geo"), "43.241117") != nullptr);
 	const char *local_only[] = {
 		"get wifi.pwd", "set wifi.pwd secret", "set wifi.ssid network", "set wifi.clear",
@@ -207,7 +256,10 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		"nav telemetry", "nav telemetry on", "nav telemetry off",
 		"get nav.telemetry.interval", "set nav.telemetry.interval 10",
 		"get nav.interval", "set nav.interval 2",
-		"geo save",
+		"set autoshutdown.emergency 1", "get display.rotate", "set display.rotate 1",
+		"get input.rotate", "set input.rotate 1", "get v.contact", "set v.contact on",
+		"set wifi.enabled 0", "get bootloader.ver", "clock sync", "time 1700000000", "get tz.offset", "set tz.offset 5",
+		"get v.batteryalert", "set v.batteryalert 3400",
 		"get geo.radius", "set geo.radius 3000",
 		"get wifi.ssid", "clear stats",
 	};
@@ -215,11 +267,11 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		CHECK(!companion_remote_cli_command_allowed(command));
 	}
 	const char *remote_allowed[] = {
-		"set wifi.enabled 0", "get freq", "get radio", "get tx",
+		"get wifi.enabled", "get autoshutdown.emergency", "get freq", "get radio", "get tx",
 		"set af 3", "get adc.multiplier", "get autoshutdown", "reboot",
-		"buzz", "leds", "gps", "tracking", "nav", "wp list",
-		"geo", "geo on", "geo off", "geo log", "get geo.point",
-		"set geo.point 43.241117,76.927301",
+		"buzz", "leds", "bl", "bl on", "bl off", "gps", "tracking", "nav", "wp list",
+		"geo", "geo on", "geo off", "geo log", "geo save", "set geo.center", "bat", "get geo.center",
+		"set geo.center 43.241117,76.927301",
 	};
 	for (const char *command : remote_allowed) {
 		CHECK(companion_remote_cli_command_allowed(command));
@@ -267,14 +319,23 @@ TEST(companion_sos_final_and_fall_off, "UNIT-SOS-002",
 	CHECK(!companion_fall_off_live(false, true, false));
 	CHECK(!companion_fall_off_live(false, false, false));
 }
-TEST(tracking_report_format, "UNIT-TRACK-001", "Tracking report carries speed and course only while moving") {
+TEST(tracking_report_format, "UNIT-TRACK-001", "Tracking report carries speed and course only above the noise floor") {
 	char buf[160];
-	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 3333, 45000);
+	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 3333, 45000, 0);
 	CHECK(std::strcmp(buf, "🏃 12 км/ч ↗️ СВ\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
-	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 0, 0);
-	CHECK(std::strcmp(buf, "🅿️\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
-	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 555, 180000);
-	CHECK(std::strcmp(buf, "🅿️\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
+	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 0, 0, 0);
+	CHECK(std::strcmp(buf, "🏃\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
+	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 555, 180000, 0);
+	CHECK(std::strcmp(buf, "🏃\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
+	/* A walk out of a standstill opens with how long it lasted. */
+	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 3333, 45000, 900000);
+	CHECK(std::strcmp(buf, "🅿️ 15м\n🏃 12 км/ч ↗️ СВ\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
+	tracking_format_report(buf, sizeof(buf), 55.75580, 37.61730, 0, 0, 35700000);
+	CHECK(std::strcmp(buf, "🅿️ 9ч55м\n🏃\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
+	/* A standstill heartbeat: here is the node, the link and how long it
+	 * has not been moving. */
+	tracking_format_still(buf, sizeof(buf), 55.75580, 37.61730, 1800000);
+	CHECK(std::strcmp(buf, "🅿️ 30м\n📍 https://maps.google.com/?q=55.75580,37.61730") == 0);
 	CHECK(std::strcmp(tracking_report_arrow(0), "⬆️") == 0);
 	CHECK(std::strcmp(tracking_report_sector(0), "С") == 0);
 	CHECK(std::strcmp(tracking_report_sector(22500), "СВ") == 0);
@@ -283,19 +344,37 @@ TEST(tracking_report_format, "UNIT-TRACK-001", "Tracking report carries speed an
 	CHECK(std::strcmp(tracking_report_sector(359999), "С") == 0);
 	CHECK(std::strcmp(tracking_report_sector(360000), "С") == 0);
 }
-TEST(tracking_odometer_stats, "UNIT-TRACK-002", "Odometer counts moving distance, stops and max speed per session") {
+TEST(tracking_odometer_stats, "UNIT-TRACK-002", "A standstill window books no distance") {
 	struct tracking_odometer o;
+
+	/* Each measurement window is booked under the tick's 25 m verdict. */
 	tracking_odometer_reset(&o, 0);
-	tracking_odometer_on_fix(&o, 60000, 55000000000LL, 37000000000LL, 0);
-	CHECK(o.distance_mm == 0 && o.stopped_ms == 60000 && o.stops == 0);
-	tracking_odometer_on_fix(&o, 120000, 55000900000LL, 37000000000LL, 5000);
+	tracking_odometer_note_speed(&o, 555);
+	tracking_odometer_on_measure(&o, 60000, 100200, true);
 	CHECK(o.moving_ms == 60000 && o.stops == 0);
-	CHECK(o.distance_mm > 95000 && o.distance_mm < 105000);
+	CHECK(o.distance_mm == 100200);
+	CHECK(o.max_speed_mms == 555);
+	/* A standstill window: its drift is not distance, and its speed does
+	 * not book a max either. */
+	tracking_odometer_note_speed(&o, 3000);
+	tracking_odometer_on_measure(&o, 120000, 400, false);
+	CHECK(o.stopped_ms == 60000 && o.stops == 1);
+	CHECK(o.distance_mm == 100200);
+	CHECK(o.max_speed_mms == 555);
+	/* A fix gap books time under its own verdict; the gap's displacement
+	 * lands on the measurement that ends it. */
+	tracking_odometer_on_gap(&o, 180000, true);
+	CHECK(o.moving_ms == 120000 && o.stops == 1);
+	CHECK(o.distance_mm == 100200);
+	tracking_odometer_note_speed(&o, 5000);
+	tracking_odometer_on_measure(&o, 240000, 25000, true);
+	CHECK(o.moving_ms == 180000);
+	CHECK(o.distance_mm == 125200);
 	CHECK(o.max_speed_mms == 5000);
-	tracking_odometer_on_fix(&o, 180000, 55000900000LL, 37000000000LL, 0);
-	CHECK(o.stops == 1 && o.stopped_ms == 120000);
-	tracking_odometer_finish(&o, 240000);
-	CHECK(o.stops == 1 && o.stopped_ms == 180000 && o.moving_ms == 60000);
+	/* The session end closes the tail as standstill and its stop. */
+	tracking_odometer_finish(&o, 270000);
+	CHECK(o.stopped_ms == 90000 && o.stops == 2);
+	CHECK(o.moving_ms == 180000);
 }
 TEST(tracking_summary_format, "UNIT-TRACK-003", "Session summary fits the mesh frame and pins the format") {
 	struct tracking_odometer o;
@@ -303,7 +382,7 @@ TEST(tracking_summary_format, "UNIT-TRACK-003", "Session summary fits the mesh f
 	char buf[160];
 	tracking_format_summary(buf, sizeof(buf), &o, 55751240000LL, 37618420000LL, true);
 	CHECK(std::strcmp(buf, "🏁 0.0км (0.0 / 0 км/ч)\n⏱️ 0м\n🚶 0м\n"
-		"🅿️ 0 мин (0)\n"
+		"🅿️ 0м (0)\n"
 		"📍 https://maps.google.com/?q=55.75124,37.61842") == 0);
 	o.distance_mm = 999900000;
 	o.moving_ms = 45300000;
@@ -316,6 +395,17 @@ TEST(tracking_summary_format, "UNIT-TRACK-003", "Session summary fits the mesh f
 	CHECK(std::strstr(buf, "🅿️ 9ч55м (99)") != nullptr);
 	CHECK(std::strstr(buf, "км/ч") != nullptr);
 	CHECK(std::strstr(buf, "-123.45678,-89.12345") != nullptr);
+	/* When the stats crowd the frame the 🚶 line goes first, then ⏱️, so
+	 * the maps link — always last — survives whole. */
+	tracking_format_summary(buf, 130, &o, -123456780000LL, -89123450000LL, true);
+	CHECK(std::strstr(buf, "🚶") == nullptr);
+	CHECK(std::strstr(buf, "⏱️") != nullptr);
+	CHECK(std::strstr(buf, "-123.45678,-89.12345") != nullptr);
+	tracking_format_summary(buf, 115, &o, -123456780000LL, -89123450000LL, true);
+	CHECK(std::strstr(buf, "🚶") == nullptr);
+	CHECK(std::strstr(buf, "⏱️") == nullptr);
+	CHECK(std::strstr(buf, "🏁 999.9км") != nullptr);
+	CHECK(std::strstr(buf, "-123.45678,-89.12345") != nullptr);
 	tracking_format_summary(buf, sizeof(buf), &o, 0, 0, false);
 	CHECK(std::strstr(buf, "maps.google.com") == nullptr);
 	/* Durations grow a day part once they pass 24 h: "1д23ч15м", and the
@@ -327,6 +417,99 @@ TEST(tracking_summary_format, "UNIT-TRACK-003", "Session summary fits the mesh f
 	CHECK(std::strcmp(dur, "99д23ч59м") == 0);
 	tracking_duration_str(dur, sizeof(dur), 35700000ULL);
 	CHECK(std::strcmp(dur, "9ч55м") == 0);
+	/* Zero parts drop: "1ч" and "2д", not "1ч00м" and "2д0ч00м". */
+	tracking_duration_str(dur, sizeof(dur), 3600000ULL);
+	CHECK(std::strcmp(dur, "1ч") == 0);
+	tracking_duration_str(dur, sizeof(dur), 86400000ULL * 2);
+	CHECK(std::strcmp(dur, "2д") == 0);
+	tracking_duration_str(dur, sizeof(dur), 86400000ULL * 2 + 4 * 3600000ULL);
+	CHECK(std::strcmp(dur, "2д4ч") == 0);
+	tracking_duration_str(dur, sizeof(dur), 86400000ULL * 2 + 15 * 60000ULL);
+	CHECK(std::strcmp(dur, "2д15м") == 0);
+}
+TEST(join_token, "UNIT-TRACK-005", "A join token round-trips the group name and key") {
+	char token[128], name[32], long_name[32];
+	uint8_t key[16], key2[16];
+
+	for (int i = 0; i < 16; i++) {
+		key[i] = (uint8_t)(i * 7 + 1);
+	}
+	CHECK(join_token_encode("семья", key, token, sizeof(token)) > 0);
+	CHECK(std::strncmp(token, "ZJ1", 3) == 0);
+	CHECK(join_token_decode(token, name, sizeof(name), key2) == 1);
+	CHECK(std::strcmp(name, "семья") == 0);
+	CHECK(std::memcmp(key, key2, 16) == 0);
+	/* A flipped character fails the CRC instead of joining the wrong
+	 * group with a half-decoded key. */
+	token[10] = (char)((token[10] == 'A') ? 'B' : 'A');
+	CHECK(join_token_decode(token, name, sizeof(name), key2) == 0);
+	CHECK(join_token_decode("hello", name, sizeof(name), key2) == 0);
+	CHECK(join_token_decode("ZJ1", name, sizeof(name), key2) == 0);
+	/* A max-length name and a name with spaces survive. */
+	memset(long_name, 'x', 31);
+	long_name[31] = '\0';
+	CHECK(join_token_encode(long_name, key, token, sizeof(token)) > 0);
+	CHECK(join_token_decode(token, name, sizeof(name), key2) == 1);
+	CHECK(std::strcmp(name, long_name) == 0);
+	CHECK(join_token_encode("моя группа", key, token, sizeof(token)) > 0);
+	CHECK(join_token_decode(token, name, sizeof(name), key2) == 1);
+	CHECK(std::strcmp(name, "моя группа") == 0);
+	/* An empty name is not a token. */
+	CHECK(join_token_encode("", key, token, sizeof(token)) == 0);
+	/* A public slip carries no key: the key derives from the name. */
+	CHECK(join_token_encode("#семья", NULL, token, sizeof(token)) > 0);
+	CHECK(join_token_decode(token, name, sizeof(name), key2) == 2);
+	CHECK(std::strcmp(name, "#семья") == 0);
+	/* The key text form: 32 hex chars, nothing else parses. */
+	char hex[33];
+	uint8_t key3[16];
+	tracking_key_hex(hex, key);
+	CHECK(std::strlen(hex) == 32);
+	CHECK(tracking_key_parse(hex, key3) == true);
+	CHECK(std::memcmp(key, key3, 16) == 0);
+	CHECK(tracking_key_parse("abcd", key3) == false);
+}
+TEST(tracking_tick_plan, "UNIT-TRACK-004", "A walk reports at once, a standstill heartbeats every third interval") {
+	struct tracking_tick_state s = {};
+	struct tracking_tick_result r;
+
+	/* The "not moving" clock runs from the last movement; walks never
+	 * wear a pause prefix. */
+	s.still_since_ms = 300000;
+	r = tracking_tick_plan(&s, true, 600000, 300000);
+	CHECK(r.action == TRACKING_TICK_MOVE && r.pause_ms == 0);
+	r = tracking_tick_plan(&s, true, 900000, 300000);
+	CHECK(r.action == TRACKING_TICK_MOVE && r.pause_ms == 0);
+	/* Standstill: silent until the third interval, then the heartbeat
+	 * carries how long the node has not been moving. */
+	r = tracking_tick_plan(&s, false, 1200000, 300000);
+	CHECK(r.action == TRACKING_TICK_SKIP && s.stood);
+	r = tracking_tick_plan(&s, false, 1500000, 300000);
+	CHECK(r.action == TRACKING_TICK_SKIP);
+	r = tracking_tick_plan(&s, false, 1800000, 300000);
+	CHECK(r.action == TRACKING_TICK_STILL && r.still_ms == 900000);
+	r = tracking_tick_plan(&s, false, 2100000, 300000);
+	CHECK(r.action == TRACKING_TICK_SKIP);
+	r = tracking_tick_plan(&s, false, 2400000, 300000);
+	CHECK(r.action == TRACKING_TICK_SKIP);
+	r = tracking_tick_plan(&s, false, 2700000, 300000);
+	CHECK(r.action == TRACKING_TICK_STILL && r.still_ms == 1800000);
+	/* A walk out of a heartbeated stand keeps its usual form: the beats
+	 * already told the story. */
+	r = tracking_tick_plan(&s, true, 3000000, 300000);
+	CHECK(r.action == TRACKING_TICK_MOVE && r.pause_ms == 0);
+	/* A stand too short for a heartbeat prefixes the next walk. */
+	r = tracking_tick_plan(&s, false, 3300000, 300000);
+	CHECK(r.action == TRACKING_TICK_SKIP);
+	r = tracking_tick_plan(&s, true, 3600000, 300000);
+	CHECK(r.action == TRACKING_TICK_MOVE && r.pause_ms == 600000);
+	CHECK(!s.stood && s.beat_ms == 0);
+	/* A stand of months saturates its label instead of wrapping it back
+	 * to hours. */
+	s = {};
+	s.still_since_ms = 1;
+	r = tracking_tick_plan(&s, false, 100000000000LL, 300000);
+	CHECK(r.action == TRACKING_TICK_STILL && r.still_ms == UINT32_MAX);
 }
 TEST(nav_format, "UNIT-NAV-001", "Distance, bearing and cardinal labels for navigation") {
 	char buf[24];
@@ -455,7 +638,7 @@ TEST(geofence_msg, "UNIT-GEO-002", "Exit and return messages pin the template an
 	CHECK(std::strstr(buf, "https://maps.google.com/?q=43.24112,76.92730") != nullptr);
 	CHECK(std::strlen(buf) + 1 <= 100);
 }
-TEST(geofence_parse, "UNIT-GEO-003", "set geo.point accepts exactly two in-range numbers") {
+TEST(geofence_parse, "UNIT-GEO-003", "set geo.center accepts exactly two in-range numbers") {
 	double lat, lon;
 	CHECK(geofence_parse_point("43.24112,76.92730", &lat, &lon));
 	CHECK(lat > 43.241 && lat < 43.242 && lon > 76.927 && lon < 76.928);
@@ -514,6 +697,58 @@ TEST(companion_wp_save_autonames, "UNIT-CLI-006", "A set name survives every sav
 	CHECK(!companion_wp_save_autonames(1, "SAVED"));
 	CHECK(!companion_wp_save_autonames(0, "FREE"));
 	CHECK(!companion_wp_save_autonames(0, "GPS HOME"));
+}
+TEST(companion_reply, "UNIT-CLI-007", "reply get/set parses the slot and pins the 30-char limit") {
+	int slot;
+	char text[61];
+	char many[128];
+	char *w;
+	CHECK(companion_reply_parse("3", &slot, text, sizeof(text)) == NULL);
+	CHECK(slot == 2);
+	CHECK(std::strcmp(text, "") == 0);
+	CHECK(companion_reply_parse(" 1 Буду позже  ", &slot, text, sizeof(text)) == NULL);
+	CHECK(slot == 0);
+	CHECK(std::strcmp(text, "Буду позже") == 0);
+	CHECK(companion_reply_parse("7 012345678901234567890123456789",
+				    &slot, text, sizeof(text)) == NULL);
+	CHECK(slot == 6);
+	CHECK(std::strcmp(text, "012345678901234567890123456789") == 0);
+	CHECK(std::strcmp(companion_reply_parse("0", &slot, text, sizeof(text)),
+			  "Error: reply 1..7") == 0);
+	CHECK(std::strcmp(companion_reply_parse("8", &slot, text, sizeof(text)),
+			  "Error: reply 1..7") == 0);
+	CHECK(std::strcmp(companion_reply_parse("3.5", &slot, text, sizeof(text)),
+			  "Error: reply 1..7") == 0);
+	CHECK(std::strcmp(companion_reply_parse("", &slot, text, sizeof(text)),
+			  "Error: reply 1..7") == 0);
+	/* 30 Cyrillic characters fill the slot; 31 are refused. */
+	w = many;
+	memcpy(w, "5 ", 2);
+	w += 2;
+	for (int i = 0; i < 30; i++) {
+		memcpy(w, "а", 2);
+		w += 2;
+	}
+	*w = '\0';
+	CHECK(companion_reply_parse(many, &slot, text, sizeof(text)) == NULL);
+	CHECK(slot == 4);
+	CHECK(std::strlen(text) == 60);
+	memcpy(w, "а", 2);
+	w += 2;
+	*w = '\0';
+	CHECK(std::strcmp(companion_reply_parse(many, &slot, text, sizeof(text)),
+			  "Error: reply max 30 chars") == 0);
+	/* 30 three-byte characters count as 30 but outgrow the slot. */
+	w = many;
+	memcpy(w, "5 ", 2);
+	w += 2;
+	for (int i = 0; i < 30; i++) {
+		memcpy(w, "中", 3);
+		w += 3;
+	}
+	*w = '\0';
+	CHECK(std::strcmp(companion_reply_parse(many, &slot, text, sizeof(text)),
+			  "Error: reply max 30 chars") == 0);
 }
 TEST(gps_switch_policy, "UNIT-UI-001", "A physical GPS switch overrides the saved startup state") {
 	CHECK(gps_switch_effective_enabled(false, false, true));

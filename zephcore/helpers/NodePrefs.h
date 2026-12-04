@@ -69,6 +69,12 @@
  * ConfigureSideDetectors limit of 3. */
 #define EXTRA_SF_MAX    3
 
+/* A quick-reply slot holds QUICK_REPLY_MAX_CHARS characters; Cyrillic is two
+ * bytes in UTF-8, so QUICK_REPLY_LEN is 2*30+1. */
+#define QUICK_REPLY_MAX_CHARS 30
+#define QUICK_REPLY_LEN 61
+#define QUICK_REPLY_SLOTS 7
+
 struct NodePrefs {
 	/* ---- Common fields (both roles) ---- */
 	float airtime_factor;
@@ -155,6 +161,12 @@ struct NodePrefs {
 	uint8_t display_rotate;         // 1 = panel rotated 180 degrees
 	uint8_t input_rotate;           // 1 = joystick up/down and left/right swapped
 
+	/* Display auto-off timeout in ms ("bl.timeout"): 0 keeps the
+	 * backlight dark forever.  bl_window_ms remembers the window the
+	 * user chose, so the BACKLIGHT toggle can bring it back after a 0. */
+	uint32_t bl_timeout_ms;
+	uint32_t bl_window_ms;
+
 	/* Hours from UTC, -12..+14 in quarter hours (float, as upstream), applied
 	 * only when formatting a clock for the local display. It must never reach
 	 * RTCClock or any timestamp that leaves this node. See tz_offset.h. */
@@ -186,7 +198,7 @@ struct NodePrefs {
 	uint8_t display_brightness;     // 0 = default (100%), else 10–100
 	uint8_t wake_on_msg;            // 0 = don't wake display on message, 1 = wake (default)
 	uint16_t screen_off_secs;       // 0 = default (Kconfig), else 5–300
-	uint16_t auto_shutdown_mv;      // low-batt auto-shutdown threshold; 0 = off, else 2900–4200
+	uint16_t auto_shutdown_mv;      // low-batt auto-shutdown threshold; 0 = off, else 2800–4200
 	/* 1 = auto_shutdown_mv is a choice made after the default moved from
 	 * 3300 to 3200 mV; a stored 3300 without it is the old default and
 	 * becomes 3200 once (PrefsJson, the legacy loader). */
@@ -211,6 +223,8 @@ struct NodePrefs {
 	uint8_t auto_shutdown_emergency;
 	uint16_t tracking_interval_minutes;
 	char tracking_group_name[32];
+	uint8_t tracking_private;          /* ZEPHCORE: the group carries a custom key */
+	char tracking_group_key_hex[33];   /* ZEPHCORE: the key, so the channel can be rebuilt */
 	uint16_t nav_report_interval_min;  /* ZEPHCORE: NAV vContact report cadence */
 	uint8_t nav_telemetry_enabled;     /* ZEPHCORE: NAV LoRa reports to the tracking group */
 	uint16_t nav_telemetry_interval_min;
@@ -238,7 +252,45 @@ struct NodePrefs {
 	uint32_t geo_out_sec;
 	uint16_t geo_stat_in;
 	uint16_t geo_stat_out;
+
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+	/* Quick replies for the message feed: short canned phrases sent
+	 * without typing.  The presets are a starting point only - every
+	 * slot is the user's to overwrite.  A slot holds 30 Cyrillic
+	 * characters ("Буду позже" is 10 of them): two bytes each in UTF-8,
+	 * hence QUICK_REPLY_LEN with the NUL.  A screenless build has no
+	 * feed to send them from and no RAM to spare for them. */
+	char quick_reply[QUICK_REPLY_SLOTS][QUICK_REPLY_LEN];
+#endif
 };
+
+/* The lit window: the live one while the backlight is on, else the one
+ * "bl on" brings back (the board default when none was kept). */
+static inline uint32_t backlightWindowMs(const NodePrefs& prefs)
+{
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS) && CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS > 0
+	constexpr uint32_t default_ms = CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS;
+#else
+	constexpr uint32_t default_ms = 10000;
+#endif
+	if (prefs.bl_timeout_ms != 0) {
+		return prefs.bl_timeout_ms;
+	}
+	return prefs.bl_window_ms != 0 ? prefs.bl_window_ms : default_ms;
+}
+
+static inline uint32_t setBacklightEnabled(NodePrefs& prefs, bool enabled)
+{
+	if (!enabled) {
+		if (prefs.bl_timeout_ms != 0) {
+			prefs.bl_window_ms = prefs.bl_timeout_ms;
+			prefs.bl_timeout_ms = 0;
+		}
+	} else if (prefs.bl_timeout_ms == 0) {
+		prefs.bl_timeout_ms = backlightWindowMs(prefs);
+	}
+	return prefs.bl_timeout_ms;
+}
 
 /* Range guards for prefs that came off flash: a blob can be intact and
  * semantically wrong, and several fields make a node look bricked then.
@@ -270,10 +322,20 @@ static inline uint8_t saneEnum(uint8_t v, uint8_t max) { return (v <= max) ? v :
 /* The auto-shutdown default before 2026-09-25 (now 3200 mV): a stored
  * 3300 without auto_shutdown_set is migrated (auto_shutdown_upgrade). */
 #define AUTO_SHUTDOWN_OLD_DEFAULT_MV 3300
+/* On for the companion; the server roles (repeater, room server) start with
+ * it off and the owner turns it on with `set autoshutdown`. */
+#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && defined(CONFIG_ZEPHCORE_ROLE_COMPANION)
+#define AUTO_SHUTDOWN_DEFAULT_MV CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
+#else
+#define AUTO_SHUTDOWN_DEFAULT_MV 0
+#endif
+/* What `set autoshutdown on` selects; 2800 mV on the server roles. */
+#define AUTO_SHUTDOWN_ON_MV (AUTO_SHUTDOWN_DEFAULT_MV > 0 ? AUTO_SHUTDOWN_DEFAULT_MV : 2800)
+#define AUTO_SHUTDOWN_MIN_MV 2800
 static inline void auto_shutdown_upgrade(NodePrefs *p) {
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 	if (!p->auto_shutdown_set && p->auto_shutdown_mv == AUTO_SHUTDOWN_OLD_DEFAULT_MV) {
-		p->auto_shutdown_mv = CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS;
+		p->auto_shutdown_mv = AUTO_SHUTDOWN_DEFAULT_MV;
 	}
 #endif
 	p->auto_shutdown_set = 1;
@@ -315,6 +377,11 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->wifi_ssid[sizeof(p->wifi_ssid) - 1] = '\0';
 	p->wifi_pwd[sizeof(p->wifi_pwd) - 1] = '\0';
 	p->tracking_group_name[sizeof(p->tracking_group_name) - 1] = '\0';
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+	for (size_t i = 0; i < sizeof(p->quick_reply) / sizeof(p->quick_reply[0]); i++) {
+		p->quick_reply[i][sizeof(p->quick_reply[i]) - 1] = '\0';
+	}
+#endif
 	p->wifi_enabled = saneBool(p->wifi_enabled, (uint8_t)1);
 
 	p->airtime_factor = sanePrefFloat(p->airtime_factor, 0.0f, 9.0f, 9.0f);
@@ -385,13 +452,15 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->powersaving_set     = saneBool<uint8_t>(p->powersaving_set, 0);
 	p->display_rotate      = saneBool<uint8_t>(p->display_rotate, 0);
 	p->input_rotate        = saneBool<uint8_t>(p->input_rotate, 0);
+	p->fall_enabled        = saneBool<uint8_t>(p->fall_enabled, 0);
+	p->bl_timeout_ms       = clampPref<uint32_t>(p->bl_timeout_ms, 0, 3600000);
+	p->bl_window_ms        = clampPref<uint32_t>(p->bl_window_ms, 0, 3600000);
 	/* Defaults that are on, not off. */
 	p->rx_boost            = saneBool<uint8_t>(p->rx_boost, 1);
 	p->fem_rxgain          = saneBool<uint8_t>(p->fem_rxgain, 1);
 	p->wake_on_msg         = saneBool<uint8_t>(p->wake_on_msg, 1);
 	p->v_contact_enabled   = saneBool<uint8_t>(p->v_contact_enabled, 1);
 	p->auto_shutdown_emergency = saneBool<uint8_t>(p->auto_shutdown_emergency, 1);
-	p->fall_enabled        = saneBool<uint8_t>(p->fall_enabled, 1);
 	/* Never let a corrupt byte take the radio off the air or hide BLE — both
 	 * remove the only ways left to fix the node. */
 	p->ble_disabled        = saneBool<uint8_t>(p->ble_disabled, 0);
@@ -433,10 +502,18 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	}
 	if (p->nav_telemetry_interval_min < 5) p->nav_telemetry_interval_min = 5;
 	if (p->fall_sensitivity < 1 || p->fall_sensitivity > 5) p->fall_sensitivity = 3;
-	if (p->tracking_group_name[0] != '#' ||
+	/* A "#name" group derives its key from the name (public); any other
+	 * name carries a custom key (private group). Both need a usable name. */
+	if (p->tracking_group_name[0] == '\0' ||
+	    (p->tracking_group_name[0] == '#' &&
+	     p->tracking_group_name[1] == '\0') ||
 	    strchr(p->tracking_group_name, '\r') != nullptr ||
 	    strchr(p->tracking_group_name, '\n') != nullptr) {
 		strcpy(p->tracking_group_name, "#tracks");
+		p->tracking_private = 0;
+	}
+	if (p->tracking_private > 1) {
+		p->tracking_private = 1;
 	}
 	if (p->probe_interval != 0 && p->probe_interval < 10) p->probe_interval = 10;
 
@@ -452,12 +529,8 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	/* 0 = off.  Outside the cell range it either never fires or powers the
 	 * node off the moment it boots — the one that looks like a dead device. */
 	if (p->auto_shutdown_mv != 0 &&
-	    (p->auto_shutdown_mv < 2900 || p->auto_shutdown_mv > 4200)) {
-#ifdef CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
-		p->auto_shutdown_mv = CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS;
-#else
-		p->auto_shutdown_mv = 0;
-#endif
+	    (p->auto_shutdown_mv < AUTO_SHUTDOWN_MIN_MV || p->auto_shutdown_mv > 4200)) {
+		p->auto_shutdown_mv = AUTO_SHUTDOWN_DEFAULT_MV;
 	}
 }
 
@@ -528,6 +601,13 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->wake_on_msg = 1;           // Default ON — wake display when message arrives
 	prefs->display_rotate = 0;        // Default OFF — panel in the stock case orientation
 	prefs->input_rotate = 0;          // Default OFF — joystick axes as the board wires them
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS
+	prefs->bl_timeout_ms = CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS;
+	prefs->bl_window_ms = CONFIG_ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS;
+#else
+	prefs->bl_timeout_ms = 10000;     // 10 s, the board's usual window
+	prefs->bl_window_ms = 10000;
+#endif
 	prefs->v_contact_enabled = 1;     // Default ON — v-contact loopback admin chat (companion)
 	prefs->v_battery_alert_mv = 0xFFFF; // Sentinel: derive from board auto-shutdown threshold
 	prefs->wifi_enabled = 1;          // as upstream: WiFi still stays off until an SSID is set
@@ -536,14 +616,17 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 #else
 	prefs->ui_timezone_offset_minutes = 300;
 #endif
+	prefs->tz_offset = tz_offset_sanitize(prefs->ui_timezone_offset_minutes / 60.0f);
 	prefs->auto_shutdown_emergency = 1;
 	prefs->tracking_interval_minutes = 10;
 	prefs->nav_report_interval_min = 1;
 	prefs->nav_telemetry_enabled = 0;
 	prefs->nav_telemetry_interval_min = 10;
 	strcpy(prefs->tracking_group_name, "#tracks");
+	prefs->tracking_private = 0;
+	prefs->tracking_group_key_hex[0] = '\0';
 	prefs->fall_sensitivity = 3;
-	prefs->fall_enabled = 1;
+	prefs->fall_enabled = 0;
 	/* Every slot starts at the Abay × Baitursynov intersection, Almaty. */
 	for (int i = 0; i < 10; i++) {
 		prefs->home_lat[i] = ZC_POINT_DEFAULT_LAT_E7 / 1e7;
@@ -556,12 +639,22 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->geo_saved = 0;
 	prefs->geo_on = 0;
 	prefs->geo_radius_m = GEO_RADIUS_M_DEFAULT;
-	/* Companion-only default, set here so every caller of initNodePrefs() sees
-	 * it. 0 means disabled and is a legal stored value. */
-#ifdef CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
-	prefs->auto_shutdown_mv = CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS;
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+	/* Quick-reply presets: short answers a thumb can send from the feed.
+	 * Russian-first, the node's own alphabet; an empty slot is legal and
+	 * just shows nothing to send. */
+	static const char *const quick_reply_presets[QUICK_REPLY_SLOTS] = {
+		"✅ Да", "❌ Нет", "👍 Хорошо", "📥 Принял", "🚶 В пути",
+		"📍 На месте", "👋 Привет",
+	};
+	for (int i = 0; i < QUICK_REPLY_SLOTS; i++) {
+		strncpy(prefs->quick_reply[i], quick_reply_presets[i],
+			sizeof(prefs->quick_reply[i]) - 1);
+	}
+#endif
+	/* 0 means disabled and is a legal stored value. */
+	prefs->auto_shutdown_mv = AUTO_SHUTDOWN_DEFAULT_MV;
+#if AUTO_SHUTDOWN_DEFAULT_MV > 0
 	prefs->auto_shutdown_set = 1;
-#else
-	prefs->auto_shutdown_mv = 0;
 #endif
 }

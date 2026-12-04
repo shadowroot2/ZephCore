@@ -97,7 +97,8 @@ static const struct gpio_dt_spec led1 = GPIO_DT_SPEC_GET(LED1_NODE, gpios);
 #define MESH_EVENT_INIT_ADVERT   BIT(MESH_EVENT_ROLE_BASE)      /* Deferred boot advert — send on main thread */
 #define MESH_EVENT_WAKE          BIT(MESH_EVENT_ROLE_BASE + 1)  /* Off-main state set; run loop() promptly */
 #define MESH_EVENT_BRIDGE_UI     BIT(MESH_EVENT_ROLE_BASE + 2)
-#define MESH_EVENT_ALL           (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | MESH_EVENT_CLI_RX | MESH_EVENT_MAINTENANCE | MESH_EVENT_GPS_ACTION | MESH_EVENT_TX_DRAIN | MESH_EVENT_INIT_ADVERT | MESH_EVENT_WAKE | MESH_EVENT_BRIDGE_UI)
+#define MESH_EVENT_UI_ACTION     BIT(MESH_EVENT_ROLE_BASE + 3)  /* Button action, run on the main thread */
+#define MESH_EVENT_ALL           (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | MESH_EVENT_CLI_RX | MESH_EVENT_MAINTENANCE | MESH_EVENT_GPS_ACTION | MESH_EVENT_TX_DRAIN | MESH_EVENT_INIT_ADVERT | MESH_EVENT_WAKE | MESH_EVENT_BRIDGE_UI | MESH_EVENT_UI_ACTION)
 
 /* Maintenance is deadline-driven: after every pass a one-shot is armed for the
  * mesh's soonest deadline. MAINTENANCE_BACKSTOP_MS caps the wait,
@@ -176,8 +177,9 @@ static void refresh_ui_radio_state(void);
 
 /* Low-battery auto-shutdown — the same policy the companion runs
  * (app/PowerPolicy.cpp), wired into the shared server loop so every
- * unattended node protects its cell. A server has no app to hand a live
- * notice to, so the shutdown stores its reason and the next boot reports it.
+ * unattended node can protect its cell (off until `set autoshutdown`). The
+ * notice goes to the messages group like the companion's, and the power-off
+ * waits for it to be on the air; the reason is stored for the next boot.
  * The v-contact alert has no counterpart here and stays off. */
 static PowerPolicy *power_policy;
 /* File scope, not a function-local static: that would need the thread-safe
@@ -185,10 +187,25 @@ static PowerPolicy *power_policy;
  * once the role's prefs are known. */
 static PowerPolicy policy;
 
+bool server_power_command(const char *line, char *reply, size_t cap)
+{
+	return power_policy != nullptr && power_policy->handleCommand(line, reply, cap);
+}
+
 static bool power_notify_shutdown(uint16_t battery_mv)
 {
-	ARG_UNUSED(battery_mv);
-	return false;
+	if (!server_role || !server_role->send_shutdown_notice ||
+	    !server_role->send_shutdown_notice(battery_mv)) {
+		return false;
+	}
+	/* The caller stores no reason when this returns true. */
+	zephcore_shutdown_reason_save(ZC_SHUTDOWN_LOW_VOLTAGE);
+	return true;
+}
+
+static bool power_shutdown_busy(void)
+{
+	return server_role && server_role->tx_pending && server_role->tx_pending();
 }
 
 static void power_prefs_dirty(void)
@@ -560,6 +577,41 @@ extern "C" void mesh_set_leds_disabled(bool disabled)
 	}
 }
 
+/* Button actions: the UI thread only records the request; mesh and GPS state
+ * change on the main thread (MESH_EVENT_UI_ACTION in the event loop). */
+#define UI_ACTION_FLOOD_ADVERT  BIT(0)
+#define UI_ACTION_ZEROHOP_ADVERT BIT(1)
+#define UI_ACTION_GPS_ON        BIT(2)
+#define UI_ACTION_GPS_OFF       BIT(3)
+#define UI_ACTION_DFU           BIT(4)
+static atomic_t pending_ui_actions;
+
+static void post_ui_action(atomic_val_t action)
+{
+	atomic_or(&pending_ui_actions, action);
+	k_event_post(&mesh_events, MESH_EVENT_UI_ACTION);
+}
+
+extern "C" void mesh_send_flood_advert(void)
+{
+	post_ui_action(UI_ACTION_FLOOD_ADVERT);
+}
+
+extern "C" void mesh_send_zerohop_advert(void)
+{
+	post_ui_action(UI_ACTION_ZEROHOP_ADVERT);
+}
+
+extern "C" void mesh_reboot_to_dfu(void)
+{
+	post_ui_action(UI_ACTION_DFU);
+}
+
+extern "C" void mesh_gps_set_enabled(bool enable)
+{
+	post_ui_action(enable ? UI_ACTION_GPS_ON : UI_ACTION_GPS_OFF);
+}
+
 static void refresh_ui_radio_state(void)
 {
 	if (!server_role) {
@@ -621,6 +673,34 @@ static void server_event_loop(void)
 		if (server_role && (events & MESH_EVENT_INIT_ADVERT)) {
 			LOG_INF("Sending deferred initial advertisement");
 			server_role->callbacks->sendSelfAdvertisement(500, true);
+		}
+
+		if (server_role && (events & MESH_EVENT_UI_ACTION)) {
+			const atomic_val_t actions = atomic_set(&pending_ui_actions, 0);
+			char reply[64];
+
+			if (actions & UI_ACTION_FLOOD_ADVERT) {
+				server_role->callbacks->sendSelfAdvertisement(500, true);
+			}
+			if (actions & UI_ACTION_ZEROHOP_ADVERT) {
+				server_role->callbacks->sendSelfAdvertisement(500, false);
+			}
+			if (actions & UI_ACTION_DFU) {
+				char dfu[] = "start dfu";
+
+				server_role->handle_command(dfu, reply);
+			}
+#if ZEPHCORE_HAS_GPS
+			char gps_on[] = "gps on";
+			char gps_off[] = "gps off";
+
+			if (actions & UI_ACTION_GPS_ON) {
+				server_role->handle_command(gps_on, reply);
+			}
+			if (actions & UI_ACTION_GPS_OFF) {
+				server_role->handle_command(gps_off, reply);
+			}
+#endif
 		}
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
@@ -810,7 +890,7 @@ int server_main(const ServerRole &role)
 	 * constructed: the object lives at file scope (see below) so the link
 	 * needs no thread-safe-init guards. */
 	policy.begin(zephyr_board, *role.prefs,
-		     {power_notify_shutdown, nullptr, nullptr, power_prefs_dirty});
+		     {power_notify_shutdown, nullptr, nullptr, power_prefs_dirty, power_shutdown_busy});
 	power_policy = &policy;
 
 	/* Initialize mesh event object BEFORE begin() — radio callbacks post events */
@@ -844,10 +924,13 @@ int server_main(const ServerRole &role)
 	/* Load persisted prefs and bind the radio to _prefs BEFORE begin() — the
 	 * radio reads freq/bw/sf/cr through this pointer during Mesh::begin() →
 	 * Dispatcher::begin() → Radio::begin().  Without this, the radio would
-	 * configure on NodePrefs defaults (869.618 MHz) regardless of saved
+	 * configure on NodePrefs defaults regardless of saved
 	 * settings: CLI readback looked correct but the hardware stayed on EU.
 	 * Every role binds this way; begin() refuses to start without it. */
 	data_store.loadPrefs(*role.prefs);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	mc_display_set_auto_off_ms(role.prefs->bl_timeout_ms);
+#endif
 	ui_set_timezone_offset_minutes(tz_offset_minutes(role.prefs->tz_offset));
 	lora_radio.setPrefs(role.prefs);
 

@@ -72,6 +72,8 @@ protected:
 		def("xsf", (void *)_p->extra_sf, EXTRA_SF_MAX);
 		def("disp_rot", _p->display_rotate);
 		def("in_rot", _p->input_rotate);
+		def("bl_timeout", _p->bl_timeout_ms);
+		def("bl_window", _p->bl_window_ms);
 		def("pwr_sav_set", _p->powersaving_set);
 		def("gps_stby", _p->gps_standby_max);
 		/* Low-battery auto-shutdown: every role that protects a cell, not
@@ -151,6 +153,9 @@ protected:
 		def("track_int", _p->tracking_interval_minutes);
 		def("track_group", _p->tracking_group_name,
 		    sizeof(_p->tracking_group_name));
+		def("track_priv", _p->tracking_private);
+		def("track_key", _p->tracking_group_key_hex,
+		    sizeof(_p->tracking_group_key_hex));
 		def("nav_int", _p->nav_report_interval_min);
 		def("navt_en", _p->nav_telemetry_enabled);
 		def("navt_int", _p->nav_telemetry_interval_min);
@@ -178,6 +183,13 @@ protected:
 		def("geo_stat_out", _p->geo_stat_out);
 		def("geo_radius", _p->geo_radius_m);
 		def("adc_mult", _p->adc_multiplier);
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#define QUICK_REPLY_DEFS(n) def("qr" #n, _p->quick_reply[n], sizeof(_p->quick_reply[n]))
+		QUICK_REPLY_DEFS(0); QUICK_REPLY_DEFS(1); QUICK_REPLY_DEFS(2);
+		QUICK_REPLY_DEFS(3); QUICK_REPLY_DEFS(4); QUICK_REPLY_DEFS(5);
+		QUICK_REPLY_DEFS(6);
+#undef QUICK_REPLY_DEFS
+#endif
 		def("pwr_sav_en", _p->powersaving_enabled);
 		def("og_home", _p->offgrid_home_freq);
 	}

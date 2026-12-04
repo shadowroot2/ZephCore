@@ -19,15 +19,34 @@
 extern "C" {
 #endif
 
+/* The server roles (repeater, room server) show the status pages only: no
+ * message feed, groups or companion screens. */
+#if defined(ZEPHCORE_REPEATER) || defined(ZEPHCORE_ROOM_SERVER)
+#define ZEPHCORE_UI_SERVER 1
+#endif
+
+/* Update entry: nRF bootloader DFU, or the ESP32 BLE OTA window. Repeaters and
+ * room servers with a display get the DFU page on the chips where "start dfu" exists (nRF52, ESP32-S3). */
 #if defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
     defined(CONFIG_SOC_FAMILY_NORDIC_NRF) && defined(CONFIG_ZEPHCORE_CLI_DFU)
 #define UI_UPDATE_DFU 1
 #define UI_DFU_ACTION_LABEL "Enter DFU Mode"
+#define UI_UPDATE_AVAILABLE 1
+#elif defined(ZEPHCORE_UI_SERVER) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
+    (defined(CONFIG_SOC_SERIES_NRF52) || defined(CONFIG_SOC_SERIES_ESP32S3))
+#define UI_UPDATE_DFU 1
+#define UI_DFU_ACTION_LABEL "Enter DFU Mode"
+#define UI_UPDATE_AVAILABLE 1
+#elif defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
+    defined(CONFIG_ZEPHCORE_BLE_OTA)
+#define UI_UPDATE_DFU 0
+#define UI_DFU_ACTION_LABEL "BLE OTA"
+#define UI_UPDATE_AVAILABLE 1
 #else
 #define UI_UPDATE_DFU 0
 #define UI_DFU_ACTION_LABEL ""
+#define UI_UPDATE_AVAILABLE 0
 #endif
-#define UI_UPDATE_AVAILABLE UI_UPDATE_DFU
 
 /* UI notification events (from mesh/BLE layer) */
 enum ui_event {
@@ -314,10 +333,21 @@ void ui_invalidate_battery_cache(void);
  * @param path_len   Hop count (OUT_PATH_UNKNOWN = direct/unknown)
  * @param from_name  Sender display name
  * @param text       Message text
+ * @param ts         Sender timestamp (unix seconds, 0 = unknown)
  * @param msg_count  Updated offline queue message count
  */
+/* Put a conversation the node already knows about into the list without
+ * recording a message: the channels and contacts are there at boot, before
+ * anything arrives.  `kind` is a UI_CHAT_KIND_* — it sorts the list and
+ * picks the marker the row wears. */
+void ui_seed_chat(const char *name, uint8_t kind);
+
+/* Take a conversation out of the list: its channel or contact was deleted. */
+void ui_forget_chat(const char *name);
+
 void ui_notify_contact_msg(uint8_t path_len, const char *from_name,
-			   const char *text, uint16_t msg_count);
+			   const char *text, uint32_t ts, uint16_t msg_count,
+			   uint8_t kind);
 
 /**
  * Notify UI of a received channel message.
@@ -328,9 +358,40 @@ void ui_notify_contact_msg(uint8_t path_len, const char *from_name,
  * @param ts            Sender timestamp (epoch)
  * @param path_len      Hop count (OUT_PATH_UNKNOWN = direct/unknown)
  * @param msg_count     Updated offline queue message count
+ * @param kind          UI_CHAT_KIND_* of the conversation
  */
 void ui_notify_channel_msg(const char *channel_name, const char *text,
-			   uint32_t ts, uint8_t path_len, uint16_t msg_count);
+			   uint32_t ts, uint8_t path_len, uint16_t msg_count,
+			   uint8_t kind);
+
+/**
+ * Notify UI of a message the node itself just sent into a conversation.
+ * Same shape as a received one, but it is not news to its reader: no
+ * message buzz and no queue-count bump.
+ *
+ * @param chat_name  Conversation name (channel or contact)
+ * @param is_group   True for a channel conversation
+ * @param text       Message text ("<sender>: " prefix splits to the head row)
+ * @param ts         Send timestamp (unix seconds)
+ */
+void ui_push_own_msg(const char *chat_name, bool is_group, const char *text,
+		     uint32_t ts);
+
+/**
+ * Stamp the outcome of an own message sent at `ts` into the feed: mark is
+ * UI_MSG_MARK_DELIVERED, UI_MSG_MARK_FAILED or UI_MSG_MARK_HEARD (heard =
+ * neighbours that repeated the message).  The message is found in the
+ * named conversation and the screen repaints.
+ */
+void ui_own_msg_mark(const char *chat_name, uint32_t ts, uint8_t mark,
+		     uint8_t heard);
+
+/**
+ * Match a mesh ACK against the button-UI's own pending sends (quick
+ * replies).  On a match the send is stamped delivered and out_pubkey
+ * receives the recipient's key prefix for the caller's own lookup.
+ */
+bool ui_send_try_match_ack(uint32_t ack, uint8_t out_pubkey[6]);
 
 /**
  * Notify UI that an outbound packet was transmitted.

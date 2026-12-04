@@ -37,6 +37,8 @@ static const ServerRole repeater_role = {
 	.loop = [] { repeater_mesh.loop(); },
 	.handle_command = [](char *command, char *reply) { repeater_mesh.handleCommand(0, command, reply); },
 	.note_gps_time_sync = [] { repeater_mesh.noteGPSTimeSync(); },
+	.send_shutdown_notice = [](uint16_t mv) { return repeater_mesh.sendShutdownNotice(mv); },
+	.tx_pending = [] { return repeater_mesh.txPending(); },
 #endif
 };
 

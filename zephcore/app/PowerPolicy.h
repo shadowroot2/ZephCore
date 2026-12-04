@@ -26,8 +26,8 @@ public:
 
 	struct Hooks {
 		/* An app should hear about a low-battery shutdown now: send the notice
-		 * live and return true (the power-off then waits a short grace for
-		 * the app to fetch it), or return false (none connected). */
+		 * live and return true (the power-off then waits for the packets to go out),
+		 * or return false (none connected). */
 		bool (*notify_shutdown)(uint16_t battery_mv);
 		/* The alert threshold was crossed (once per discharge). */
 		void (*battery_alert)(uint16_t mv, uint16_t threshold_mv);
@@ -35,6 +35,9 @@ public:
 		bool (*alert_enabled)(void);
 		/* prefs changed off the save path: coalesced write. */
 		void (*prefs_dirty)(void);
+		/* The shutdown packets are still going out; the power-off waits for
+		 * false, bounded. Optional. */
+		bool (*shutdown_busy)(void);
 	};
 
 	/* Default-constructed so a server root can own one at file scope and
@@ -84,3 +87,8 @@ private:
 	uint8_t _shutdown_low = 0;
 	bool _shutting_down = false;
 };
+
+/* `get|set autoshutdown` for the remote CLI of the server roles; false if the
+ * line was not one or the node has no policy. */
+bool server_power_command(const char *line, char *reply, size_t cap);
+

@@ -389,10 +389,10 @@ config ZEPHCORE_MAX_CONTACTS
 	  Maximum number of contacts that can be stored.
 
 config ZEPHCORE_REMOTE_POINT_SAVE_CLI
-	bool "Remote CLI accepts wp save and geo save"
+	bool "Remote CLI accepts wp save"
 	default n
 	help
-	  Let a remote CLI contact run the point saves (wp save, geo save).
+	  Let a remote CLI contact run the point saves (wp save).
 	  They stay local-only everywhere else; the M3-MAMA profile opts in.
 
 config ZEPHCORE_POWER_ANNOUNCE
@@ -1253,6 +1253,25 @@ config ZEPHCORE_OTA_AP_IP
 
 endif # ZEPHCORE_WIFI_OTA
 
+config ZEPHCORE_BLE_OTA
+	bool "BLE OTA firmware update (MCUmgr SMP)"
+	depends on ZEPHCORE_ROLE_COMPANION && BT && BOOTLOADER_MCUBOOT
+	depends on MCUMGR_TRANSPORT_BT_DYNAMIC_SVC_REGISTRATION
+	depends on MCUMGR_TRANSPORT_BT_PERM_RW_AUTHEN
+	depends on MCUMGR_GRP_IMG_UPLOAD_CHECK_HOOK && MCUMGR_GRP_OS_RESET_HOOK
+	depends on !ZEPHCORE_WIFI_OTA
+	help
+	  "start ota" registers the MCUmgr SMP GATT service for a time window;
+	  a passkey-bonded client (nRF Connect Device Manager) uploads an image
+	  into MCUboot slot1 and resets. Enabled by boards/common/ble_ota.conf,
+	  which CMakeLists.txt adds to ESP32 S3/C-series companion builds made
+	  with --sysbuild.
+
+config ZEPHCORE_BLE_OTA_WINDOW_S
+	int "BLE OTA window (seconds)"
+	default 600
+	depends on ZEPHCORE_BLE_OTA
+
 endmenu
 
 menu "UI Configuration"
@@ -1321,6 +1340,15 @@ config ZEPHCORE_UI_DISPLAY_AUTO_OFF_MS
 	  Time in milliseconds before the display turns off
 	  after the last user interaction. Set to 0 to disable.
 
+config ZEPHCORE_UI_CHAT_COUNT
+	int "Conversations kept in the feed's list"
+	default 12
+	depends on ZEPHCORE_UI_DISPLAY
+	help
+	  How many conversations the message feed keeps at once, each with
+	  its own ring of messages.  Every conversation costs about 1.7 KB
+	  times the ring size in RAM; a board tight on DRAM can lower it.
+
 config ZEPHCORE_NAV_HOLD_BACKLIGHT
 	bool "Keep the display backlight on while navigating"
 	default y
@@ -1380,6 +1408,16 @@ config ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
 	  A companion with an app connected announces the power-off and waits a
 	  short grace; a server has nobody to tell and stores the reason for the
 	  next boot instead.
+
+config ZEPHCORE_UI_FEED_COUNT
+	int "Messages kept in the PUBLIC feed"
+	default 10
+	range 3 32
+	depends on ZEPHCORE_ROLE_COMPANION && ZEPHCORE_UI_DISPLAY
+	help
+	  How many incoming messages the PUBLIC screen keeps in RAM, newest
+	  first. Each entry costs about 214 bytes, so this is the lever when a
+	  RAM-bound companion needs room.
 
 config ZEPHCORE_UI_CONFIRM_WINDOW_MS
 	int "Double-press confirmation window (ms)"

@@ -138,7 +138,6 @@ class CommonCLI {
 
 	mesh::RTCClock* getRTCClock() { return _rtc; }
 	void savePrefs();
-	void scheduleReboot(uint8_t type);
 	bool handleRadioCmd(uint32_t sender_timestamp, const char* command, char* reply);
 	void handleGetCmd(uint32_t sender_timestamp, const char* command, char* reply);
 	void handleSetCmd(uint32_t sender_timestamp, const char* command, char* reply);
@@ -158,6 +157,10 @@ public:
 	/* Bytes of the reply buffer the caller already used (a reflected "xx|"
 	 * prefix). Set on every dispatch, 0 when none. */
 	void setReplyHeaderUsed(uint8_t n) { _reply_hdr_used = n; }
+
+	/* ZEPHCORE: public for the companion's `tracking join y` — a deferred
+	 * reboot, so the reply and its delivery-ack leave first. */
+	void scheduleReboot(uint8_t type);
 
 	void handleCommand(uint32_t sender_timestamp, const char* command, char* reply);
 	uint8_t buildAdvertData(uint8_t node_type, uint8_t* app_data);

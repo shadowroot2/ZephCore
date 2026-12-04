@@ -76,10 +76,15 @@ bool mesh_offgrid_available(void);
 void mesh_set_leds_disabled(bool disabled);
 void mesh_reboot_to_ota_dfu(void);
 void mesh_reboot_to_dfu(void);
+/* BLE OTA window (CONFIG_ZEPHCORE_BLE_OTA, ESP32 companions): open it, and the
+ * seconds left in it. False / 0 in builds without BLE OTA. */
+bool mesh_ble_ota_open(void);
+uint32_t mesh_ble_ota_remaining_s(void);
 void mesh_save_brightness(uint8_t brightness);
 void mesh_save_and_restart(void);
 void mesh_set_wake_on_msg(bool enabled);
 void mesh_save_screen_off_secs(uint16_t secs);
+void mesh_bl_timeout_toggle(void);
 /* Mounting orientation. Both are applied live by the caller (panel remap /
  * axis swap are immediate and cheap); these only persist the choice. */
 void mesh_save_display_rotate(bool rotated);
@@ -89,6 +94,14 @@ void mesh_save_path_hash_mode(uint8_t mode);
 /* GPS duty-cycle interval in seconds (0 = always on). Applied live immediately
  * (lightweight); the flash write is deferred to the mesh thread. */
 void mesh_save_gps_duty_sec(uint32_t sec);
+
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+/* ZEPHCORE: quick replies for the message feed — canned phrases the thumb
+ * sends instead of typing.  The text is read where it is sent (prefs), the
+ * picker shows what was there when it opened. */
+const char *mesh_quick_reply_text(int slot);
+void mesh_quick_reply_send(int slot, const char *chat_name, bool is_group);
+#endif
 
 #ifdef __cplusplus
 }

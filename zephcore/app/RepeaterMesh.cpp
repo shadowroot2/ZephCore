@@ -3,11 +3,11 @@
 
 // ZEPHCORE: platform includes and helpers.
 #include <mesh/Utils.h>
+#include "PowerPolicy.h"
 #include <Serial.h>
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/TxtDataHelpers.h>
 #include <helpers/RepeaterCLIHelp.h>
-#include <helpers/battery_curve.h>
 #include <helpers/MeshcoreJson.h>
 #include <adapters/radio/LoRaRadio.h>
 #include <adapters/sensors/ZephyrSensorManager.h>
@@ -32,18 +32,6 @@
 #endif
 #include <helpers/PacketLog.h>
 #include <helpers/TrackingMessage.h>
-
-static constexpr uint32_t BATTERY_CHECK_MS = 30000;
-
-static void format_uptime(uint64_t uptime_ms, char *out, size_t out_len)
-{
-  uint64_t seconds = uptime_ms / 1000U;
-  snprintf(out, out_len, "%llud %02lluh %02llum %02llus",
-           (unsigned long long)(seconds / 86400U),
-           (unsigned long long)((seconds / 3600U) % 24U),
-           (unsigned long long)((seconds / 60U) % 60U),
-           (unsigned long long)(seconds % 60U));
-}
 
 /* Helper to get radio driver for stats — uses LoRaRadio (works for SX126x and LR1110) */
 static inline mesh::LoRaRadio& getRadioDriver(mesh::Radio* radio) {
@@ -397,8 +385,8 @@ int RepeaterMesh::handleRequest(ClientInfo* sender, uint32_t sender_timestamp, u
     stats.n_recv_direct = getNumRecvDirect();
     stats.err_events = _err_flags;
     stats.last_snr = (int16_t)(radio_driver.getLastSNR() * 4);
-    stats.n_direct_dups = ((SimpleMeshTables *)getTables())->getNumDirectDups();
-    stats.n_flood_dups = ((SimpleMeshTables *)getTables())->getNumFloodDups();
+    stats.n_direct_dups = MIN(((SimpleMeshTables *)getTables())->getNumDirectDups(), 0xFFFFu);  /* saturate, as upstream 26e43890 */
+    stats.n_flood_dups = MIN(((SimpleMeshTables *)getTables())->getNumFloodDups(), 0xFFFFu);
     stats.total_rx_air_time_secs = getReceiveAirTime() / 1000;
     stats.n_recv_errors = radio_driver.getPacketsRecvErrors();
     memcpy(&reply_data[4], &stats, sizeof(stats));
@@ -1094,16 +1082,7 @@ RepeaterMesh::RepeaterMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::Mil
 void RepeaterMesh::begin(RepeaterDataStore* store) {
   _store = store;
 
-  _store->loadBatteryPrefs(battery_prefs);
-  uint32_t last_alert;
-  if (_store->loadBatteryAlertTime(last_alert)) {
-    const uint32_t epoch = getRTCClock()->getCurrentTime();
-    battery_alert_sent = true;
-    battery_last_alert_at = k_uptime_get();
-    if (last_alert >= 1577836800U && epoch >= last_alert) {
-      battery_last_alert_at -= (int64_t)(epoch - last_alert) * 1000;
-    }
-  }
+  _battery.begin(_store, *getRTCClock());
 
   /* Prefs and identity are loaded by the caller (main_repeater.cpp) before
    * begin() — the radio reads freq/bw/sf/cr through _prefs during
@@ -1401,7 +1380,7 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
 
   if (strcmp(command, "uptime") == 0 || strcmp(command, "get uptime") == 0) {
     char formatted[32];
-    format_uptime((uint64_t)k_uptime_get(), formatted, sizeof(formatted));
+    BatteryAlert::formatUptime((uint64_t)k_uptime_get(), formatted, sizeof(formatted));
     snprintf(reply, sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE,
              "uptime: %s", formatted);
     return;
@@ -1425,7 +1404,9 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
     return;
   }
 
-  if (handleBatteryCommand(command, reply)) return;
+  if (_battery.handleCommand(command, reply, _board)) return;
+  if (server_power_command(command, reply,
+                           sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE)) return;  // ZEPHCORE: get/set autoshutdown
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
   const size_t reply_capacity = sender_timestamp ?
@@ -1511,184 +1492,37 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
   }
 }
 
+// ZEPHCORE: ours. The low-battery auto-shutdown notice, as the companion sends it.
+bool RepeaterMesh::sendShutdownNotice(uint16_t battery_mv) {
+  mesh::GroupChannel channel;
+  uint8_t data[BatteryAlert::DATA_SIZE];
+  size_t len;
+  _battery.shutdownMessage(_board, *getRTCClock(), _prefs.node_name, battery_mv, channel, data, len);
+  mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, len);
+  if (!pkt) {
+    LOG_WRN("Shutdown notice: no packet available");
+    return false;
+  }
+  sendFloodScoped(default_scope, pkt, 0, _prefs.path_hash_mode + 1);
+  return true;
+}
+
 // ZEPHCORE: ours. Deadline-driven maintenance.
-bool RepeaterMesh::handleBatteryCommand(const char* command, char* reply) {
-    if (strcmp(command, "battery") == 0) {
-        const uint16_t mv = _board.getBattMilliVolts();
-        char charge[24];
-        if (mv != 0) {
-            snprintf(charge, sizeof(charge), "%u mV (%u%%)", (unsigned)mv,
-                     (unsigned)battery_curve_lookup(&battery_curve_default, mv));
-        } else {
-            strcpy(charge, "unavailable");
-        }
-        char uptime[32];
-        format_uptime((uint64_t)k_uptime_get(), uptime, sizeof(uptime));
-        snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3,
-                 "battery: %s; uptime: %s; alert: %s; interval: %uh; threshold: %u mV",
-                 charge, uptime, battery_prefs.enabled ? "on" : "off",
-                 (unsigned)battery_prefs.interval_hours, (unsigned)battery_prefs.threshold_mv);
-        return true;
-    }
-    if (strcmp(command, "get battery.alert") == 0) {
-        sprintf(reply, "battery.alert: %s (below %u mV, %s)",
-                battery_prefs.enabled ? "on" : "off", battery_prefs.threshold_mv, battery_prefs.group_name);
-        return true;
-    }
-    if (strcmp(command, "get battery.threshold") == 0) {
-        sprintf(reply, "battery.threshold: %u mV", battery_prefs.threshold_mv);
-        return true;
-    }
-    if (strcmp(command, "get battery.interval") == 0) {
-        sprintf(reply, "battery.interval: %u hours", battery_prefs.interval_hours);
-        return true;
-    }
-    if (strcmp(command, "get battery.group") == 0) {
-        sprintf(reply, "battery.group: %s", battery_prefs.group_name);
-        return true;
-    }
-    RepeaterBatteryPrefs updated = battery_prefs;
-    bool enabling = false;
-    if (strncmp(command, "set battery.alert", 17) == 0 &&
-        (command[17] == ' ' || command[17] == '\0')) {
-        if (strcmp(command, "set battery.alert on") == 0) {
-            updated.enabled = true;
-        } else if (strcmp(command, "set battery.alert off") == 0) {
-            updated.enabled = false;
-        } else {
-            strcpy(reply, "ERR: set battery.alert on|off");
-            return true;
-        }
-        enabling = updated.enabled && !battery_prefs.enabled;
-    } else if (strncmp(command, "set battery.threshold", 21) == 0 &&
-               (command[21] == ' ' || command[21] == '\0')) {
-        const char* value = command + 21;
-        while (*value == ' ' || *value == '\t') ++value;
-        unsigned mv = 0;
-        bool valid = *value >= '0' && *value <= '9';
-        while (*value >= '0' && *value <= '9') {
-            mv = mv * 10 + (unsigned)(*value++ - '0');
-            if (mv > 5000) { valid = false; break; }
-        }
-        while (*value == ' ' || *value == '\t') ++value;
-        if (!valid || *value) {
-            strcpy(reply, "ERR: set battery.threshold <mV>: 0..5000");
-            return true;
-        }
-        updated.threshold_mv = mv;
-    } else if (strncmp(command, "set battery.interval", 20) == 0 &&
-               (command[20] == ' ' || command[20] == '\0')) {
-        const char* value = command + 20;
-        while (*value == ' ') ++value;
-        unsigned hours = 0;
-        bool valid = *value != '\0';
-        for (; *value; ++value) {
-            if (*value < '0' || *value > '9') { valid = false; break; }
-            hours = hours * 10 + (unsigned)(*value - '0');
-            if (hours > 168) { valid = false; break; }
-        }
-        if (!valid || hours < 1) {
-            strcpy(reply, "ERR: set battery.interval <hours>, 1..168");
-            return true;
-        }
-        updated.interval_hours = hours;
-    } else if (strncmp(command, "set battery.group", 17) == 0 &&
-               (command[17] == ' ' || command[17] == '\0')) {
-        const char* arg = command + 17;
-        while (*arg == ' ' || *arg == '\t') ++arg;
-        size_t len = strlen(arg);
-        while (len > 0 && (arg[len - 1] == ' ' || arg[len - 1] == '\t')) --len;
-        const bool add_hash = len > 0 && arg[0] != '#';
-        if (len == 0 || len + (add_hash ? 1U : 0U) >= sizeof(updated.group_name)) {
-            strcpy(reply, "ERR: group name must be 1-31 bytes including #");
-            return true;
-        }
-        for (size_t i = 0; i < len; ++i) {
-            if (arg[i] == '\r' || arg[i] == '\n') {
-                strcpy(reply, "ERR: invalid group name");
-                return true;
-            }
-        }
-        memset(updated.group_name, 0, sizeof(updated.group_name));
-        if (add_hash) updated.group_name[0] = '#';
-        memcpy(updated.group_name + (add_hash ? 1 : 0), arg, len);
-    } else {
-        return false;
-    }
-    const bool threshold_changed = updated.threshold_mv != battery_prefs.threshold_mv;
-    const bool changed = threshold_changed || updated.enabled != battery_prefs.enabled ||
-                         updated.interval_hours != battery_prefs.interval_hours ||
-                         strcmp(updated.group_name, battery_prefs.group_name) != 0;
-    if (changed && (!_store || !_store->saveBatteryPrefs(updated))) {
-        strcpy(reply, "ERR: battery settings save failed");
-        return true;
-    }
-    battery_prefs = updated;
-    if (!updated.enabled || enabling || threshold_changed) battery_low_samples = 0;
-    if (enabling || threshold_changed) battery_check_at = 0;
-    sprintf(reply, "OK: battery.alert %s; battery.threshold %u mV; battery.interval %u hours; battery.group %s",
-            updated.enabled ? "on" : "off", updated.threshold_mv, updated.interval_hours, updated.group_name);
-    return true;
-}
-
 void RepeaterMesh::batteryAlertTick() {
-    if (!battery_prefs.enabled || battery_prefs.threshold_mv == 0) return;
-    const uint64_t now = k_uptime_get();
-    if (now < battery_check_at) return;
-    battery_check_at = now + BATTERY_CHECK_MS;
-
-    if (_board.isExternalPowered()) {
-        battery_low_samples = 0;
-        return;
-    }
-    const uint16_t mv = _board.getBattMilliVolts();
-    if (mv == 0 || mv >= battery_prefs.threshold_mv) {
-        battery_low_samples = 0;
-        return;
-    }
-    if (battery_low_samples < 3) ++battery_low_samples;
-    const int64_t interval_ms = (int64_t)battery_prefs.interval_hours * 3600000;
-    if (battery_low_samples < 3 ||
-        (battery_alert_sent && (int64_t)now - battery_last_alert_at < interval_ms)) return;
-
-    const uint8_t percent = battery_curve_lookup(&battery_curve_default, mv);
-
-    /* Same public-channel PSK/hash and plaintext envelope as BaseChatMesh.
-     * 160 text bytes includes the sender prefix; no channel table is needed. */
-    mesh::GroupChannel channel = {};
-    const char* name = battery_prefs.group_name;
-    mesh::Utils::sha256(channel.secret, 16, (const uint8_t*)name, strlen(name));
-    mesh::Utils::sha256(channel.hash, sizeof(channel.hash), channel.secret, 16);
-    uint8_t data[5 + 160 + 1] = {};
-    uint32_t timestamp = getRTCClock()->getCurrentTimeUnique();
-    memcpy(data, &timestamp, sizeof(timestamp));
-    char* text = (char*)&data[5];
-    char temperature[10] = "n/a";
-    float t = _board.getMCUTemperature();
-    if (isfinite(t)) {
-        snprintf(temperature, sizeof(temperature), "%.1f°C", (double)t);
-    }
-    char uptime[16];
-    tracking_duration_str(uptime, sizeof(uptime), (uint64_t)now);
-    snprintf(text, 161, "%.31s: Низкий заряд!\n🪫 %u%% %u.%02uV\n🌡️ %s\n⏱️ %s",
-             _prefs.node_name, percent, mv / 1000U, (mv % 1000U) / 10U,
-             temperature, uptime);
-    mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel,
-                                           data, 5 + strlen(text));
-    if (!pkt) {
-        /* Pool exhausted: retry at the next sample, without consuming the interval. */
-        LOG_WRN("Battery alert: no packet available");
-        return;
-    }
-    sendFloodScoped(default_scope, pkt, 0, _prefs.path_hash_mode + 1);
-    battery_last_alert_at = now;
-    battery_alert_sent = true;
-    if (!_store->saveBatteryAlertTime(getRTCClock()->getCurrentTime())) {
-        LOG_WRN("Battery alert: cooldown not persisted; retained until reboot");
-    }
-    LOG_INF("Battery alert queued in %s: %u%%, %u mV", name, percent, mv);
+  mesh::GroupChannel channel;
+  uint8_t data[BatteryAlert::DATA_SIZE];
+  size_t len;
+  if (!_battery.poll(_board, *getRTCClock(), _prefs.node_name,
+                     tz_offset_minutes(_prefs.tz_offset), channel, data, len)) return;
+  mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, len);
+  if (!pkt) {
+    /* Pool exhausted: retry at the next sample, without consuming the interval. */
+    LOG_WRN("Battery alert: no packet available");
+    return;
+  }
+  sendFloodScoped(default_scope, pkt, 0, _prefs.path_hash_mode + 1);
+  _battery.sent(*getRTCClock());
 }
-
 
 void RepeaterMesh::loop() {
   mesh::Mesh::loop();
@@ -1833,10 +1667,8 @@ uint32_t RepeaterMesh::msUntilNextMaintenance() {
   uint32_t now = (uint32_t)_ms->getMillis();
   uint32_t next = mesh::Mesh::msUntilNextMaintenance();
 
-  if (battery_prefs.enabled && battery_prefs.threshold_mv != 0) {
-    const uint64_t uptime_now = k_uptime_get();
-    next = mesh::maintenanceSooner(next, battery_check_at > uptime_now ?
-        (uint32_t)(battery_check_at - uptime_now) : 0);
+  if (_battery.armed()) {
+    next = mesh::maintenanceSooner(next, _battery.msUntilCheck());
   }
 
   /* Advert timers.  0 means "disabled" for both — flood defaults to 47 h,
