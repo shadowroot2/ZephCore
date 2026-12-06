@@ -239,7 +239,9 @@ help
 │  ├─ get pwrmgt.support
 │  ├─ get pwrmgt.source (при поддержке)
 │  ├─ get pwrmgt.bootreason
-│  └─ get pwrmgt.bootmv (при поддержке)
+│  ├─ get pwrmgt.bootmv (при поддержке)
+│  ├─ get/set chargewait [on|off] (repeater, при проверке батареи)
+│  └─ get/set chargewait.mv (repeater, при проверке батареи)
 ├─ bat
 │  ├─ bat
 │  ├─ get/set adc.multiplier (при battery ADC)

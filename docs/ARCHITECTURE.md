@@ -815,6 +815,20 @@ restart-reason message partially compensates) and bounded by
   once per discharge cycle; re-arms on external power, recovery above
   threshold + 150 mV, or threshold change.
 
+**Wait for charge** (`get|set chargewait`, `chargewait.mv`; repeater and
+repeater bridge where auto-shutdown is built): `PowerPolicy` reuses the
+auto-shutdown sampling (30 s, three readings in a row, no start on external
+power) and calls the server loop's hook; `helpers/ChargeWaitPolicy.h` holds the
+prefs transition. Start: forwarding off, GPS off, LEDs off, buzzer off,
+`meshtimesync` on; the previous values go to `prefs.json` (`zc.cw_saved`,
+`zc.cw_buzz`; the buzzer mode is not otherwise a server pref), so a reboot
+mid-wait keeps waiting and re-mutes the buzzer at boot. End: the threshold's
+battery-curve charge + 5 points, then the stored values come back. Mid-wait
+the CLI refuses the commands that change the five settings
+(`chargeWaitParksCommand()`, ahead of the role on USB and remote), and the
+server loop drops the GPS button/switch actions; the button UI asks
+`mesh_charge_wait_active()` before an LED or GPS toggle.
+
 **Low-battery policy** (`app/PowerPolicy.cpp`, companion and the server roles,
 UI or headless): the v-contact alert above (companion only) and auto-shutdown
 (`get|set autoshutdown <mV>`, 0 = off; companion default
@@ -1251,7 +1265,7 @@ the build date, and bottom-anchored
 `Tuned by ShadoW`. The button and joystick paths are separate and must both be
 checked during an upstream rebase.
 
-Battery percentage on both UIs is the board's own (`ZephyrBoard::getBattPercent()`: discharge curve, or the fuel gauge). Low-battery policy is not UI: see `app/PowerPolicy.cpp` (the UI only draws `ui_show_low_battery()`). The heartbeat suppresses its three-pulse low-battery warning while the board reports external power; charging nodes keep the normal one-pulse heartbeat. A board with a `low-battery-led` alias (ThinkNode M3, XIAO nRF52840; T-ECHO has its own scheme) shows the charge level on it in red series while on external power and a full cell as a solid heartbeat LED; USB presence comes from `charge-usb-detect` when the board has it, otherwise from the board's power-source provider.
+Battery percentage on both UIs is the board's own (`ZephyrBoard::getBattPercent()`: discharge curve, or the fuel gauge). Low-battery policy is not UI: see `app/PowerPolicy.cpp` (the UI only draws `ui_show_low_battery()`). The heartbeat suppresses its three-pulse low-battery warning while the board reports external power; charging nodes keep the normal one-pulse heartbeat. A board with a `low-battery-led` alias (ThinkNode M3, XIAO nRF52840, ThinkNode M6; T-ECHO has its own scheme) shows the charge level on it in red series while on external power and a full cell as a solid heartbeat LED; the alias may name the heartbeat LED itself (M6), and then both share one pin and one write; the charge indication ignores `leds off` (the heartbeat cycle keeps running unlit under it on these boards); USB presence comes from `charge-usb-detect` when the board has it, otherwise from the board's power-source provider.
 
 ```
 Hardware buttons → Zephyr input subsystem → Longpress filter → Multi-tap filter

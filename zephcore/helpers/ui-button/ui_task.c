@@ -1031,6 +1031,11 @@ static void action_leds_toggle(void)
 	struct ui_state *s = get_state();
 	bool new_disabled = !s->leds_disabled;
 
+	if (mesh_charge_wait_active()) {
+		LOG_INF("LEDs toggle ignored: chargewait active");
+		return;
+	}
+
 	ui_set_leds_disabled(new_disabled);
 	mesh_set_leds_disabled(new_disabled);
 #if defined(CONFIG_BOARD_T1000_E)
@@ -1064,6 +1069,10 @@ static void action_gps_toggle(void)
 {
 	if (!gps_is_available()) {
 		LOG_WRN("GPS toggle ignored — no GPS hardware");
+		return;
+	}
+	if (mesh_charge_wait_active()) {
+		LOG_INF("GPS toggle ignored: chargewait active");
 		return;
 	}
 

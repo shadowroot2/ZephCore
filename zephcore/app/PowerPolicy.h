@@ -3,11 +3,13 @@
  *
  * The companion's low-battery policy, on every build that reads a battery,
  * with or without a UI: auto-shutdown (prefs.auto_shutdown_mv, `get|set
- * autoshutdown`) and the v-contact low-battery alert (prefs.v_battery_alert_mv).
- * Driven by the housekeeping tick, main thread only.
+ * autoshutdown`) and the v-contact low-battery alert (prefs.v_battery_alert_mv);
+ * on the repeaters also the wait for charge (`get|set chargewait`,
+ * helpers/ChargeWaitPolicy.h). Driven by the housekeeping tick, main thread
+ * only.
  *
- * Both sample the battery every 30 s and need three low readings in a row, so
- * a TX sag cannot trigger them; both skip while the board reports external
+ * All sample the battery every 30 s and need three readings in a row, so a TX
+ * sag cannot trigger them; none starts while the board reports external
  * power. A reading under PowerPolicy::NO_CELL_MV is "no battery" (a board
  * without a cell reads 0, or a floating divider), never a reason to act.
  */
@@ -38,6 +40,9 @@ public:
 		/* The shutdown packets are still going out; the power-off waits for
 		 * false, bounded. Optional. */
 		bool (*shutdown_busy)(void);
+		/* Start (true) or end (false) the wait for charge: apply the prefs
+		 * transition to the hardware and save. Optional. */
+		void (*charge_wait)(bool enter);
 	};
 
 	/* Default-constructed so a server root can own one at file scope and
@@ -59,7 +64,8 @@ public:
 	void tick();
 	bool isShuttingDown() const { return _shutting_down; }
 
-	/* `get|set autoshutdown`; true if the line was one. */
+	/* `get|set autoshutdown`, `get|set chargewait[.mv]`; true if the line
+	 * was one. */
 	bool handleCommand(const char *line, char *reply, size_t cap);
 
 	/* The alert threshold in mV, 0 = off. The 0xFFFF default is 200 mV above
@@ -76,6 +82,8 @@ public:
 private:
 	void checkAlert(uint16_t mv, bool on_battery);
 	void checkShutdown(uint16_t mv, bool on_battery);
+	void checkChargeWait(uint16_t mv, bool on_battery);
+	bool handleChargeWaitCommand(const char *line, char *reply, size_t cap);
 
 	mesh::MainBoard *_board = nullptr;
 	NodePrefs *_prefs = nullptr;
@@ -86,9 +94,10 @@ private:
 	bool _alert_latched = false;
 	uint8_t _shutdown_low = 0;
 	bool _shutting_down = false;
+	uint8_t _charge_wait_count = 0;
 };
 
-/* `get|set autoshutdown` for the remote CLI of the server roles; false if the
+/* `get|set autoshutdown` and `get|set chargewait[.mv]` for the remote CLI of the server roles; false if the
  * line was not one or the node has no policy. */
 bool server_power_command(const char *line, char *reply, size_t cap);
 

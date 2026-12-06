@@ -29,6 +29,8 @@
 	DT_NODE_EXISTS(DT_ALIAS(lora_tx_pwm_led)))
 #define REPEATER_HELP_HAS_HB_LED (DT_NODE_HAS_PROP(DT_ALIAS(led0), gpios) || \
 	DT_NODE_HAS_PROP(DT_ALIAS(led1), gpios))
+#include <helpers/ChargeWaitPolicy.h>
+#define REPEATER_HELP_HAS_CHARGE_WAIT ZC_HAS_CHARGE_WAIT
 #else
 #define REPEATER_HELP_HAS_GNSS 1
 #define REPEATER_HELP_HAS_ADC 1
@@ -37,6 +39,7 @@
 #define REPEATER_HELP_HAS_RADIO_LED 1
 #define REPEATER_HELP_HAS_HB_LED 1
 #define REPEATER_HELP_HAS_DISPLAY_ROTATE 1
+#define REPEATER_HELP_HAS_CHARGE_WAIT 1
 #endif
 #define REPEATER_HELP_HAS_LEDS (REPEATER_HELP_HAS_RADIO_LED || REPEATER_HELP_HAS_HB_LED)
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY)
@@ -178,6 +181,9 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"get pwrmgt.bootreason"
 #if defined(CONFIG_ZEPHCORE_CLI_PWRMGT)
 		"\nget pwrmgt.bootmv"
+#endif
+#if REPEATER_HELP_HAS_CHARGE_WAIT
+		"\nget/set chargewait [on|off]\nget/set chargewait.mv"
 #endif
 		);
 	REMOTE_HELP_STRING(bat,

@@ -1,6 +1,7 @@
 #include "test.h"
 #include <RoutingPolicy.h>
 #include <OffgridPolicy.h>
+#include <ChargeWaitPolicy.h>
 #include <RateLimiter.h>
 #include <mesh/Maintenance.h>
 using namespace mesh;
@@ -137,4 +138,45 @@ TEST(offgrid_normalize, "UNIT-OFFGRID-003", "Off-grid: a repeat flag on a mesh f
     p = offgridPrefs(868.0f, 1, 869.618f);
     offgridFreqEdited(p);
     CHECK(p.client_repeat == 0 && p.offgrid_home_freq == 0.0f && p.freq == 868.0f);
+}
+
+TEST(charge_wait_round_trip, "UNIT-POLICY-004", "Charge wait parks repeat GPS LEDs, turns meshtimesync on, restores all") {
+    NodePrefs p; initNodePrefs(&p);
+    p.disable_fwd = 0; p.gps_enabled = 1; p.leds_disabled = 0; p.meshtimesync = 0;
+    chargeWaitEnter(p, 1);
+    CHECK(p.chargewait_active == 1);
+    CHECK(p.disable_fwd == 1 && p.gps_enabled == 0 && p.leds_disabled == 1 && p.meshtimesync == 1);
+    /* A second start while waiting must not overwrite what was saved. */
+    chargeWaitEnter(p, 0);
+    CHECK(chargeWaitExit(p, 0) == 1);
+    CHECK(p.chargewait_active == 0);
+    CHECK(p.disable_fwd == 0 && p.gps_enabled == 1 && p.leds_disabled == 0 && p.meshtimesync == 0);
+}
+TEST(charge_wait_keeps_off_settings, "UNIT-POLICY-005", "Charge wait restores settings that were already off as off") {
+    NodePrefs p; initNodePrefs(&p);
+    p.disable_fwd = 1; p.gps_enabled = 0; p.leds_disabled = 1; p.meshtimesync = 1;
+    chargeWaitEnter(p, 0);
+    CHECK(chargeWaitExit(p, 3) == 0);
+    CHECK(p.disable_fwd == 1 && p.gps_enabled == 0 && p.leds_disabled == 1 && p.meshtimesync == 1);
+    /* Not waiting: exit changes nothing and keeps the current buzzer mode. */
+    p.disable_fwd = 0;
+    CHECK(chargeWaitExit(p, 2) == 2);
+    CHECK(p.disable_fwd == 0);
+}
+TEST(charge_wait_resume_pct, "UNIT-POLICY-006", "Charge wait ends 5 points above the threshold charge, capped at 100") {
+    CHECK(chargeWaitResumePct(0) == 5);
+    CHECK(chargeWaitResumePct(20) == 25);
+    CHECK(chargeWaitResumePct(96) == 100);
+    CHECK(chargeWaitResumePct(100) == 100);
+}
+TEST(charge_wait_parked_commands, "UNIT-POLICY-007", "Charge wait refuses the commands that change what it parks, nothing else") {
+    for (const char *c : {"set repeat on", "set repeat off", "set leds on", "leds on", "leds off ",
+                          "gps on", "gps off", "gps once", "gps period 300", "set meshtimesync off"}) {
+        CHECK(chargeWaitParksCommand(c));
+    }
+    for (const char *c : {"get repeat", "get leds", "leds", "gps", "gps sync", "gps fix", "gps period",
+                          "get meshtimesync", "set leds.brightness 50", "set leds.hb off", "gps onx",
+                          "set chargewait off", "set autoshutdown off"}) {
+        CHECK(!chargeWaitParksCommand(c));
+    }
 }

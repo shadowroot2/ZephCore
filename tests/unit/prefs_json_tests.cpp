@@ -65,6 +65,20 @@ TEST(pjson_server_roundtrip, "UNIT-PJSON-002", "Server prefs survive prefs.json 
     CHECK(serverPrefsFromJson(r, bad) && r.cad_ceiling == CAD_CEILING_DEFAULT_S);
     // Low-battery auto-shutdown is a server setting too, not companion-only.
     CHECK(q.auto_shutdown_mv == 3300);
+    // A wait for charge survives a reboot with what it has to restore.
+    NodePrefs w = defaults();
+    w.chargewait_on = 1; w.chargewait_mv = 3550; w.chargewait_active = 1;
+    w.chargewait_saved = 0x0B; w.chargewait_buzzer = 3;
+    MemStream ws;
+    CHECK(serverPrefsToJson(w, ws));
+    NodePrefs wq = defaults();
+    CHECK(serverPrefsFromJson(wq, ws));
+    CHECK(wq.chargewait_on == 1 && wq.chargewait_mv == 3550 && wq.chargewait_active == 1);
+    CHECK(wq.chargewait_saved == 0x0B && wq.chargewait_buzzer == 3);
+    // An out-of-range threshold in the file falls back to the default.
+    MemStream badcw("{zc:{cw_mv:100}}");
+    NodePrefs c = defaults();
+    CHECK(serverPrefsFromJson(c, badcw) && c.chargewait_mv == CHARGE_WAIT_DEFAULT_MV);
 }
 
 TEST(pjson_backlight, "UNIT-PJSON-016", "Backlight off preserves its timeout across reloads") {

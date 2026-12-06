@@ -11,6 +11,7 @@
 #include <helpers/BatteryAlertDefaults.h>
 #include <helpers/CompanionCLIHelp.h>
 #include <helpers/pm_sleep_guard.h>
+#include <helpers/ChargeWaitPolicy.h>
 
 /* GPS lines follow the commands' own gate: a GNSS receiver in the
  * devicetree and GPS not switched off for the build. */
@@ -290,6 +291,10 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set bridge.type ble\r\n"
 #endif
 		"get/set cad.ceiling (5-59 s)\r\n"
+#if ZC_HAS_CHARGE_WAIT
+		"get/set chargewait [on|off]\r\n"
+		"get/set chargewait.mv <mV>\r\n"
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		"get/set display.rotate\r\n"
 #endif

@@ -6,6 +6,8 @@
 #include "PowerPolicy.h"
 
 #include <adapters/board/zephyr_poweroff.h>
+#include <helpers/ChargeWaitPolicy.h>
+#include <helpers/battery_curve.h>
 #include <helpers/ui/ui_task.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
 #include "ble_ota.h"
@@ -68,12 +70,16 @@ void PowerPolicy::tick()
 		/* No battery (or no battery ADC): nothing to protect, nothing to say. */
 		_alert_low = 0;
 		_shutdown_low = 0;
+		_charge_wait_count = 0;
 		return;
 	}
 	bool on_battery = !_board->isExternalPowered();
 
 	checkAlert(mv, on_battery);
 	checkShutdown(mv, on_battery);
+	if (!_shutting_down) {
+		checkChargeWait(mv, on_battery);
+	}
 }
 
 uint16_t PowerPolicy::alertThresholdMv() const
@@ -170,8 +176,142 @@ void PowerPolicy::checkShutdown(uint16_t mv, bool on_battery)
 #endif
 }
 
+/* Starts on battery after three readings under the threshold; ends after
+ * three readings CHARGE_WAIT_RESUME_PCT points above the threshold's charge,
+ * on battery or on a charger. */
+void PowerPolicy::checkChargeWait(uint16_t mv, bool on_battery)
+{
+#if ZC_HAS_CHARGE_WAIT
+	if (!_prefs->chargewait_on || !_hooks.charge_wait) {
+		_charge_wait_count = 0;
+		return;
+	}
+	const uint16_t thresh = _prefs->chargewait_mv;
+	bool crossed;
+
+	if (_prefs->chargewait_active) {
+		const uint8_t resume = mesh::chargeWaitResumePct(
+			battery_curve_lookup(&battery_curve_default, thresh));
+		crossed = battery_curve_lookup(&battery_curve_default, mv) >= resume;
+	} else {
+		crossed = on_battery && mv < thresh;
+	}
+	if (!crossed) {
+		_charge_wait_count = 0;
+		return;
+	}
+	if (++_charge_wait_count < CONFIRM_COUNT) {
+		return;
+	}
+	_charge_wait_count = 0;
+	const bool enter = !_prefs->chargewait_active;
+
+	LOG_WRN("chargewait: %s at %u mV (threshold %u mV)", enter ? "start" : "end", mv, thresh);
+	_hooks.charge_wait(enter);
+#else
+	ARG_UNUSED(mv);
+	ARG_UNUSED(on_battery);
+#endif
+}
+
+#if ZC_HAS_CHARGE_WAIT
+/* True if only whitespace is left, as the autoshutdown parser accepts. */
+static bool cw_rest_blank(const char *p)
+{
+	while (*p == ' ' || *p == '\r' || *p == '\n' || *p == '\t') {
+		p++;
+	}
+	return *p == '\0';
+}
+
+static bool cw_arg_is(const char *arg, const char *word)
+{
+	const size_t n = strlen(word);
+
+	return strncmp(arg, word, n) == 0 && cw_rest_blank(arg + n);
+}
+#endif
+
+/* `get|set chargewait [on|off]`, `get|set chargewait.mv <mV>`; while the
+ * wait is on, refuses the settings it parks. */
+bool PowerPolicy::handleChargeWaitCommand(const char *line, char *reply, size_t cap)
+{
+#if ZC_HAS_CHARGE_WAIT
+	if (_prefs->chargewait_active && mesh::chargeWaitParksCommand(line)) {
+		snprintf(reply, cap, "Error: chargewait active");
+		return true;
+	}
+	if (strcmp(line, "get chargewait") == 0) {
+		if (!_prefs->chargewait_on) {
+			snprintf(reply, cap, "chargewait: off (%u mV)", _prefs->chargewait_mv);
+		} else if (_prefs->chargewait_active) {
+			const uint8_t resume = mesh::chargeWaitResumePct(
+				battery_curve_lookup(&battery_curve_default, _prefs->chargewait_mv));
+			snprintf(reply, cap, "chargewait: on, %u mV, waiting until %u%%",
+				 _prefs->chargewait_mv, resume);
+		} else {
+			snprintf(reply, cap, "chargewait: on, %u mV", _prefs->chargewait_mv);
+		}
+		return true;
+	}
+	if (strcmp(line, "get chargewait.mv") == 0) {
+		snprintf(reply, cap, "chargewait.mv: %u mV", _prefs->chargewait_mv);
+		return true;
+	}
+	if (strncmp(line, "set chargewait ", 15) == 0) {
+		const char *arg = line + 15;
+		bool on;
+
+		if (cw_arg_is(arg, "on")) {
+			on = true;
+		} else if (cw_arg_is(arg, "off")) {
+			on = false;
+		} else {
+			snprintf(reply, cap, "ERROR: on or off");
+			return true;
+		}
+		_charge_wait_count = 0;
+		if (!on && _prefs->chargewait_active && _hooks.charge_wait) {
+			_hooks.charge_wait(false);  /* put everything back now */
+		}
+		_prefs->chargewait_on = on ? 1 : 0;
+		if (_hooks.prefs_dirty) {
+			_hooks.prefs_dirty();
+		}
+		snprintf(reply, cap, "OK - chargewait %s", on ? "on" : "off");
+		return true;
+	}
+	if (strncmp(line, "set chargewait.mv ", 18) == 0) {
+		const char *arg = line + 18;
+		char *end = NULL;
+		long v = strtol(arg, &end, 10);
+
+		if (arg[0] < '0' || arg[0] > '9' || !cw_rest_blank(end) ||
+		    v < AUTO_SHUTDOWN_MIN_MV || v > 4200) {
+			snprintf(reply, cap, "ERROR: %u-4200 mV", AUTO_SHUTDOWN_MIN_MV);
+			return true;
+		}
+		_prefs->chargewait_mv = (uint16_t)v;
+		_charge_wait_count = 0;
+		if (_hooks.prefs_dirty) {
+			_hooks.prefs_dirty();
+		}
+		snprintf(reply, cap, "OK - chargewait.mv %ld mV", v);
+		return true;
+	}
+#else
+	ARG_UNUSED(line);
+	ARG_UNUSED(reply);
+	ARG_UNUSED(cap);
+#endif
+	return false;
+}
+
 bool PowerPolicy::handleCommand(const char *line, char *reply, size_t cap)
 {
+	if (handleChargeWaitCommand(line, reply, cap)) {
+		return true;
+	}
 #if HAS_AUTO_SHUTDOWN
 	if (strcmp(line, "get autoshutdown") == 0) {
 		uint16_t mv = _prefs->auto_shutdown_mv;

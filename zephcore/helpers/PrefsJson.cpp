@@ -299,6 +299,11 @@ protected:
 		def("disc_ts", _p->discovery_mod_timestamp);
 		def("gps_set", _p->gps_enabled_set);
 		def("twin", _p->twin_guard);
+		def("cw_on", _p->chargewait_on);
+		def("cw_mv", _p->chargewait_mv);
+		def("cw_act", _p->chargewait_active);
+		def("cw_saved", _p->chargewait_saved);
+		def("cw_buzz", _p->chargewait_buzzer);
 	}
 
 public:

@@ -120,6 +120,30 @@ repeater sends a local advert every 180 minutes (`advert.interval 180`, was off)
 (`flood.advert.interval 24`, was 47) and forwards floods up to 32 hops (`flood.max 32`, was 64). Settings
 already saved in `prefs.json` are not changed.
 
+## ThinkNode M6 shows the charge on USB
+
+With USB connected the M6 blinks the charge level on its red LED instead of the heartbeat, as the T1000-E and the
+XIAO do: one blink under 50 %, two under 75 %, three above, solid red when full. Solar charging does not change
+the heartbeat. The red low-battery warning now starts below 20 % (was 15 %), as on the other boards with this scheme.
+
+## Charge indication shows even with `leds off`
+
+On every board with a charge indication on USB (ThinkNode M3 and M6, XIAO nRF52840, T1000-E, T-ECHO) the charge
+blinks and the solid light for a full cell now show even after `leds off`. The heartbeat, unread blinks and the
+radio LED stay dark as before.
+
+## Repeaters wait for charge: `chargewait`
+
+A repeater on a low battery can now step back until it is charged. `set chargewait on` turns it on (off by
+default), `set chargewait.mv <mV>` sets the threshold (2800–4200 mV, default 3400). Below the threshold, three
+readings in a row 30 s apart and only on battery, the repeater stops forwarding, turns the GPS, LEDs and buzzer
+off (where fitted) and turns mesh time sync on. Once the charge is 5 points above the threshold's charge, everything
+goes back to what it was before. Until then these settings cannot be changed: the commands reply
+`Error: chargewait active` and the buttons are ignored; `set chargewait off` ends the wait at once. A reboot in
+the middle keeps the wait and still restores the settings afterwards.
+The commands are in the USB help and in `help power` over LoRa; they exist where `autoshutdown` does (nRF52 by
+default).
+
 ## Remote CLI of repeaters and room servers
 
 `get/set autoshutdown` and `set repeat on|off` (the off-grid switch, on boards that have it) now run from a remote

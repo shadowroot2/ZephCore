@@ -328,6 +328,15 @@ struct NodePrefs {
 	uint32_t geo_out_sec;
 	uint16_t geo_stat_in;
 	uint16_t geo_stat_out;
+	/* `set chargewait` on the repeaters (helpers/ChargeWaitPolicy.h): below
+	 * chargewait_mv the node parks forwarding, GPS, LEDs and the buzzer
+	 * until the cell recovers. chargewait_saved / chargewait_buzzer hold what
+	 * was on before, so a reboot in the middle still restores it. */
+	uint16_t chargewait_mv;
+	uint8_t chargewait_on;
+	uint8_t chargewait_active;
+	uint8_t chargewait_saved;
+	uint8_t chargewait_buzzer;
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* Quick replies for the message feed: short canned phrases sent
@@ -425,6 +434,8 @@ static inline uint8_t saneEnum(uint8_t v, uint8_t max) { return (v <= max) ? v :
 /* What `set autoshutdown on` selects; 2800 mV on the server roles. */
 #define AUTO_SHUTDOWN_ON_MV (AUTO_SHUTDOWN_DEFAULT_MV > 0 ? AUTO_SHUTDOWN_DEFAULT_MV : 2800)
 #define AUTO_SHUTDOWN_MIN_MV 2800
+/* `set chargewait` threshold until one is set; same range as autoshutdown. */
+#define CHARGE_WAIT_DEFAULT_MV 3400
 static inline void auto_shutdown_upgrade(NodePrefs *p) {
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 	if (!p->auto_shutdown_set && p->auto_shutdown_mv == AUTO_SHUTDOWN_OLD_DEFAULT_MV) {
@@ -506,6 +517,12 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 		p->geo_radius_m = clampPref<uint16_t>(p->geo_radius_m,
 						     GEO_RADIUS_M_MIN,
 						     GEO_RADIUS_M_MAX);
+	}
+
+	p->chargewait_on     = saneBool<uint8_t>(p->chargewait_on, 0);
+	p->chargewait_active = saneBool<uint8_t>(p->chargewait_active, 0);
+	if (p->chargewait_mv < AUTO_SHUTDOWN_MIN_MV || p->chargewait_mv > 4200) {
+		p->chargewait_mv = CHARGE_WAIT_DEFAULT_MV;
 	}
 
 	p->cr           = clampPref<uint8_t>(p->cr, 5, 8);
@@ -750,6 +767,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->geo_saved = 0;
 	prefs->geo_on = 0;
 	prefs->geo_radius_m = GEO_RADIUS_M_DEFAULT;
+	prefs->chargewait_mv = CHARGE_WAIT_DEFAULT_MV;  // chargewait itself off
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* Quick-reply presets: short answers a thumb can send from the feed.
 	 * Russian-first, the node's own alphabet; an empty slot is legal and

@@ -74,6 +74,9 @@ void mesh_set_offgrid_mode(bool enable);
 /* False when the current band has no off-grid frequency (2.4 GHz). */
 bool mesh_offgrid_available(void);
 void mesh_set_leds_disabled(bool disabled);
+/* A repeater is waiting for charge (`set chargewait`): the LED and GPS
+ * toggles are refused until it ends. Weak false in ui_common.c. */
+bool mesh_charge_wait_active(void);
 void mesh_reboot_to_ota_dfu(void);
 void mesh_reboot_to_dfu(void);
 /* BLE OTA window (CONFIG_ZEPHCORE_BLE_OTA, ESP32 companions). Opening is

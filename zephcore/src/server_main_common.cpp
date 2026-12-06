@@ -61,6 +61,9 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)
 #include <helpers/ForwarderPolicy.h>
 #endif
 #include <app/PowerPolicy.h>
+#include <helpers/ChargeWaitPolicy.h>
+#include <helpers/buzzer_gate.h>
+#include <helpers/led_gate.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 #include <app/RepeaterBridge.h> /* ZEPHCORE: bridge UI */
 #endif
@@ -222,6 +225,44 @@ static void power_prefs_dirty(void)
 		server_role->callbacks->savePrefs();
 	}
 }
+
+#if ZC_HAS_CHARGE_WAIT
+/* prefs.chargewait_active for the UI thread, which must not read the prefs. */
+static atomic_t charge_wait_active;
+
+extern "C" bool mesh_charge_wait_active(void)
+{
+	return atomic_get(&charge_wait_active) != 0;
+}
+
+/* `set chargewait`: the prefs transition, then the hardware behind it. The
+ * buzzer mode is not a server pref, so the one to restore is kept in
+ * prefs.chargewait_buzzer. */
+static void power_charge_wait(bool enter)
+{
+	if (!server_role) {
+		return;
+	}
+	NodePrefs &p = *server_role->prefs;
+	const bool gps_was_on = p.gps_enabled != 0;
+
+	if (enter) {
+		mesh::chargeWaitEnter(p, zephcore_buzzer_mode());
+		zephcore_buzzer_set_mode(ZEPHCORE_BUZZER_OFF, false);
+	} else {
+		zephcore_buzzer_set_mode(mesh::chargeWaitExit(p, zephcore_buzzer_mode()), false);
+	}
+	atomic_set(&charge_wait_active, p.chargewait_active);
+	zephcore_leds_set_disabled(p.leds_disabled != 0);
+#if ZEPHCORE_HAS_GPS
+	/* As `gps on|off` does; not through the CLI, which refuses it mid-wait. */
+	if ((p.gps_enabled != 0) != gps_was_on) {
+		sensors.setSettingValue("gps", p.gps_enabled ? "1" : "0");
+	}
+#endif
+	server_role->callbacks->savePrefs();
+}
+#endif
 
 extern "C" bool ui_shutdown_in_progress(void)
 {
@@ -735,7 +776,7 @@ static void server_event_loop(void)
 		}
 
 		if (server_role && (events & MESH_EVENT_UI_ACTION)) {
-			const atomic_val_t actions = atomic_set(&pending_ui_actions, 0);
+			atomic_val_t actions = atomic_set(&pending_ui_actions, 0);
 			char reply[64];
 
 			if (actions & UI_ACTION_FLOOD_ADVERT) {
@@ -753,6 +794,12 @@ static void server_event_loop(void)
 			char gps_on[] = "gps on";
 			char gps_off[] = "gps off";
 
+#if ZC_HAS_CHARGE_WAIT
+			/* The button and the GPS switch: the wait keeps the GPS off. */
+			if (server_role->prefs->chargewait_active) {
+				actions &= ~(UI_ACTION_GPS_ON | UI_ACTION_GPS_OFF);
+			}
+#endif
 			if (actions & UI_ACTION_GPS_ON) {
 				server_role->handle_command(gps_on, reply);
 			}
@@ -953,7 +1000,13 @@ int server_main(const ServerRole &role)
 	 * constructed: the object lives at file scope (see below) so the link
 	 * needs no thread-safe-init guards. */
 	policy.begin(zephyr_board, *role.prefs,
-		     {power_notify_shutdown, nullptr, nullptr, power_prefs_dirty, power_shutdown_busy});
+		     {power_notify_shutdown, nullptr, nullptr, power_prefs_dirty, power_shutdown_busy,
+#if ZC_HAS_CHARGE_WAIT
+		      power_charge_wait
+#else
+		      nullptr
+#endif
+		     });
 	power_policy = &policy;
 
 	/* Initialize mesh event object BEFORE begin() — radio callbacks post events */
@@ -1019,6 +1072,13 @@ int server_main(const ServerRole &role)
 	/* LED gate and GPS duty from prefs.  After loadPrefs() and ui_init(),
 	 * before begin() -- see boot_prefs.h. */
 	apply_boot_prefs(role.prefs, true);
+#if ZC_HAS_CHARGE_WAIT
+	/* Rebooted while waiting for charge: the buzzer mode is RAM only. */
+	if (role.prefs->chargewait_active) {
+		atomic_set(&charge_wait_active, 1);
+		zephcore_buzzer_set_mode(ZEPHCORE_BUZZER_OFF, false);
+	}
+#endif
 	/* Until the first fix, the position is the configured one. */
 	sensors.node_lat = role.prefs->node_lat;
 	sensors.node_lon = role.prefs->node_lon;
