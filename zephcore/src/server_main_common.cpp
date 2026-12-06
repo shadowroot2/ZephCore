@@ -244,7 +244,9 @@ static void power_charge_wait(bool enter)
 		return;
 	}
 	NodePrefs &p = *server_role->prefs;
+#if ZEPHCORE_HAS_GPS
 	const bool gps_was_on = p.gps_enabled != 0;
+#endif
 
 	if (enter) {
 		mesh::chargeWaitEnter(p, zephcore_buzzer_mode());
