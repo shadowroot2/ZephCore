@@ -193,7 +193,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 		);
 	REMOTE_HELP_STRING(bat,
-		"bat\nbat.stats [on|off]"
+		"bat"
 #if REPEATER_HELP_HAS_CHARGE_WAIT
 		"\nchargewait [on|off]"
 #endif
@@ -208,8 +208,8 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 		);
 	REMOTE_HELP_STRING(alerts,
-		"get/set alerts.group\nget/set battery.alert\nget/set battery.alert.interval\n"
-		"get/set battery.alert.threshold");
+		"get/set alerts.group\nbat.alert [on|off]\nbat.stats [on|off]\n"
+		"get/set bat.alert.interval\nget/set bat.alert.threshold");
 #if REPEATER_HELP_HAS_GNSS
 	REMOTE_HELP_STRING(sensor,
 		"sensor get <key>\nsensor set <key> <value>\nsensor list <start>");

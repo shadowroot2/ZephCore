@@ -156,7 +156,8 @@ lasted, and what is on or off after the change, one line each (`🗣️` repeat,
 the middle keeps the wait and still restores the settings afterwards.
 The commands are in the USB help and in `help bat` over LoRa; the battery alerts moved from `help bat` to the
 new `help alerts` group (after `access` in `help`), `messages.group` is now `alerts.group`, and
-`get/set battery.stats` is now the command `bat.stats [on|off]`, and `get/set autoshutdown` is listed in `help bat`; they exist where `autoshutdown` does (nRF52 by
+`get/set battery.stats` is now the command `bat.stats [on|off]` (in `help alerts`), `get/set battery.alert` the
+command `bat.alert [on|off]`, `battery.alert.interval` / `.threshold` are now `bat.alert.interval` / `.threshold`, and `get/set autoshutdown` is listed in `help bat`; they exist where `autoshutdown` does (nRF52 by
 default).
 
 ## Remote CLI of repeaters and room servers
@@ -226,8 +227,8 @@ accelerometer.
 `battery: 3.98 V (82%)`, or `battery: unavailable` on a board without a battery
 ADC. The percentage comes from the board's battery curve. Repeaters and room servers answer
 with uptime and the alert settings as well, and a room server now posts the same low-battery
-alert to a group as a repeater does, configured with `battery.alert`, `battery.alert.threshold`,
-`battery.alert.interval` and `alerts.group` (default group `#repeaters`).
+alert to a group as a repeater does, configured with `bat.alert`, `bat.alert.threshold`,
+`bat.alert.interval` and `alerts.group` (default group `#repeaters`).
 
 `bat.stats on` (off by default) on repeaters and room servers collects the battery voltage
 through the local day (`tz.offset`) and, at 00:00, posts it to `alerts.group` as one message:

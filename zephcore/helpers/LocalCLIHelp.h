@@ -170,6 +170,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"discover.neighbors\r\n"
 		"neighbors\r\n"
 		"neighbor.remove <pubkey>\r\n"
+		"bat.alert [on|off] (default on)\r\n"
 		"bat.stats [on|off] (default off)\r\n"
 		CLI_BL_SWITCH_HELP
 #if ZC_HAS_CHARGE_WAIT
@@ -278,9 +279,8 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 		"get/set autoshutdown [on|off|<mV>]\r\n"
 #endif
-		"get/set battery.alert [on|off] (default on)\r\n"
-		"get/set battery.alert.interval <hours> (1..168, default 12)\r\n"
-		"get/set battery.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
+		"get/set bat.alert.interval <hours> (1..168, default 12)\r\n"
+		"get/set bat.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
 		CLI_BACKLIGHT_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 		"get/set bridge.peer <MAC> [public|random]\r\n"
@@ -384,6 +384,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"CLI room server:\r\n"
 		"ver\r\nboard\r\nbat (V, %, uptime, alert settings)\r\nuptime\r\nadvert\r\nadvert.zerohop\r\n"
 		"clock\r\nclock sync\r\n"
+		"bat.alert [on|off] (default on)\r\n"
 		"bat.stats [on|off] (default off)\r\n"
 		CLI_BL_SWITCH_HELP
 #if !defined(CONFIG_BOARD_RPI_PICO)
@@ -431,9 +432,8 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 		"get/set autoshutdown [on|off|<mV>]\r\n"
 #endif
-		"get/set battery.alert [on|off] (default on)\r\n"
-		"get/set battery.alert.interval <hours> (1..168, default 12)\r\n"
-		"get/set battery.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
+		"get/set bat.alert.interval <hours> (1..168, default 12)\r\n"
+		"get/set bat.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
 		CLI_BACKLIGHT_HELP
 		"get/set cad.ceiling (5-59 s)\r\n"
 		"get/set display.rotate\r\nget/set dutycycle\r\nget/set extra.sf\r\n"

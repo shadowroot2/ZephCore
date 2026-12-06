@@ -38,7 +38,7 @@ public:
 	/* A power notice for the alerts group: "<name>: <headline>" with charge,
 	 * voltage, temperature, uptime and an optional last line (nullptr = none).
 	 * The auto-shutdown one ("Отключение!") is the companion's text without a
-	 * position. Always built: it does not depend on battery.alert. */
+	 * position. Always built: it does not depend on bat.alert. */
 	void noticeMessage(mesh::MainBoard& board, mesh::RTCClock& rtc, const char* node_name,
 			   uint16_t mv, const char* headline, const char* extra,
 			   mesh::GroupChannel& channel, uint8_t* data, size_t& len);

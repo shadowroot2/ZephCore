@@ -64,7 +64,7 @@ uint32_t BatteryAlert::msUntilCheck() const
 static void formatSettings(char* reply, const RepeaterBatteryPrefs& p)
 {
 	snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3,
-		 "OK: battery.alert %s; battery.alert.threshold %u mV; battery.alert.interval %u hours; alerts.group %s",
+		 "OK: bat.alert %s; bat.alert.threshold %u mV; bat.alert.interval %u hours; alerts.group %s",
 		 p.enabled ? "on" : "off", p.threshold_mv % 10000U, p.interval_hours % 1000U,
 		 p.group_name);
 }
@@ -127,17 +127,17 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 			 prefs_.stat_enabled ? "on" : "off", prefs_.group_name);
 		return true;
 	}
-	if (strcmp(command, "get battery.alert") == 0) {
-		sprintf(reply, "battery.alert: %s (below %u mV, %s)",
+	if (strcmp(command, "bat.alert") == 0) {
+		sprintf(reply, "bat.alert: %s (below %u mV, %s)",
 			prefs_.enabled ? "on" : "off", prefs_.threshold_mv, prefs_.group_name);
 		return true;
 	}
-	if (strcmp(command, "get battery.alert.threshold") == 0) {
-		sprintf(reply, "battery.alert.threshold: %u mV", prefs_.threshold_mv);
+	if (strcmp(command, "get bat.alert.threshold") == 0) {
+		sprintf(reply, "bat.alert.threshold: %u mV", prefs_.threshold_mv);
 		return true;
 	}
-	if (strcmp(command, "get battery.alert.interval") == 0) {
-		sprintf(reply, "battery.alert.interval: %u hours", prefs_.interval_hours);
+	if (strcmp(command, "get bat.alert.interval") == 0) {
+		sprintf(reply, "bat.alert.interval: %u hours", prefs_.interval_hours);
 		return true;
 	}
 	if (strcmp(command, "get alerts.group") == 0) {
@@ -146,20 +146,19 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 	}
 	RepeaterBatteryPrefs updated = prefs_;
 	bool enabling = false;
-	if (strncmp(command, "set battery.alert", 17) == 0 &&
-	    (command[17] == ' ' || command[17] == '\0')) {
-		if (strcmp(command, "set battery.alert on") == 0) {
+	if (strncmp(command, "bat.alert ", 10) == 0) {
+		if (strcmp(command, "bat.alert on") == 0) {
 			updated.enabled = true;
-		} else if (strcmp(command, "set battery.alert off") == 0) {
+		} else if (strcmp(command, "bat.alert off") == 0) {
 			updated.enabled = false;
 		} else {
-			strcpy(reply, "ERR: set battery.alert on|off");
+			strcpy(reply, "ERR: bat.alert [on|off]");
 			return true;
 		}
 		enabling = updated.enabled && !prefs_.enabled;
-	} else if (strncmp(command, "set battery.alert.threshold", 27) == 0 &&
-		   (command[27] == ' ' || command[27] == '\0')) {
-		const char* value = command + 27;
+	} else if (strncmp(command, "set bat.alert.threshold", 23) == 0 &&
+		   (command[23] == ' ' || command[23] == '\0')) {
+		const char* value = command + 23;
 		while (*value == ' ' || *value == '\t') ++value;
 		unsigned mv = 0;
 		bool valid = *value >= '0' && *value <= '9';
@@ -169,13 +168,13 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 		}
 		while (*value == ' ' || *value == '\t') ++value;
 		if (!valid || *value) {
-			strcpy(reply, "ERR: set battery.alert.threshold <mV>: 0..5000");
+			strcpy(reply, "ERR: set bat.alert.threshold <mV>: 0..5000");
 			return true;
 		}
 		updated.threshold_mv = mv;
-	} else if (strncmp(command, "set battery.alert.interval", 26) == 0 &&
-		   (command[26] == ' ' || command[26] == '\0')) {
-		const char* value = command + 26;
+	} else if (strncmp(command, "set bat.alert.interval", 22) == 0 &&
+		   (command[22] == ' ' || command[22] == '\0')) {
+		const char* value = command + 22;
 		while (*value == ' ') ++value;
 		unsigned hours = 0;
 		bool valid = *value != '\0';
@@ -185,7 +184,7 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 			if (hours > 168) { valid = false; break; }
 		}
 		if (!valid || hours < 1) {
-			strcpy(reply, "ERR: set battery.alert.interval <hours>, 1..168");
+			strcpy(reply, "ERR: set bat.alert.interval <hours>, 1..168");
 			return true;
 		}
 		updated.interval_hours = hours;

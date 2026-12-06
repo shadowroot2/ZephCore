@@ -345,13 +345,13 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "stop ota") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help"), "| bat |") != nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help"), "batt") == nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help power"), "battery.alert.threshold") == nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help power"), "bat.alert.threshold") == nullptr);
 	CHECK(std::strcmp(repeater_remote_cli_help("help bat"),
-	                  "bat\nbat.stats [on|off]\nchargewait [on|off]\nget/set adc.multiplier\n"
+	                  "bat\nchargewait [on|off]\nget/set adc.multiplier\n"
 	                  "get/set autoshutdown [on|off|<mV>]\nget/set chargewait.threshold") == 0);
 	CHECK(std::strcmp(repeater_remote_cli_help("help alerts"),
-	                  "get/set alerts.group\nget/set battery.alert\nget/set battery.alert.interval\n"
-	                  "get/set battery.alert.threshold") == 0);
+	                  "get/set alerts.group\nbat.alert [on|off]\nbat.stats [on|off]\n"
+	                  "get/set bat.alert.interval\nget/set bat.alert.threshold") == 0);
 	CHECK(std::strstr(repeater_remote_cli_help("help power"), "chargewait") == nullptr);
 	CHECK(repeater_remote_cli_help("help batt") == nullptr);
 	CHECK(repeater_remote_cli_help("help battery") == nullptr);

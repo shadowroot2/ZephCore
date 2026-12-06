@@ -18,9 +18,10 @@ help
 │  └─ setperm <permissions> <pubkey>
 ├─ alerts
 │  ├─ get/set alerts.group
-│  ├─ get/set battery.alert
-│  ├─ get/set battery.alert.interval
-│  └─ get/set battery.alert.threshold
+│  ├─ bat.alert [on|off]
+│  ├─ bat.stats [on|off]
+│  ├─ get/set bat.alert.interval
+│  └─ get/set bat.alert.threshold
 ├─ rf
 │  ├─ get freq
 │  ├─ get freqerr (LR2021)
@@ -95,7 +96,6 @@ help
 │  └─ get pwrmgt.bootmv (при поддержке)
 ├─ bat
 │  ├─ bat
-│  ├─ bat.stats [on|off]
 │  ├─ chargewait [on|off] (repeater, при проверке батареи)
 │  ├─ get/set adc.multiplier (при battery ADC)
 │  ├─ get/set autoshutdown [on|off|<mV>] (при проверке батареи)
@@ -208,9 +208,9 @@ help
 - `get/set advert.interval` — читает/задаёт интервал локальных объявлений в минутах (шаг хранения — 2 минуты).
 - `get/set af` — читает/задаёт коэффициент паузы после передачи; связан с dutycycle формулой 100/(af+1).
 - `get/set advert.loc` — имя MeshCore для `gps advert`: none|share|prefs.
-- `get/set battery.alert on|off (default on)` — включает/выключает уведомления о низком заряде; по умолчанию on.
-- `get/set battery.alert.interval <hours> (1..168, default 12)` — задаёт интервал повторных уведомлений в часах; по умолчанию 12.
-- `get/set battery.alert.threshold <mV> (0..5000, default: board; 0=no alerts)` — задаёт порог низкого заряда в мВ; по умолчанию 3250 на nRF52, 3500 на остальных платформах. 0 означает 0 мВ и фактически отключает уведомления.
+- `bat.alert [on|off] (default on)` — без аргумента показывает состояние; `on`/`off` включает/выключает уведомления о низком заряде; по умолчанию on.
+- `get/set bat.alert.interval <hours> (1..168, default 12)` — задаёт интервал повторных уведомлений в часах; по умолчанию 12.
+- `get/set bat.alert.threshold <mV> (0..5000, default: board; 0=no alerts)` — задаёт порог низкого заряда в мВ; по умолчанию 3250 на nRF52, 3500 на остальных платформах. 0 означает 0 мВ и фактически отключает уведомления.
 - `bat.stats [on|off] (default off)` — без аргумента показывает состояние; `on`/`off` включает ежедневную статистику заряда: напряжение в начале и конце каждых 4 часов местного дня, в 00:00 одним сообщением уходит в `alerts.group`.
 - `get/set display.rotate` — читает/задаёт разворот дисплея на 180°; только поддерживаемые дисплеи.
 - `get/set bl.timeout` — читает/задаёт окно авто-гашения подсветки после последнего нажатия, секунды (0..3600); `0` — подсветка не включается вовсе. По умолчанию 10 с. Только платы с отдельной подсветкой (e-paper frontlight); экран BACKLIGHT перед LEDS переключает on/off (со звуковым подтверждением, как LEDS) и при включении возвращает последнее выбранное окно.
