@@ -478,6 +478,10 @@ target_sources_ifdef(CONFIG_SENSOR app PRIVATE adapters/sensors/spa06.c)
 # when no seeed,t1000e-analog node is present.
 target_sources_ifdef(CONFIG_SENSOR app PRIVATE adapters/sensors/t1000e_analog.c)
 
+if(CONFIG_ZEPHCORE_RP2040_POWEROFF AND CONFIG_POWEROFF)
+  target_sources(app PRIVATE adapters/board/rp2040_poweroff.c)
+endif()
+
 # ========== Battery Curve Selection ==========
 # helpers/battery_curve.c is always compiled — it provides battery_curve_lookup()
 # and the weak battery_curve_default. A board-specific battery_curve.c is compiled

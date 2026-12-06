@@ -68,6 +68,13 @@ config NORDIC_QSPI_NOR_FLASH_LAYOUT_PAGE_SIZE
 	depends on NORDIC_QSPI_NOR
 	default 4096
 
+# The RP2040 has no System OFF in Zephyr; ours parks it in DORMANT
+# (adapters/board/rp2040_poweroff.c).
+config ZEPHCORE_RP2040_POWEROFF
+	bool
+	default y if SOC_RP2040
+	select HAS_POWEROFF
+
 # Power-off wherever the SoC supports it (not on MG24).
 config POWEROFF
 	depends on HAS_POWEROFF

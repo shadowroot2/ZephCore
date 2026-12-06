@@ -724,7 +724,11 @@ after every power cycle. A VBUS wake from System OFF on nRF52840 reports `POR`
 and is not silent. All of them still appear in the boot log.
 With an app connected, button-initiated power-off queues `Powering off: button`
 on the mesh thread and leaves eight seconds for the app to fetch it before
-System OFF. Without a connected app, shutdown proceeds immediately; the
+System OFF. The RP2040 has no System OFF in Zephyr: `adapters/board/rp2040_poweroff.c` implements
+`z_sys_poweroff()` (Kconfig `ZEPHCORE_RP2040_POWEROFF` selects `HAS_POWEROFF`) by moving clk_ref/clk_sys to
+the crystal, stopping the other clocks, both PLLs and the ROSC, and putting the crystal DORMANT with no GPIO
+wake armed: power-on is RUN or a supply cycle, at hundreds of µA rather than System OFF's ~1 µA. Without a
+connected app, shutdown proceeds immediately; the
 offline queue does not survive System OFF. Power-on after System OFF is the
 `sw0` button by default — the T1000-E lives by its single button. A board
 whose RESET button alone should power it on opts out with

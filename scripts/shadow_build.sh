@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-	echo "usage: $0 <profile> <companion|repeater|bridge> [433|868] [nogps] [--run]" >&2
+	echo "usage: $0 <profile> <companion|repeater|room-server|bridge> [433|868] [nogps] [--run]" >&2
 	exit 2
 }
 
@@ -31,7 +31,7 @@ base_conf=""
 base_variant=""
 
 case $profile in
-	thinknode_m1|thinknode_m3|thinknode_m6|t1000_e|heltec_t114|rak4631|xiao_nrf52840)
+	thinknode_m1|thinknode_m3|thinknode_m6|t1000_e|heltec_t114|rak4631|xiao_nrf52840|wio_tracker_l1)
 		target=$profile
 		stem=$profile
 		;;
@@ -102,6 +102,12 @@ case $role in
 		[[ -z $variant ]] || { echo "repeater variant is not defined" >&2; exit 2; }
 		role_tag="repeater${base_variant:+-$base_variant}"
 		confs=boards/common/repeater.conf
+		[[ -n $base_conf ]] && confs+=";$base_conf"
+		;;
+	room-server)
+		[[ -z $variant ]] || { echo "room-server variant is not defined" >&2; exit 2; }
+		role_tag="room-server${base_variant:+-$base_variant}"
+		confs=boards/common/room_server.conf
 		[[ -n $base_conf ]] && confs+=";$base_conf"
 		;;
 	bridge)

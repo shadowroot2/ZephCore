@@ -133,6 +133,14 @@ On a companion with GPS, `tracking join` (with a slip, `y` to confirm, or bare t
 now runs from a contact with remote CLI permission too, and is listed in its remote `help tracking`.
 `shutdown y` also runs remotely on a companion now and closes its remote `help sys`.
 
+## Raspberry Pi Pico W: power-off, auto-shutdown and chargewait
+
+The Pico W can now power off: `shutdown y` and auto-shutdown put the RP2040 into DORMANT with no wake source
+(power it on with RUN or by replugging the supply; it still draws a few hundred µA, unlike nRF52). With that, the
+battery features are there too: `autoshutdown [on|off]` with `autoshutdown.threshold` (off by default on the
+repeater and the room server) and, on the repeater, `chargewait`. The battery is read on GP26 through a 3.1:1
+divider, as in MeshCore. The Pico W cannot tell USB from battery, so auto-shutdown also acts on USB power.
+
 ## ThinkNode M1 and T-ECHO stay off after Power OFF
 
 After a power-off (`shutdown y`, auto-shutdown or the button) a button press no longer wakes the M1, as on the
