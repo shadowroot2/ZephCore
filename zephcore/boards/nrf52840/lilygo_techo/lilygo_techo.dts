@@ -132,6 +132,9 @@
 			gpios = <&gpio0 11 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 			zephyr,code = <INPUT_KEY_BRIGHTNESSUP>;
 			label = "Backlight Touch";
+			/* Its GPIO SENSE (sense-edge-mask below) must not wake the
+			 * board after Power OFF either. */
+			zephcore,no-wake-after-poweroff;
 		};
 	};
 

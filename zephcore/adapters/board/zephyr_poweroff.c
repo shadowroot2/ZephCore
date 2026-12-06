@@ -184,6 +184,23 @@ void zephcore_power_off(void)
 	}
 #endif
 
+	/* 4b. A key marked zephcore,no-wake-after-poweroff may still carry a
+	 * GPIO SENSE armed by its driver (sense-edge-mask): clear it and any
+	 * latched detect, or System OFF wakes on that key. */
+#if defined(CONFIG_SOC_FAMILY_NORDIC_NRF)
+#define _NOWAKE_KEY(node)                                                          \
+	IF_ENABLED(DT_PROP_OR(node, zephcore_no_wake_after_poweroff, 0), ({             \
+		uint32_t pin = NRF_GPIO_PIN_MAP(                                        \
+			DT_PROP(DT_GPIO_CTLR(node, gpios), port), DT_GPIO_PIN(node, gpios)); \
+		nrf_gpio_cfg_sense_set(pin, NRF_GPIO_PIN_NOSENSE);                      \
+		nrf_gpio_pin_latch_clear(pin);                                          \
+	}))
+#define _NOWAKE_KEYS(node) DT_FOREACH_CHILD_STATUS_OKAY(node, _NOWAKE_KEY)
+	DT_FOREACH_STATUS_OKAY(gpio_keys, _NOWAKE_KEYS)
+#undef _NOWAKE_KEYS
+#undef _NOWAKE_KEY
+#endif
+
 	/* 5. Release the board power latch, dead last: loads are already off and
 	 * step 4 has seen the button released (it is also the power-on input). On
 	 * battery this does not return; on USB we fall through to System OFF. */
