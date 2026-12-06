@@ -60,7 +60,7 @@ through the upgrade. Fall exists on the T1000-E and ThinkNode M3 only.
 ## Repeater auto-shutdown: off by default, with a notice
 
 On repeaters and room servers `autoshutdown` now starts off (it was 3200 mV on nRF52); turn it
-on with `set autoshutdown on` (2800 mV there) or `set autoshutdown <mV>`; `off` turns it off. When it fires, the node posts `Отключение!` with the charge,
+on with `autoshutdown on` (2800 mV there) or `autoshutdown <mV>`; `off` turns it off. When it fires, the node posts `Отключение!` with the charge,
 voltage, temperature and uptime to `alerts.group`, like the companion's notice without a
 position, and powers off as soon as it is on the air. A node that saved its choice keeps it.
 
@@ -157,12 +157,13 @@ the middle keeps the wait and still restores the settings afterwards.
 The commands are in the USB help and in `help bat` over LoRa; the battery alerts moved from `help bat` to the
 new `help alerts` group (after `access` in `help`), `messages.group` is now `alerts.group`, and
 `get/set battery.stats` is now the command `bat.stats [on|off]` (in `help alerts`), `get/set battery.alert` the
-command `bat.alert [on|off]`, `battery.alert.interval` / `.threshold` are now `bat.alert.interval` / `.threshold`, and `get/set autoshutdown` is listed in `help bat`; they exist where `autoshutdown` does (nRF52 by
+command `bat.alert [on|off]`, `battery.alert.interval` / `.threshold` are now `bat.alert.interval` / `.threshold`, and `get/set autoshutdown` is now the command `autoshutdown [on|off|<mV>]` on every role, companion
+included, listed in `help bat` after `chargewait`; they exist where `autoshutdown` does (nRF52 by
 default).
 
 ## Remote CLI of repeaters and room servers
 
-`get/set autoshutdown` and `set repeat on|off` (the off-grid switch, on boards that have it) now run from a remote
+`autoshutdown` and `set repeat on|off` (the off-grid switch, on boards that have it) now run from a remote
 contact too, as `leds` and `bl` already did. The remote `help` changes: `help batt` is `help bat`, the
 `flood.*` settings moved from `help mesh` into the new `help flood`, every setting in `help mesh`
 and `help ui` has its own `get/set` line, the `get/set` bridge settings of a repeater-bridge moved from `help bridge` into `help bridge.cfg` (one `get/set` line each), and `help ui` no longer lists `leds [on|off]` and `bl [on|off]`

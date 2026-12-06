@@ -97,8 +97,8 @@ help
 ├─ bat
 │  ├─ bat
 │  ├─ chargewait [on|off] (repeater, при проверке батареи)
+│  ├─ autoshutdown [on|off|<mV>] (при проверке батареи)
 │  ├─ get/set adc.multiplier (при battery ADC)
-│  ├─ get/set autoshutdown [on|off|<mV>] (при проверке батареи)
 │  └─ get/set chargewait.threshold (repeater, при проверке батареи)
 ├─ sensor (при GNSS)
 │  ├─ sensor get <key>

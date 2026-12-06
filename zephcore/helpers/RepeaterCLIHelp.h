@@ -197,11 +197,11 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #if REPEATER_HELP_HAS_CHARGE_WAIT
 		"\nchargewait [on|off]"
 #endif
+#if REPEATER_HELP_HAS_AUTO_SHUTDOWN
+		"\nautoshutdown [on|off|<mV>]"
+#endif
 #if REPEATER_HELP_HAS_ADC
 		"\nget/set adc.multiplier"
-#endif
-#if REPEATER_HELP_HAS_AUTO_SHUTDOWN
-		"\nget/set autoshutdown [on|off|<mV>]"
 #endif
 #if REPEATER_HELP_HAS_CHARGE_WAIT
 		"\nget/set chargewait.threshold"

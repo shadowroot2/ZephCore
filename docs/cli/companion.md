@@ -115,8 +115,8 @@ help
 │  └─ get/set leds.radio
 ├─ power
 │  ├─ bat
+│  ├─ autoshutdown [on|off|<mV>]
 │  ├─ get/set adc.multiplier
-│  ├─ get/set autoshutdown
 │  ├─ get/set autoshutdown.emergency
 │  └─ get/set v.batteryalert
 ├─ stat
@@ -205,8 +205,8 @@ help
 │  ├─ get/set bl.timeout
 │  └─ get/set leds.hb | leds.radio
 ├─ power
-│  ├─ bat
-│  ├─ get adc.multiplier | autoshutdown
+│  ├─ bat | autoshutdown
+│  ├─ get adc.multiplier
 │  └─ get autoshutdown.emergency
 ├─ stat
 │  ├─ stats-packets | stats-radio | stats-core
@@ -288,7 +288,7 @@ help
 - `set adc.multiplier full` — калибрует коэффициент по верхней точке батарейной кривой; применять только при полном заряде.
 - `get/set advert.interval` — читает/задаёт интервал локальных объявлений в минутах (шаг хранения — 2 минуты).
 - `get/set af` — читает/задаёт коэффициент паузы после передачи; связан с dutycycle формулой 100/(af+1).
-- `get/set autoshutdown` — читает/задаёт порог автоматического выключения в мВ; 0 отключает. Только сборки с поддержкой автовыключения.
+- `autoshutdown [on|off|<mV>]` — без аргумента показывает порог автоматического выключения, с аргументом задаёт его в мВ; `off` или 0 отключает. Только сборки с поддержкой автовыключения.
 - `get/set autoshutdown.emergency` — читает/задаёт on|off для аварийного сообщения перед автоматическим выключением.
 - `get/set buzzer off|on|vibrate|sound` — читает/задаёт режим уведомлений: выключено, звук и вибрация, только вибрация, только звук; зависит от оборудования.
 - `get/set display.rotate` — читает/задаёт разворот дисплея на 180°; только поддерживаемые дисплеи.

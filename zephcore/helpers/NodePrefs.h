@@ -423,7 +423,7 @@ static inline uint8_t saneEnum(uint8_t v, uint8_t max) { return (v <= max) ? v :
 #define AUTO_SHUTDOWN_OLD_DEFAULT_MV 3300
 /* On for the companion; the server roles (repeater, room server) start with
  * the board's server default, 0 (off) unless its board.conf sets one, and the
- * owner changes it with `set autoshutdown`. */
+ * owner changes it with `autoshutdown <mV>`. */
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && defined(CONFIG_ZEPHCORE_ROLE_COMPANION)
 #define AUTO_SHUTDOWN_DEFAULT_MV CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
 #elif defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
@@ -432,7 +432,7 @@ static inline uint8_t saneEnum(uint8_t v, uint8_t max) { return (v <= max) ? v :
 #else
 #define AUTO_SHUTDOWN_DEFAULT_MV 0
 #endif
-/* What `set autoshutdown on` selects; 2800 mV on the server roles. */
+/* What `autoshutdown on` selects; 2800 mV on the server roles. */
 #define AUTO_SHUTDOWN_ON_MV (AUTO_SHUTDOWN_DEFAULT_MV > 0 ? AUTO_SHUTDOWN_DEFAULT_MV : 2800)
 #define AUTO_SHUTDOWN_MIN_MV 2800
 /* `chargewait.threshold` until one is set; same range as autoshutdown. */

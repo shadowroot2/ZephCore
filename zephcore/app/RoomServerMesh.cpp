@@ -1075,7 +1075,7 @@ void RoomServerMesh::handleCommand(uint32_t sender_timestamp, char* command, cha
     // ZEPHCORE: bat and battery.* are answered by BatteryAlert.
   } else if (server_power_command(command, reply,
                                   sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE)) {
-    // ZEPHCORE: get/set autoshutdown.
+    // ZEPHCORE: autoshutdown.
   } else {
     _cli.handleCommand(sender_timestamp, command, reply);
   }

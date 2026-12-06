@@ -80,6 +80,10 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if COMPANION_HAS_LEDS
 		"leds [on|off]\r\n"
 #endif
+#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
+	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
+		"autoshutdown [on|off|<mV>]\r\n"
+#endif
 		CLI_BL_SWITCH_HELP
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 		"reply get <n>\r\nreply set <n> <text>\r\n"
@@ -96,7 +100,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set af\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"get/set autoshutdown\r\nget/set autoshutdown.emergency\r\n"
+		"get/set autoshutdown.emergency\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		CLI_BACKLIGHT_HELP
@@ -175,6 +179,10 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		CLI_BL_SWITCH_HELP
 #if ZC_HAS_CHARGE_WAIT
 		"chargewait [on|off]\r\n"
+#endif
+#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
+	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
+		"autoshutdown [on|off|<mV>]\r\n"
 #endif
 #if !defined(CONFIG_ZEPHCORE_NO_GPS) && \
 	(DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
@@ -275,10 +283,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set advert.loc\r\n"
 		"get/set af\r\n"
 		"get/set alerts.group <name> (default #repeaters)\r\n"
-#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
-	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"get/set autoshutdown [on|off|<mV>]\r\n"
-#endif
 		"get/set bat.alert.interval <hours> (1..168, default 12)\r\n"
 		"get/set bat.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
 		CLI_BACKLIGHT_HELP
@@ -384,6 +388,10 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"CLI room server:\r\n"
 		"ver\r\nboard\r\nbat (V, %, uptime, alert settings)\r\nuptime\r\nadvert\r\nadvert.zerohop\r\n"
 		"clock\r\nclock sync\r\n"
+#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
+	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
+		"autoshutdown [on|off|<mV>]\r\n"
+#endif
 		"bat.alert [on|off] (default on)\r\n"
 		"bat.stats [on|off] (default off)\r\n"
 		CLI_BL_SWITCH_HELP
@@ -428,10 +436,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set adc.multiplier\r\nget/set advert.interval\r\nget/set advert.loc\r\n"
 		"get/set af\r\nget/set alerts.group <name> (default #repeaters)\r\n"
 		"get/set allow.read.only\r\n"
-#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
-	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"get/set autoshutdown [on|off|<mV>]\r\n"
-#endif
 		"get/set bat.alert.interval <hours> (1..168, default 12)\r\n"
 		"get/set bat.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
 		CLI_BACKLIGHT_HELP

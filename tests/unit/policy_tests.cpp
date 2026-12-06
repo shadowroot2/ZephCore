@@ -178,7 +178,7 @@ TEST(charge_wait_parked_commands, "UNIT-POLICY-007", "Charge wait refuses the co
     }
     for (const char *c : {"get repeat", "get leds", "leds", "gps", "gps sync", "gps fix", "gps period",
                           "get meshtimesync", "set leds.brightness 50", "set leds.hb off", "gps onx",
-                          "chargewait off", "chargewait", "set autoshutdown off"}) {
+                          "chargewait off", "chargewait", "autoshutdown off"}) {
         CHECK(!chargeWaitParksCommand(c));
     }
 }

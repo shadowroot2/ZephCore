@@ -214,8 +214,8 @@ void PowerPolicy::checkChargeWait(uint16_t mv, bool on_battery)
 #endif
 }
 
-#if ZC_HAS_CHARGE_WAIT
-/* True if only whitespace is left, as the autoshutdown parser accepts. */
+#if ZC_HAS_CHARGE_WAIT || HAS_AUTO_SHUTDOWN
+/* True if only whitespace is left. */
 static bool cw_rest_blank(const char *p)
 {
 	while (*p == ' ' || *p == '\r' || *p == '\n' || *p == '\t') {
@@ -313,7 +313,7 @@ bool PowerPolicy::handleCommand(const char *line, char *reply, size_t cap)
 		return true;
 	}
 #if HAS_AUTO_SHUTDOWN
-	if (strcmp(line, "get autoshutdown") == 0) {
+	if (cw_arg_is(line, "autoshutdown")) {
 		uint16_t mv = _prefs->auto_shutdown_mv;
 
 		if (mv == 0) {
@@ -323,8 +323,8 @@ bool PowerPolicy::handleCommand(const char *line, char *reply, size_t cap)
 		}
 		return true;
 	}
-	if (strncmp(line, "set autoshutdown ", 17) == 0) {
-		const char *arg = line + 17;
+	if (strncmp(line, "autoshutdown ", 13) == 0) {
+		const char *arg = line + 13;
 
 		while (*arg == ' ') {
 			arg++;
