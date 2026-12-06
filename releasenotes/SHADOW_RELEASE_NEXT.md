@@ -147,7 +147,7 @@ into `help stat`, and the `lbt` group is gone. `help cad` now lists one `get/set
 ## Repeaters wait for charge: `chargewait`
 
 A repeater on a low battery can now step back until it is charged. `chargewait on` turns it on (off by
-default), `set chargewait.threshold <mV>` sets the threshold (2800–4200 mV, default 3400). Below the threshold, three
+default), `set chargewait.threshold <mV>` sets the threshold (2800–4200 mV, default 3400; 3600 on the ThinkNode M6, where 3400 mV is nearly empty). Below the threshold, three
 readings in a row 30 s apart and only on battery, the repeater stops forwarding, turns the GPS, LEDs and buzzer
 off (where fitted) and turns mesh time sync on. Once the charge is 5 points above the threshold's charge, everything
 goes back to what it was before. The repeater announces both in `alerts.group`: `Ожидание заряда!` on entry,

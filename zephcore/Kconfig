@@ -1483,9 +1483,18 @@ config ZEPHCORE_SERVER_AUTO_SHUTDOWN_MILLIVOLTS
 	default 0
 	help
 	  Threshold a new repeater, room server or observer starts with. 0 keeps
-	  it off until `set autoshutdown`. Takes effect only where
+	  it off until `autoshutdown on`. Takes effect only where
 	  ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS is above 0. A board sets it in its
 	  board.conf.
+
+config ZEPHCORE_CHARGE_WAIT_DEFAULT_MILLIVOLTS
+	int "Wait-for-charge threshold a new repeater starts with (mV)"
+	range 2800 4200
+	default 3400
+	help
+	  `chargewait.threshold` of a new repeater (`chargewait` itself starts
+	  off). A board whose battery curve puts the default too low sets its
+	  own in board.conf.
 
 config ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
 	int "Low-battery auto-shutdown threshold (mV, 0 = disabled)"

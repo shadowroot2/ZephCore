@@ -438,8 +438,13 @@ static inline uint8_t saneEnum(uint8_t v, uint8_t max) { return (v <= max) ? v :
 /* The default `autoshutdown.threshold`; 2800 mV on the server roles. */
 #define AUTO_SHUTDOWN_ON_MV (AUTO_SHUTDOWN_DEFAULT_MV > 0 ? AUTO_SHUTDOWN_DEFAULT_MV : 2800)
 #define AUTO_SHUTDOWN_MIN_MV 2800
-/* `chargewait.threshold` until one is set; same range as autoshutdown. */
+/* `chargewait.threshold` until one is set (the board's, Kconfig); same
+ * range as autoshutdown. */
+#ifdef CONFIG_ZEPHCORE_CHARGE_WAIT_DEFAULT_MILLIVOLTS
+#define CHARGE_WAIT_DEFAULT_MV CONFIG_ZEPHCORE_CHARGE_WAIT_DEFAULT_MILLIVOLTS
+#else
 #define CHARGE_WAIT_DEFAULT_MV 3400
+#endif
 /* The threshold follows the cutoff while auto-shutdown is on, and is kept
  * in range while it is off (a file from before the threshold existed). */
 static inline void auto_shutdown_sync_threshold(NodePrefs *p) {
