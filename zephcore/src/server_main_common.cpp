@@ -190,7 +190,7 @@ static void refresh_ui_radio_state(void);
 /* Low-battery auto-shutdown — the same policy the companion runs
  * (app/PowerPolicy.cpp), wired into the shared server loop so every
  * unattended node can protect its cell (off until `set autoshutdown`). The
- * notice goes to the messages group like the companion's, and the power-off
+ * notice goes to the alerts group like the companion's, and the power-off
  * waits for it to be on the air; the reason is stored for the next boot.
  * The v-contact alert has no counterpart here and stays off. */
 static PowerPolicy *power_policy;

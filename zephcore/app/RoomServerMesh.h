@@ -248,7 +248,7 @@ public:
   MeshTimeSync* getMeshTimeSync() override { return &_timesync; }
   void noteGPSTimeSync() { _timesync.noteGPSSync((uint32_t)(k_uptime_get() / 1000)); }
 
-  /* Auto-shutdown: queue the notice in the messages group; false when no
+  /* Auto-shutdown: queue the notice in the alerts group; false when no
    * packet could be had. txPending(): packets are still waiting or on the air. */
   bool sendShutdownNotice(uint16_t battery_mv);
   bool txPending() const { return _mgr->getOutboundTotal() > 0 || _radio->isTxActive(); }

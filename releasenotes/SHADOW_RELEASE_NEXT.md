@@ -61,7 +61,7 @@ through the upgrade. Fall exists on the T1000-E and ThinkNode M3 only.
 
 On repeaters and room servers `autoshutdown` now starts off (it was 3200 mV on nRF52); turn it
 on with `set autoshutdown on` (2800 mV there) or `set autoshutdown <mV>`; `off` turns it off. When it fires, the node posts `Отключение!` with the charge,
-voltage, temperature and uptime to `messages.group`, like the companion's notice without a
+voltage, temperature and uptime to `alerts.group`, like the companion's notice without a
 position, and powers off as soon as it is on the air. A node that saved its choice keeps it.
 
 ## Repeaters and room servers: no companion screens
@@ -149,13 +149,14 @@ A repeater on a low battery can now step back until it is charged. `chargewait o
 default), `set chargewait.threshold <mV>` sets the threshold (2800–4200 mV, default 3400). Below the threshold, three
 readings in a row 30 s apart and only on battery, the repeater stops forwarding, turns the GPS, LEDs and buzzer
 off (where fitted) and turns mesh time sync on. Once the charge is 5 points above the threshold's charge, everything
-goes back to what it was before. The repeater announces both in `messages.group`: `Ожидание заряда!` on entry,
+goes back to what it was before. The repeater announces both in `alerts.group`: `Ожидание заряда!` on entry,
 `Заряд восстановлен!` on exit, with the charge, voltage, temperature, uptime, on exit also `💤` how long the wait
 lasted, and what is on or off after the change, one line each (`🗣️` repeat, `💡` LEDs, `🛰️` GPS where fitted, `ON` or `OFF`). Until then these settings cannot be changed: the commands reply
 `Error: chargewait active` and the buttons are ignored; `chargewait off` ends the wait at once; bare `chargewait` shows the state. A reboot in
 the middle keeps the wait and still restores the settings afterwards.
-The commands are in the USB help and in `help bat` over LoRa; the battery alerts moved from `help bat` to
-`help alerts`, which the last line of `help bat` points to; they exist where `autoshutdown` does (nRF52 by
+The commands are in the USB help and in `help bat` over LoRa; the battery alerts moved from `help bat` to the
+new `help alerts` group (after `access` in `help`), `messages.group` is now `alerts.group`, and
+`get/set battery.stats` is now the command `bat.stats [on|off]`, and `get/set autoshutdown` is listed in `help bat`; they exist where `autoshutdown` does (nRF52 by
 default).
 
 ## Remote CLI of repeaters and room servers
@@ -211,7 +212,7 @@ lines, each alphabetical; the neighbor commands follow `clock sync`, `password <
 `powersaving` follow `gps`, `sensor` comes before `setperm`, and the tail runs `stats-*`, `clear stats`, `start dfu` and `reboot`;
 `gps` is one line there. On repeaters and room servers `bl [on|off]` comes before `gps`, followed by `leds [on|off]`, and every list of alternatives in the USB help is written in
 brackets, as `gps [on|off|sync|setloc|advert]` already was (`region [def|get|put|remove|list|load|save]`, `powersaving [on|off]`,
-`get/set battery.stats [on|off]`). The remote (LoRa) help writes its alternatives the same way (`gps [on|off|sync|setloc|advert]`,
+`bat.stats [on|off]`). The remote (LoRa) help writes its alternatives the same way (`gps [on|off|sync|setloc|advert]`,
 `region [def|get|put|remove|list|load|save]`, `powersaving [on|off]`, `bridge [on|off|ping|unpair|bonds]`). The app CLI groups list commands before
 their settings and the settings alphabetically, `wifi` reads `get`, `set`, then
 `get/set`, and the quick-reply group is now `help quick-reply`, right after
@@ -226,10 +227,10 @@ accelerometer.
 ADC. The percentage comes from the board's battery curve. Repeaters and room servers answer
 with uptime and the alert settings as well, and a room server now posts the same low-battery
 alert to a group as a repeater does, configured with `battery.alert`, `battery.alert.threshold`,
-`battery.alert.interval` and `messages.group` (default group `#repeaters`).
+`battery.alert.interval` and `alerts.group` (default group `#repeaters`).
 
-`battery.stats on` (off by default) on repeaters and room servers collects the battery voltage
-through the local day (`tz.offset`) and, at 00:00, posts it to `messages.group` as one message:
+`bat.stats on` (off by default) on repeaters and room servers collects the battery voltage
+through the local day (`tz.offset`) and, at 00:00, posts it to `alerts.group` as one message:
 `🔋 Заряд:` and a line per 4 hours, `00-04 3.98->3.94V` (first and last reading of the window;
 windows without readings are left out). The statistics live in RAM and start over after each post or reboot.
 `stats-charge` prints the day collected so far, without the name and header, as `[00-04] 3.98V -> 3.94V`.

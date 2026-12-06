@@ -824,7 +824,7 @@ prefs transition. Start: forwarding off, GPS off, LEDs off, buzzer off,
 `zc.cw_buzz`; the buzzer mode is not otherwise a server pref), so a reboot
 mid-wait keeps waiting and re-mutes the buzzer at boot. End: the threshold's
 battery-curve charge + 5 points, then the stored values come back. Entry and
-exit each post a notice to `messages.group` (`BatteryAlert::noticeMessage()`,
+exit each post a notice to `alerts.group` (`BatteryAlert::noticeMessage()`,
 the auto-shutdown text with another headline); the exit one adds the wait's
 length from `chargewait_since` (RTC seconds at entry). A notice that would
 exceed one 160-byte message shortens the node name, at a UTF-8 boundary. Mid-wait
@@ -838,7 +838,7 @@ UI or headless): the v-contact alert above (companion only) and auto-shutdown
 (`get|set autoshutdown <mV>`, 0 = off; companion default
 `CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS`, **3200 mV on nRF52**, 0 elsewhere
 because ESP32 cannot tell USB power from battery; the server roles start with 0
-and, when it fires, post a notice in `messages.group` and power off once it is
+and, when it fires, post a notice in `alerts.group` and power off once it is
 on the air). Both sample every 30 s on the
 housekeeping tick, act on the third low reading in a row, skip on external power,
 and treat anything under 2000 mV as "no battery" (a board without a cell reads

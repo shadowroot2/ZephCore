@@ -31,6 +31,11 @@
 	DT_NODE_HAS_PROP(DT_ALIAS(led1), gpios))
 #include <helpers/ChargeWaitPolicy.h>
 #define REPEATER_HELP_HAS_CHARGE_WAIT ZC_HAS_CHARGE_WAIT
+#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
+#define REPEATER_HELP_HAS_AUTO_SHUTDOWN 1
+#else
+#define REPEATER_HELP_HAS_AUTO_SHUTDOWN 0
+#endif
 #else
 #define REPEATER_HELP_HAS_GNSS 1
 #define REPEATER_HELP_HAS_ADC 1
@@ -40,6 +45,7 @@
 #define REPEATER_HELP_HAS_HB_LED 1
 #define REPEATER_HELP_HAS_DISPLAY_ROTATE 1
 #define REPEATER_HELP_HAS_CHARGE_WAIT 1
+#define REPEATER_HELP_HAS_AUTO_SHUTDOWN 1
 #endif
 #define REPEATER_HELP_HAS_LEDS (REPEATER_HELP_HAS_RADIO_LED || REPEATER_HELP_HAS_HB_LED)
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY)
@@ -69,7 +75,7 @@ static inline bool repeater_cli_ota_command(const char *line)
 static inline const char *repeater_remote_cli_help(const char *line, bool bridge_ble = true)
 {
 	REMOTE_HELP_STRING(groups,
-		"id | access | rf | region | cad | mesh | flood | find | gps"
+		"id | access | alerts | rf | region | cad | mesh | flood | find | gps"
 #if REPEATER_HELP_HAS_UI
 		" | ui"
 #endif
@@ -88,7 +94,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #if defined(CONFIG_LOG)
 		" | log"
 #endif
-		" | sys\nhelp <group>");
+		" | sys\nhelp <grp>");  /* <grp>, not <group>: the full list is 158 bytes */
 	REMOTE_HELP_STRING(id,
 		"get role\nget/set name\nget/set owner.info\nget public.key\nset prv.key");
 	/* As the companion's rf / rf.adv; rf.adv is reached from the last line
@@ -186,24 +192,24 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"\nget pwrmgt.bootmv"
 #endif
 		);
-	/* alerts is reached from the last line of bat, the group list has no
-	 * room for it. */
 	REMOTE_HELP_STRING(bat,
-		"bat\n"
+		"bat\nbat.stats [on|off]"
 #if REPEATER_HELP_HAS_CHARGE_WAIT
-		"chargewait [on|off]\n"
+		"\nchargewait [on|off]"
 #endif
 #if REPEATER_HELP_HAS_ADC
-		"get/set adc.multiplier\n"
+		"\nget/set adc.multiplier"
 #endif
-		"get/set battery.stats\n"
+#if REPEATER_HELP_HAS_AUTO_SHUTDOWN
+		"\nget/set autoshutdown [on|off|<mV>]"
+#endif
 #if REPEATER_HELP_HAS_CHARGE_WAIT
-		"get/set chargewait.threshold\n"
+		"\nget/set chargewait.threshold"
 #endif
-		"help alerts");
+		);
 	REMOTE_HELP_STRING(alerts,
-		"get/set battery.alert\nget/set battery.alert.interval\n"
-		"get/set battery.alert.threshold\nget/set messages.group");
+		"get/set alerts.group\nget/set battery.alert\nget/set battery.alert.interval\n"
+		"get/set battery.alert.threshold");
 #if REPEATER_HELP_HAS_GNSS
 	REMOTE_HELP_STRING(sensor,
 		"sensor get <key>\nsensor set <key> <value>\nsensor list <start>");

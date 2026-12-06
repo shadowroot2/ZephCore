@@ -35,7 +35,7 @@ public:
 	/* The message from poll() was queued. */
 	void sent(mesh::RTCClock& rtc);
 
-	/* A power notice for the messages group: "<name>: <headline>" with charge,
+	/* A power notice for the alerts group: "<name>: <headline>" with charge,
 	 * voltage, temperature, uptime and an optional last line (nullptr = none).
 	 * The auto-shutdown one ("Отключение!") is the companion's text without a
 	 * position. Always built: it does not depend on battery.alert. */

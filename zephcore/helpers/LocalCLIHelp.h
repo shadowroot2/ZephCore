@@ -170,6 +170,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"discover.neighbors\r\n"
 		"neighbors\r\n"
 		"neighbor.remove <pubkey>\r\n"
+		"bat.stats [on|off] (default off)\r\n"
 		CLI_BL_SWITCH_HELP
 #if ZC_HAS_CHARGE_WAIT
 		"chargewait [on|off]\r\n"
@@ -272,6 +273,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set advert.interval\r\n"
 		"get/set advert.loc\r\n"
 		"get/set af\r\n"
+		"get/set alerts.group <name> (default #repeaters)\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 		"get/set autoshutdown [on|off|<mV>]\r\n"
@@ -279,7 +281,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set battery.alert [on|off] (default on)\r\n"
 		"get/set battery.alert.interval <hours> (1..168, default 12)\r\n"
 		"get/set battery.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
-		"get/set battery.stats [on|off] (default off)\r\n"
 		CLI_BACKLIGHT_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 		"get/set bridge.peer <MAC> [public|random]\r\n"
@@ -324,7 +325,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set leds.radio\r\nget/set lon\r\n"
 		"get/set loop.detect\r\n"
 		"get/set meshtimesync\r\n"
-		"get/set messages.group <name> (default #repeaters)\r\n"
 		"get/set multi.acks\r\n"
 		"get/set name\r\n"
 #if defined(CONFIG_BOARD_HELTEC_WIFI_LORA32_V43)
@@ -384,6 +384,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"CLI room server:\r\n"
 		"ver\r\nboard\r\nbat (V, %, uptime, alert settings)\r\nuptime\r\nadvert\r\nadvert.zerohop\r\n"
 		"clock\r\nclock sync\r\n"
+		"bat.stats [on|off] (default off)\r\n"
 		CLI_BL_SWITCH_HELP
 #if !defined(CONFIG_BOARD_RPI_PICO)
 #if LOCAL_HELP_HAS_GPS
@@ -424,7 +425,8 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"set cad.auto\r\nset cad.busycap\r\nset cad.offset\r\nset cad.reset\r\n"
 		"set probe.interval\r\n"
 		"get/set adc.multiplier\r\nget/set advert.interval\r\nget/set advert.loc\r\n"
-		"get/set af\r\nget/set allow.read.only\r\n"
+		"get/set af\r\nget/set alerts.group <name> (default #repeaters)\r\n"
+		"get/set allow.read.only\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 		"get/set autoshutdown [on|off|<mV>]\r\n"
@@ -432,7 +434,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set battery.alert [on|off] (default on)\r\n"
 		"get/set battery.alert.interval <hours> (1..168, default 12)\r\n"
 		"get/set battery.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
-		"get/set battery.stats [on|off] (default off)\r\n"
 		CLI_BACKLIGHT_HELP
 		"get/set cad.ceiling (5-59 s)\r\n"
 		"get/set display.rotate\r\nget/set dutycycle\r\nget/set extra.sf\r\n"
@@ -446,7 +447,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 		"get/set guest.password\r\nget/set input.rotate\r\nget/set int.thresh\r\n"
 		"get/set lat\r\nget/set leds.hb\r\nget/set leds.radio\r\nget/set lon\r\n"
-		"get/set loop.detect\r\nget/set meshtimesync\r\nget/set messages.group <name> (default #repeaters)\r\nget/set multi.acks\r\n"
+		"get/set loop.detect\r\nget/set meshtimesync\r\nget/set multi.acks\r\n"
 		"get/set name\r\nget/set owner.info\r\nget/set path.hash.mode\r\n"
 		"get/set prv.key\r\nget/set radio\r\nget/set radio.fem.rxgain\r\n"
 		"get/set radio.rxgain\r\nget/set repeat\r\nget/set rxduty\r\n"

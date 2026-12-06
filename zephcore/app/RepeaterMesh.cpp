@@ -1637,7 +1637,7 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
   }
 }
 
-// ZEPHCORE: ours. A power notice in the messages group.
+// ZEPHCORE: ours. A power notice in the alerts group.
 bool RepeaterMesh::sendBatteryNotice(uint16_t battery_mv, const char* headline,
                                      const char* extra) {
   mesh::GroupChannel channel;

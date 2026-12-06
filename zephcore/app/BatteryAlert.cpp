@@ -64,7 +64,7 @@ uint32_t BatteryAlert::msUntilCheck() const
 static void formatSettings(char* reply, const RepeaterBatteryPrefs& p)
 {
 	snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3,
-		 "OK: battery.alert %s; battery.alert.threshold %u mV; battery.alert.interval %u hours; messages.group %s",
+		 "OK: battery.alert %s; battery.alert.threshold %u mV; battery.alert.interval %u hours; alerts.group %s",
 		 p.enabled ? "on" : "off", p.threshold_mv % 10000U, p.interval_hours % 1000U,
 		 p.group_name);
 }
@@ -92,26 +92,25 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 	}
 	if (strcmp(command, "stats-charge") == 0) {
 		if (!prefs_.stat_enabled) {
-			strcpy(reply, "stats-charge: off (set battery.stats on)");
+			strcpy(reply, "stats-charge: off (bat.stats on)");
 		} else if (!stat_.today(reply, CLI_REMOTE_REPLY_SIZE - 3)) {
 			strcpy(reply, "stats-charge: no data yet");
 		}
 		return true;
 	}
-	if (strcmp(command, "get battery.stats") == 0) {
-		sprintf(reply, "battery.stats: %s (daily at 00:00, %s)",
+	if (strcmp(command, "bat.stats") == 0) {
+		sprintf(reply, "bat.stats: %s (daily at 00:00, %s)",
 			prefs_.stat_enabled ? "on" : "off", prefs_.group_name);
 		return true;
 	}
-	if (strncmp(command, "set battery.stats", 17) == 0 &&
-	    (command[17] == ' ' || command[17] == '\0')) {
+	if (strncmp(command, "bat.stats ", 10) == 0) {
 		RepeaterBatteryPrefs updated = prefs_;
-		if (strcmp(command, "set battery.stats on") == 0) {
+		if (strcmp(command, "bat.stats on") == 0) {
 			updated.stat_enabled = true;
-		} else if (strcmp(command, "set battery.stats off") == 0) {
+		} else if (strcmp(command, "bat.stats off") == 0) {
 			updated.stat_enabled = false;
 		} else {
-			strcpy(reply, "ERR: set battery.stats on|off");
+			strcpy(reply, "ERR: bat.stats [on|off]");
 			return true;
 		}
 		if (updated.stat_enabled != prefs_.stat_enabled) {
@@ -124,7 +123,7 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 			stat_in_flight_ = false;
 			stat_at_ = 0;
 		}
-		snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3, "OK: battery.stats %s; messages.group %s",
+		snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3, "OK: bat.stats %s; alerts.group %s",
 			 prefs_.stat_enabled ? "on" : "off", prefs_.group_name);
 		return true;
 	}
@@ -141,8 +140,8 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 		sprintf(reply, "battery.alert.interval: %u hours", prefs_.interval_hours);
 		return true;
 	}
-	if (strcmp(command, "get messages.group") == 0) {
-		sprintf(reply, "messages.group: %s", prefs_.group_name);
+	if (strcmp(command, "get alerts.group") == 0) {
+		sprintf(reply, "alerts.group: %s", prefs_.group_name);
 		return true;
 	}
 	RepeaterBatteryPrefs updated = prefs_;
@@ -190,9 +189,9 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 			return true;
 		}
 		updated.interval_hours = hours;
-	} else if (strncmp(command, "set messages.group", 18) == 0 &&
-		   (command[18] == ' ' || command[18] == '\0')) {
-		const char* arg = command + 18;
+	} else if (strncmp(command, "set alerts.group", 16) == 0 &&
+		   (command[16] == ' ' || command[16] == '\0')) {
+		const char* arg = command + 16;
 		while (*arg == ' ' || *arg == '\t') ++arg;
 		size_t len = strlen(arg);
 		while (len > 0 && (arg[len - 1] == ' ' || arg[len - 1] == '\t')) --len;
