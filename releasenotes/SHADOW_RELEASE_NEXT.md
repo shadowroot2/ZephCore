@@ -127,6 +127,12 @@ The auto-shutdown screen shows the battery voltage in its title (`Low Battery 3.
 centre (`Uptime 6d 04h 10m`). On e-paper
 (ThinkNode M1, T-ECHO) it stays on the screen after the power-off, so you can see how long the node ran.
 
+## `tracking join` and `shutdown y` over LoRa
+
+On a companion with GPS, `tracking join` (with a slip, `y` to confirm, or bare to re-emit the current group's slip)
+now runs from a contact with remote CLI permission too, and is listed in its remote `help tracking`.
+`shutdown y` also runs remotely on a companion now and closes its remote `help sys`.
+
 ## Shutdown screen on e-paper
 
 `shutdown y` (or `poweroff`) from any CLI — USB, the app, or LoRa on a repeater or room server — now leaves the

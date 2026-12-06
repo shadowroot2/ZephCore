@@ -339,7 +339,8 @@ static inline const char *companion_remote_cli_help(const char *line)
 #endif
 	}
 	if (strcmp(line, "help tracking") == 0) {
-		return "tracking [on|off]\nget tracking.group\nget tracking.interval";
+		return "tracking [on|off]\ntracking join [<token>|y]\nget tracking.group\n"
+		       "get tracking.interval";
 	}
 	if (strcmp(line, "help geo") == 0) {
 		return "geo [on|off|save|log]\nget geo.center\nset geo.center [<lat>,<lon>]\n"
@@ -389,7 +390,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 		return "stats-packets\nstats-radio\nstats-core\nget dc.restarts";
 	}
 	if (strcmp(line, "help sys") == 0) {
-		return "ver\nboard\nuptime\ntz\nget/set meshtimesync\nreboot";
+		return "ver\nboard\nuptime\ntz\nget/set meshtimesync\nreboot\nshutdown y";
 	}
 	return nullptr;
 }
@@ -405,6 +406,11 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 	    strcmp(cmd, "geo save") == 0 || strcmp(cmd, "set geo.center") == 0 ||
 	    strcmp(cmd, "get geo.center") == 0 ||
 	    strncmp(cmd, "set geo.center ", 15) == 0) {
+		return true;
+	}
+	/* Tracking group join over the air: the slip, `y` to confirm, or the
+	 * bare form that re-emits the current group's slip. */
+	if (strcmp(cmd, "tracking join") == 0 || strncmp(cmd, "tracking join ", 14) == 0) {
 		return true;
 	}
 	/* Point saves over the air — only where the product asks for it
@@ -425,7 +431,7 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"get radio", "get freq", "get af", "get dutycycle", "get int.thresh", "get cad",
 		"get radio.rxgain", "get tx", "get rxdelay", "get agc.reset.interval",
 		"get path.hash.mode", "get txdelay", "get direct.txdelay", "get extra.sf",
-		"get radio.fem.rxgain", "reboot", "get name",
+		"get radio.fem.rxgain", "reboot", "shutdown y", "get name",
 		"get wifi.enabled", "get wifi.status", "get wifi.ip", "board", "ver",
 		"get role", "get public.key", "uptime", "tz",
 		"advert", "advert.zerohop", "findme", "sos",

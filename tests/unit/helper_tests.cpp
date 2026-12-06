@@ -414,6 +414,8 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(std::strstr(companion_remote_cli_help("help wifi"), "set wifi.enabled") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help power"), "set autoshutdown.emergency") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help power"), "get autoshutdown.emergency") != nullptr);
+	CHECK(std::strcmp(companion_remote_cli_help("help sys"),
+	                  "ver\nboard\nuptime\ntz\nget/set meshtimesync\nreboot\nshutdown y") == 0);
 	CHECK(std::strstr(companion_remote_cli_help("help extra"), "offgrid") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help wifi"), "wifi.ssid") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help stat"), "clear stats") == nullptr);
@@ -428,7 +430,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		"set pin 123456", "get pin", "set freq 869.525", "set radio 869.525,125,9,5",
 		"set tx 22", "set adc.multiplier 1.0", "autoshutdown on", "autoshutdown off",
 		"set autoshutdown.threshold 3000",
-		"shutdown", "shutdown y", "poweroff", "offgrid on", "offgrid off", "wp clear", "wp 1", "nav start", "nav stop",
+		"shutdown", "poweroff", "offgrid on", "offgrid off", "wp clear", "wp 1", "nav start", "nav stop",
 		"wp save", "wp save 2", "wp save 2 Base", "wp name 2 TEST", "wp name TEST",
 		"nav telemetry", "nav telemetry on", "nav telemetry off",
 		"get nav.telemetry.interval", "set nav.telemetry.interval 10",
@@ -448,6 +450,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		"set af 3", "get adc.multiplier", "autoshutdown", "get autoshutdown.threshold", "reboot",
 		"buzz", "leds", "bl", "bl on", "bl off", "gps", "tracking", "nav", "wp list",
 		"geo", "geo on", "geo off", "geo log", "geo save", "set geo.center", "bat", "get geo.center",
+		"tracking join", "tracking join y", "tracking join ZJ1abc", "shutdown y",
 		"set geo.center 43.241117,76.927301",
 	};
 	for (const char *command : remote_allowed) {
