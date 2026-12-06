@@ -121,6 +121,14 @@ repeater sends a local advert every 180 minutes (`advert.interval 180`, was off)
 (`flood.advert.interval 24`, was 47) and forwards floods up to 32 hops (`flood.max 32`, was 64). Settings
 already saved in `prefs.json` are not changed.
 
+## T-ECHO battery ADC as the author's
+
+The T-ECHO reads its battery as the author's firmware does again: ADC gain 1/6 and multiplier 7236 (2:1 divider,
+3.6 V range, +0.5 % for the nRF SAADC gain error) instead of our 3.0 V range and 6000, and the generic Li-ion curve
+(100 % at 4190 mV) instead of ours (100 % at 4100 mV). Uncalibrated readings move up by about 0.5 %, and a full
+charge (about 4.10–4.15 V) now shows about 93–97 % rather than 100 %. A T-ECHO calibrated with `set adc.multiplier` under the old settings reads about 5/6 of the real
+voltage after the update: reset it with `set adc.multiplier 0` and calibrate again.
+
 ## ThinkNode M6 shows the charge on USB
 
 With USB connected the M6 blinks the charge level on its red LED instead of the heartbeat, as the T1000-E and the

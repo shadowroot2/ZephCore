@@ -196,12 +196,11 @@
 	};
 
 	/* ---- Battery ADC ----
-	 * 150K+150K voltage divider (2:1) on AIN2 (P0.04).
-	 * Use the same 3.0 V ADC range as the T-Echo reference firmware:
-	 * ADC_REF_INTERNAL (0.6 V) × gain 1/5 × divider 2.0 = 6.0 V. */
+	 * 150K+150K voltage divider (2:1) on AIN2 (P0.04). Full-scale 7.2V
+	 * with ADC_REF_INTERNAL (0.6V) × gain 1/6 × divider 2.0. */
 	zephyr,user {
 		io-channels = <&adc 2>;
-		vbat-mv-multiplier = <6000>;
+		vbat-mv-multiplier = <7236>;  /* 2:1 divider, 3.6V ref; +0.5% for nRF SAADC gain error */
 	};
 
 	/* ---- E-Paper display (MIPI DBI SPI) ----
@@ -256,7 +255,7 @@
 	/* Battery voltage on P0.04 (AIN2) */
 	channel@2 {
 		reg = <2>;
-		zephyr,gain = "ADC_GAIN_1_5";
+		zephyr,gain = "ADC_GAIN_1_6";
 		zephyr,reference = "ADC_REF_INTERNAL";
 		zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 10)>;
 		zephyr,input-positive = <NRF_SAADC_AIN2>;
