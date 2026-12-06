@@ -208,7 +208,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 		);
 	REMOTE_HELP_STRING(alerts,
-		"get/set alerts.group\nbat.alert [on|off]\nbat.stats [on|off]\n"
+		"bat.alert [on|off]\nbat.stats [on|off]\nget/set alerts.group\n"
 		"get/set bat.alert.interval\nget/set bat.alert.threshold");
 #if REPEATER_HELP_HAS_GNSS
 	REMOTE_HELP_STRING(sensor,

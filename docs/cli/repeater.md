@@ -17,9 +17,9 @@ help
 │  ├─ get/set guest.password
 │  └─ setperm <permissions> <pubkey>
 ├─ alerts
-│  ├─ get/set alerts.group
 │  ├─ bat.alert [on|off]
 │  ├─ bat.stats [on|off]
+│  ├─ get/set alerts.group
 │  ├─ get/set bat.alert.interval
 │  └─ get/set bat.alert.threshold
 ├─ rf

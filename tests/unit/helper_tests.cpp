@@ -350,7 +350,7 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	                  "bat\nchargewait [on|off]\nget/set adc.multiplier\n"
 	                  "get/set autoshutdown [on|off|<mV>]\nget/set chargewait.threshold") == 0);
 	CHECK(std::strcmp(repeater_remote_cli_help("help alerts"),
-	                  "get/set alerts.group\nbat.alert [on|off]\nbat.stats [on|off]\n"
+	                  "bat.alert [on|off]\nbat.stats [on|off]\nget/set alerts.group\n"
 	                  "get/set bat.alert.interval\nget/set bat.alert.threshold") == 0);
 	CHECK(std::strstr(repeater_remote_cli_help("help power"), "chargewait") == nullptr);
 	CHECK(repeater_remote_cli_help("help batt") == nullptr);
