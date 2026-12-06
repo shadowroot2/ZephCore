@@ -133,6 +133,11 @@ On a companion with GPS, `tracking join` (with a slip, `y` to confirm, or bare t
 now runs from a contact with remote CLI permission too, and is listed in its remote `help tracking`.
 `shutdown y` also runs remotely on a companion now and closes its remote `help sys`.
 
+## Room server shows up as "ZephCore Room Server" on USB
+
+A room server presented itself over USB as "ZephCore Companion" (product ID 0x0006). It is now
+"ZephCore Room Server" with its own product ID, 0x0007.
+
 ## Raspberry Pi Pico W: power-off, auto-shutdown and chargewait
 
 The Pico W can now power off: `shutdown y` and auto-shutdown put the RP2040 into DORMANT with no wake source
