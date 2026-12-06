@@ -79,6 +79,9 @@
 			gpios = <&gpio1 7 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 			zephyr,code = <INPUT_KEY_ENTER>;
 			label = "User Button";
+			/* After Power OFF no button wakes the board: RESET or USB
+			 * powers it on, as on the T-ECHO. */
+			zephcore,no-wake-after-poweroff;
 		};
 
 		/* Page turn button (P1.10) — raw KEY_0, consumed by multi-tap below. */

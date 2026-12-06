@@ -133,6 +133,11 @@ On a companion with GPS, `tracking join` (with a slip, `y` to confirm, or bare t
 now runs from a contact with remote CLI permission too, and is listed in its remote `help tracking`.
 `shutdown y` also runs remotely on a companion now and closes its remote `help sys`.
 
+## ThinkNode M1 stays off after Power OFF
+
+After a power-off (`shutdown y`, auto-shutdown or the button) a button press no longer wakes the M1, as on the
+T-ECHO; RESET or plugging in USB powers it on.
+
 ## Shutdown screen on e-paper
 
 `shutdown y` (or `poweroff`) from any CLI — USB, the app, or LoRa on a repeater or room server — now leaves the
