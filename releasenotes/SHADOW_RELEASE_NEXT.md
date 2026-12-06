@@ -121,6 +121,13 @@ repeater sends a local advert every 180 minutes (`advert.interval 180`, was off)
 (`flood.advert.interval 24`, was 47) and forwards floods up to 32 hops (`flood.max 32`, was 64). Settings
 already saved in `prefs.json` are not changed.
 
+## ThinkNode M1 battery ADC as MeshCore
+
+The M1 reads its battery as MeshCore's ThinkNodeM1Board does: 3.0 V ADC range (gain 1/5) and the 2:1 divider,
+multiplier 6000, instead of the author's 3.6 V range and 7236. Uncalibrated readings move down by about 0.5 %
+(about 20 mV at 4.1 V). An M1 calibrated with `set adc.multiplier` under the old settings reads about 6/5 of the real
+voltage after the update: reset it with `set adc.multiplier 0` and calibrate again.
+
 ## T-ECHO battery: generic curve
 
 The T-ECHO now uses the generic Li-ion curve (100 % at 4190 mV), as the author's firmware does, instead of ours
