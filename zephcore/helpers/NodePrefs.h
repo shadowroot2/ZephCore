@@ -338,6 +338,9 @@ struct NodePrefs {
 	uint8_t chargewait_saved;
 	uint8_t chargewait_buzzer;
 	uint32_t chargewait_since;      // RTC seconds when the wait began, 0 = unknown
+	/* `autoshutdown.threshold`: the cutoff `autoshutdown on` applies; equals
+	 * auto_shutdown_mv while it is on (2800–4200). */
+	uint16_t auto_shutdown_threshold_mv;
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* Quick replies for the message feed: short canned phrases sent
@@ -423,7 +426,7 @@ static inline uint8_t saneEnum(uint8_t v, uint8_t max) { return (v <= max) ? v :
 #define AUTO_SHUTDOWN_OLD_DEFAULT_MV 3300
 /* On for the companion; the server roles (repeater, room server) start with
  * the board's server default, 0 (off) unless its board.conf sets one, and the
- * owner changes it with `autoshutdown <mV>`. */
+ * owner changes it with `autoshutdown on|off` and `autoshutdown.threshold`. */
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && defined(CONFIG_ZEPHCORE_ROLE_COMPANION)
 #define AUTO_SHUTDOWN_DEFAULT_MV CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
 #elif defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
@@ -432,11 +435,22 @@ static inline uint8_t saneEnum(uint8_t v, uint8_t max) { return (v <= max) ? v :
 #else
 #define AUTO_SHUTDOWN_DEFAULT_MV 0
 #endif
-/* What `autoshutdown on` selects; 2800 mV on the server roles. */
+/* The default `autoshutdown.threshold`; 2800 mV on the server roles. */
 #define AUTO_SHUTDOWN_ON_MV (AUTO_SHUTDOWN_DEFAULT_MV > 0 ? AUTO_SHUTDOWN_DEFAULT_MV : 2800)
 #define AUTO_SHUTDOWN_MIN_MV 2800
 /* `chargewait.threshold` until one is set; same range as autoshutdown. */
 #define CHARGE_WAIT_DEFAULT_MV 3400
+/* The threshold follows the cutoff while auto-shutdown is on, and is kept
+ * in range while it is off (a file from before the threshold existed). */
+static inline void auto_shutdown_sync_threshold(NodePrefs *p) {
+	if (p->auto_shutdown_mv != 0) {
+		p->auto_shutdown_threshold_mv = p->auto_shutdown_mv;
+	} else if (p->auto_shutdown_threshold_mv < AUTO_SHUTDOWN_MIN_MV ||
+		   p->auto_shutdown_threshold_mv > 4200) {
+		p->auto_shutdown_threshold_mv = AUTO_SHUTDOWN_ON_MV;
+	}
+}
+
 static inline void auto_shutdown_upgrade(NodePrefs *p) {
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 	if (!p->auto_shutdown_set && p->auto_shutdown_mv == AUTO_SHUTDOWN_OLD_DEFAULT_MV) {
@@ -444,6 +458,7 @@ static inline void auto_shutdown_upgrade(NodePrefs *p) {
 	}
 #endif
 	p->auto_shutdown_set = 1;
+	auto_shutdown_sync_threshold(p);
 }
 
 /* `powersaving` gates ESP32 light sleep (helpers/pm_esp32_wake.c).  On a
@@ -649,6 +664,7 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	    (p->auto_shutdown_mv < AUTO_SHUTDOWN_MIN_MV || p->auto_shutdown_mv > 4200)) {
 		p->auto_shutdown_mv = AUTO_SHUTDOWN_DEFAULT_MV;
 	}
+	auto_shutdown_sync_threshold(p);
 }
 
 static inline void initNodePrefs(NodePrefs* prefs) {
@@ -784,6 +800,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 #endif
 	/* 0 means disabled and is a legal stored value. */
 	prefs->auto_shutdown_mv = AUTO_SHUTDOWN_DEFAULT_MV;
+	prefs->auto_shutdown_threshold_mv = AUTO_SHUTDOWN_ON_MV;
 #if AUTO_SHUTDOWN_DEFAULT_MV > 0
 	prefs->auto_shutdown_set = 1;
 #endif

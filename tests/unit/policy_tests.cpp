@@ -1,4 +1,5 @@
 #include "test.h"
+#include <cstring>
 #include <RoutingPolicy.h>
 #include <OffgridPolicy.h>
 #include <ChargeWaitPolicy.h>
@@ -187,4 +188,17 @@ TEST(charge_wait_idle, "UNIT-POLICY-008", "Charge wait idle time is known only w
     CHECK(chargeWaitIdleSecs(1000, 1000) == 0);
     CHECK(chargeWaitIdleSecs(0, 4600) == 0);      // no start time
     CHECK(chargeWaitIdleSecs(5000, 4600) == 0);   // clock reads before the start
+}
+TEST(charge_wait_status, "UNIT-POLICY-009", "Charge wait state text for chargewait and bat") {
+    NodePrefs p; initNodePrefs(&p);
+    char out[48];
+    p.chargewait_mv = 3400;
+    chargeWaitStatus(out, sizeof(out), p, 25);
+    CHECK(std::strcmp(out, "off (3400 mV)") == 0);
+    p.chargewait_on = 1;
+    chargeWaitStatus(out, sizeof(out), p, 25);
+    CHECK(std::strcmp(out, "on, 3400 mV") == 0);
+    p.chargewait_active = 1;
+    chargeWaitStatus(out, sizeof(out), p, 25);
+    CHECK(std::strcmp(out, "on, 3400 mV, waiting until 25%") == 0);
 }

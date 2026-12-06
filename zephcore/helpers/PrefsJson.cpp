@@ -86,6 +86,7 @@ protected:
 		 * just the companion. */
 		def("auto_off_mv", _p->auto_shutdown_mv);
 		def("aoff_set", _p->auto_shutdown_set);
+		def("aoff_thr", _p->auto_shutdown_threshold_mv);
 	}
 
 public:

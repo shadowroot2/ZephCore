@@ -835,7 +835,8 @@ server loop drops the GPS button/switch actions; the button UI asks
 
 **Low-battery policy** (`app/PowerPolicy.cpp`, companion and the server roles,
 UI or headless): the v-contact alert above (companion only) and auto-shutdown
-(`autoshutdown [on|off|<mV>]`, 0 = off; companion default
+(`autoshutdown [on|off]` at `autoshutdown.threshold`, kept in
+`auto_shutdown_threshold_mv`; `auto_shutdown_mv` is the live cutoff, 0 = off; companion default
 `CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS`, **3200 mV on nRF52**, 0 elsewhere
 because ESP32 cannot tell USB power from battery; the server roles start with 0
 and, when it fires, post a notice in `alerts.group` and power off once it is
@@ -932,7 +933,7 @@ Config: `set name/freq/radio/tx/flood.max/password/...`, corresponding getters
 System (power): `poweroff`/`shutdown`, `get pwrmgt.support/source/bootreason/bootmv`
 GPS: `gps`, `gps on/off/sync/setloc/advert`, `gps fix/once/period/fix_stats/diag` (upstream's 1.18 GPS CLI, helpers/gps_cli_text.cpp), `gps guard [on|off|accept]`, `gps fence`, `gps ref` (`CONFIG_ZEPHCORE_GPS_GUARD` builds), `get gps`, `set gps duty <sec>`, `get|set advert.loc`
 Sensors: `sensor get/set/list` (upstream's `SensorManager` settings: `gps`)
-Companion extras: `autoshutdown [on|off|<mV>]`, `get|set v.contact`, `get|set v.batteryalert`, `help`
+Companion extras: `autoshutdown [on|off]`, `get|set autoshutdown.threshold`, `get|set v.contact`, `get|set v.batteryalert`, `help`
 Stats: `stats-core/stats-radio/stats-packets`, `clear stats`
 Time: `clock`, `clock sync`, `time <epoch>`, `set meshtimesync on/off`
 

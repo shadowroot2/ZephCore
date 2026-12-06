@@ -97,8 +97,9 @@ help
 ├─ bat
 │  ├─ bat
 │  ├─ chargewait [on|off] (repeater, при проверке батареи)
-│  ├─ autoshutdown [on|off|<mV>] (при проверке батареи)
+│  ├─ autoshutdown [on|off] (при проверке батареи)
 │  ├─ get/set adc.multiplier (при battery ADC)
+│  ├─ get/set autoshutdown.threshold (при проверке батареи)
 │  └─ get/set chargewait.threshold (repeater, при проверке батареи)
 ├─ sensor (при GNSS)
 │  ├─ sensor get <key>
@@ -162,7 +163,7 @@ help
 
 - `ver` — выводит версию прошивки.
 - `board` — выводит модель платы.
-- `battery (mV, %, uptime, alert settings)` — выводит напряжение, процент заряда, uptime и настройки уведомлений; вводить battery.
+- `battery (mV, %, uptime, alert settings)` — выводит напряжение, процент заряда, uptime и настройки уведомлений; на репитере с `chargewait` в конце ещё состояние режима ожидания заряда (`chargewait: on, 3400 mV, waiting until 25%`); вводить battery.
 - `uptime` — выводит время работы после загрузки.
 - `advert` — отправляет объявление узла с распространением по сети.
 - `advert.zerohop` — отправляет объявление только ближайшим узлам, без ретрансляции.

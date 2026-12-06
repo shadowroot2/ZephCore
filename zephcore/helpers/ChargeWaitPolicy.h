@@ -12,6 +12,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include "NodePrefs.h"
 
@@ -102,6 +103,20 @@ inline bool chargeWaitParksCommand(const char *line)
 inline uint32_t chargeWaitIdleSecs(uint32_t since, uint32_t now)
 {
 	return (since != 0 && now >= since) ? now - since : 0;
+}
+
+/* The state for `chargewait` and `bat`: "off (3400 mV)", "on, 3400 mV" or
+ * "on, 3400 mV, waiting until 25%"; `resume_pct` from chargeWaitResumePct(). */
+inline void chargeWaitStatus(char *out, size_t len, const NodePrefs &p, uint8_t resume_pct)
+{
+	if (!p.chargewait_on) {
+		snprintf(out, len, "off (%u mV)", (unsigned)p.chargewait_mv);
+	} else if (p.chargewait_active) {
+		snprintf(out, len, "on, %u mV, waiting until %u%%", (unsigned)p.chargewait_mv,
+			 (unsigned)resume_pct);
+	} else {
+		snprintf(out, len, "on, %u mV", (unsigned)p.chargewait_mv);
+	}
 }
 
 /* The charge (%) at which the wait ends, given the threshold's charge. */

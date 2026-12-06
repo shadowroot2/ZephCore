@@ -7,6 +7,7 @@
 #include <Serial.h>
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/TxtDataHelpers.h>
+#include <helpers/battery_curve.h>  // ZEPHCORE: `bat` chargewait state
 #include <helpers/RepeaterCLIHelp.h>
 #include <helpers/MeshcoreJson.h>
 #include <adapters/radio/LoRaRadio.h>
@@ -1536,7 +1537,18 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
     return;
   }
 
-  if (_battery.handleCommand(command, reply, _board)) return;
+  if (_battery.handleCommand(command, reply, _board)) {
+#if ZC_HAS_CHARGE_WAIT
+    if (strcmp(command, "bat") == 0) {  // ZEPHCORE: `bat` also shows the wait for charge
+      char state[48];
+      mesh::chargeWaitStatus(state, sizeof(state), _prefs, mesh::chargeWaitResumePct(
+          battery_curve_lookup(&battery_curve_default, _prefs.chargewait_mv)));
+      const size_t used = strlen(reply);
+      snprintf(reply + used, CLI_REMOTE_REPLY_SIZE - 3 - used, "; chargewait: %s", state);
+    }
+#endif
+    return;
+  }
   if (server_power_command(command, reply,
                            sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE)) return;  // ZEPHCORE: autoshutdown, chargewait
 

@@ -347,8 +347,8 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(std::strstr(repeater_remote_cli_help("help"), "batt") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help power"), "bat.alert.threshold") == nullptr);
 	CHECK(std::strcmp(repeater_remote_cli_help("help bat"),
-	                  "bat\nchargewait [on|off]\nautoshutdown [on|off|<mV>]\n"
-	                  "get/set adc.multiplier\nget/set chargewait.threshold") == 0);
+	                  "bat\nchargewait [on|off]\nautoshutdown [on|off]\nget/set adc.multiplier\n"
+	                  "get/set autoshutdown.threshold\nget/set chargewait.threshold") == 0);
 	CHECK(std::strcmp(repeater_remote_cli_help("help alerts"),
 	                  "bat.alert [on|off]\nbat.stats [on|off]\nget/set alerts.group\n"
 	                  "get/set bat.alert.interval\nget/set bat.alert.threshold") == 0);
@@ -426,7 +426,8 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	const char *local_only[] = {
 		"get wifi.pwd", "set wifi.pwd secret", "set wifi.ssid network", "set wifi.clear",
 		"set pin 123456", "get pin", "set freq 869.525", "set radio 869.525,125,9,5",
-		"set tx 22", "set adc.multiplier 1.0", "autoshutdown 3200", "autoshutdown off",
+		"set tx 22", "set adc.multiplier 1.0", "autoshutdown on", "autoshutdown off",
+		"set autoshutdown.threshold 3000",
 		"shutdown", "shutdown y", "poweroff", "offgrid on", "offgrid off", "wp clear", "wp 1", "nav start", "nav stop",
 		"wp save", "wp save 2", "wp save 2 Base", "wp name 2 TEST", "wp name TEST",
 		"nav telemetry", "nav telemetry on", "nav telemetry off",
@@ -444,7 +445,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	}
 	const char *remote_allowed[] = {
 		"get wifi.enabled", "get autoshutdown.emergency", "get freq", "get radio", "get tx",
-		"set af 3", "get adc.multiplier", "autoshutdown", "reboot",
+		"set af 3", "get adc.multiplier", "autoshutdown", "get autoshutdown.threshold", "reboot",
 		"buzz", "leds", "bl", "bl on", "bl off", "gps", "tracking", "nav", "wp list",
 		"geo", "geo on", "geo off", "geo log", "geo save", "set geo.center", "bat", "get geo.center",
 		"set geo.center 43.241117,76.927301",

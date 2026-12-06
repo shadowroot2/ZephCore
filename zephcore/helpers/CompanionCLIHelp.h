@@ -280,8 +280,9 @@ static inline const char *companion_app_cli_help(const char *line)
 		       "get/set leds.radio";
 	}
 	if (strcmp(line, "help power") == 0) {
-		return "bat\nautoshutdown [on|off|<mV>]\nget/set adc.multiplier\n"
-		       "get/set autoshutdown.emergency\nget/set v.batteryalert";
+		return "bat\nautoshutdown [on|off]\nget/set adc.multiplier\n"
+		       "get/set autoshutdown.emergency\nget/set autoshutdown.threshold\n"
+		       "get/set v.batteryalert";
 	}
 	return nullptr;
 }
@@ -382,7 +383,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 	}
 	if (strcmp(line, "help power") == 0) {
 		return "bat\nautoshutdown\nget adc.multiplier\n"
-		       "get autoshutdown.emergency";
+		       "get autoshutdown.emergency\nget autoshutdown.threshold";
 	}
 	if (strcmp(line, "help stat") == 0) {
 		return "stats-packets\nstats-radio\nstats-core\nget dc.restarts";
@@ -454,7 +455,7 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 #endif
 		"get fall.sens",
 		"get leds.hb", "get leds.radio", "get adc.multiplier",
-		"autoshutdown", "get autoshutdown.emergency", "bat",
+		"autoshutdown", "get autoshutdown.emergency", "get autoshutdown.threshold", "bat",
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 		"get bl.timeout",
 #endif

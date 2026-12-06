@@ -60,7 +60,8 @@ through the upgrade. Fall exists on the T1000-E and ThinkNode M3 only.
 ## Repeater auto-shutdown: off by default, with a notice
 
 On repeaters and room servers `autoshutdown` now starts off (it was 3200 mV on nRF52); turn it
-on with `autoshutdown on` (2800 mV there) or `autoshutdown <mV>`; `off` turns it off. When it fires, the node posts `Отключение!` with the charge,
+on with `autoshutdown on`, set the cutoff with `set autoshutdown.threshold <mV>` (2800 mV there by default);
+`autoshutdown off` turns it off. When it fires, the node posts `Отключение!` with the charge,
 voltage, temperature and uptime to `alerts.group`, like the companion's notice without a
 position, and powers off as soon as it is on the air. A node that saved its choice keeps it.
 
@@ -153,12 +154,14 @@ goes back to what it was before. The repeater announces both in `alerts.group`: 
 `Заряд восстановлен!` on exit, with the charge, voltage, temperature, uptime, on exit also `💤` how long the wait
 lasted, and what is on or off after the change, one line each (`🗣️` repeat, `💡` LEDs, `🛰️` GPS where fitted, `ON` or `OFF`). Until then these settings cannot be changed: the commands reply
 `Error: chargewait active` and the buttons are ignored; `chargewait off` ends the wait at once; bare `chargewait` shows the state. A reboot in
-the middle keeps the wait and still restores the settings afterwards.
+the middle keeps the wait and still restores the settings afterwards. `bat` ends with the state of the wait
+(`chargewait: on, 3400 mV, waiting until 25%`).
 The commands are in the USB help and in `help bat` over LoRa; the battery alerts moved from `help bat` to the
 new `help alerts` group (after `access` in `help`), `messages.group` is now `alerts.group`, and
 `get/set battery.stats` is now the command `bat.stats [on|off]` (in `help alerts`), `get/set battery.alert` the
-command `bat.alert [on|off]`, `battery.alert.interval` / `.threshold` are now `bat.alert.interval` / `.threshold`, and `get/set autoshutdown` is now the command `autoshutdown [on|off|<mV>]` on every role, companion
-included, listed in `help bat` after `chargewait`; they exist where `autoshutdown` does (nRF52 by
+command `bat.alert [on|off]`, `battery.alert.interval` / `.threshold` are now `bat.alert.interval` / `.threshold`, and `get/set autoshutdown` is now the command `autoshutdown [on|off]` on every role, companion
+included, with the cutoff in the new `get/set autoshutdown.threshold` (2800–4200 mV; a node saved with
+auto-shutdown on keeps its cutoff), both in `help bat` after `chargewait`; they exist where `autoshutdown` does (nRF52 by
 default).
 
 ## Remote CLI of repeaters and room servers
