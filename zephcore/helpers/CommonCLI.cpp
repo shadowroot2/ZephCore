@@ -453,6 +453,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		/* Upstream calls powerOff() inline; deferred like reboot, so the reply
 		 * and its delivery-ack leave first. */
 		strcpy(reply, "OK - powering off");
+		ui_show_cli_shutdown();  /* "Battery 3.9v" / "Remote Shut Down" + uptime */
 		scheduleReboot(REBOOT_POWEROFF);
 	} else if (memcmp(command, "reboot", 6) == 0) {
 		strcpy(reply, "OK - rebooting");

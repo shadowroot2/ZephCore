@@ -845,7 +845,7 @@ void JoystickUITask::renderLockOverlay()
 /* ===== loop() ===== */
 void JoystickUITask::loop()
 {
-	if (!_initialized) return;
+	if (!_initialized || ui_power_off_screen_shown()) return;
 
 	uint32_t now = k_uptime_get_32();
 

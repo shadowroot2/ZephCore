@@ -1135,29 +1135,40 @@ void ui_before_power_off(void)
 __attribute__((weak)) bool ui_shutdown_in_progress(void) { return false; }
 __attribute__((weak)) bool ui_request_manual_shutdown(void) { return false; }
 
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
-void ui_show_low_battery(bool hold)
+/* Set once a power-off screen is up: the UI must not draw over it. */
+static atomic_t s_power_off_screen;
+
+bool ui_power_off_screen_shown(void)
 {
+	return atomic_get(&s_power_off_screen) != 0;
+}
+
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+/* "<title> 3.2v" / <line2>, uptime at the bottom centre. */
+static void show_power_off_screen(const char *title, const char *line2, bool hold)
+{
+	atomic_set(&s_power_off_screen, 1);
 	/* Wake the panel (OLED may be blanked by auto-off; EPD is always
 	 * visible). Centre two lines; the message persists on e-paper after
 	 * power is cut, so e-paper needs no hold delay. */
 	mc_display_on();
 	mc_display_clear();
 
-	char l1[24] = "Low Battery";
-	const char *l2 = "Shutting Down";
+	char l1[24];
+	const char *l2 = line2;
 	uint16_t w  = mc_display_width();
 	uint8_t  fw = mc_display_font_width();
 	uint8_t  fh = mc_display_font_height();
 	uint16_t mv = s_batt_provider ? s_batt_provider() : 0;
 
-	/* "Low Battery 3.2v" when it fits the panel width. */
+	/* "<title> 3.2v" when it fits the panel width. */
+	snprintf(l1, sizeof(l1), "%s", title);
 	if (mv != 0) {
 		unsigned dv = ((unsigned)mv + 50U) / 100U;
 
-		snprintf(l1, sizeof(l1), "Low Battery %u.%uv", dv / 10U, dv % 10U);
+		snprintf(l1, sizeof(l1), "%s %u.%uv", title, dv / 10U, dv % 10U);
 		if (fw && w && (int)strlen(l1) * fw > (int)w) {
-			l1[11] = '\0';
+			snprintf(l1, sizeof(l1), "%s", title);
 		}
 	}
 	int x1 = (fw && w) ? ((int)w - (int)strlen(l1) * fw) / 2 : 0;
@@ -1204,10 +1215,27 @@ void ui_show_low_battery(bool hold)
 		k_sleep(K_MSEC(3000));
 	}
 }
+
+void ui_show_low_battery(bool hold)
+{
+	show_power_off_screen("Low Battery", "Shutting Down", hold);
+}
+
+/* E-paper only: it keeps the frame after power-off; an OLED goes dark. */
+void ui_show_cli_shutdown(void)
+{
+	if (mc_display_is_epd()) {
+		show_power_off_screen("Battery", "Remote Shut Down", false);
+	}
+}
 #else
 void ui_show_low_battery(bool hold)
 {
 	ARG_UNUSED(hold);
+}
+
+void ui_show_cli_shutdown(void)
+{
 }
 #endif
 

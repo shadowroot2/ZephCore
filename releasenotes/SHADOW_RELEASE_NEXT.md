@@ -127,6 +127,12 @@ The auto-shutdown screen shows the battery voltage in its title (`Low Battery 3.
 centre (`Uptime 6d 04h 10m`). On e-paper
 (ThinkNode M1, T-ECHO) it stays on the screen after the power-off, so you can see how long the node ran.
 
+## Shutdown screen on e-paper
+
+`shutdown y` (or `poweroff`) from any CLI — USB, the app, or LoRa on a repeater or room server — now leaves the
+same kind of screen on an e-paper display: `Battery 3.9v` / `Remote Shut Down` and the uptime at the bottom. It
+stays visible after the power-off.
+
 ## ThinkNode M1 battery ADC as MeshCore
 
 The M1 reads its battery as MeshCore's ThinkNodeM1Board does: 3.0 V ADC range (gain 1/5) and the 2:1 divider,

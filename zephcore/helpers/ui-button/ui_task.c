@@ -527,7 +527,7 @@ static void render_work_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
 
-	if (!ui_initialized || ui_shutdown_in_progress()) {
+	if (!ui_initialized || ui_shutdown_in_progress() || ui_power_off_screen_shown()) {
 		return;
 	}
 

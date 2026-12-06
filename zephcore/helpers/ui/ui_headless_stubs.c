@@ -204,6 +204,8 @@ WEAK void ui_set_power_source_provider(bool (*provider)(void))
 }
 
 WEAK void ui_show_low_battery(bool hold) { ARG_UNUSED(hold); }
+WEAK void ui_show_cli_shutdown(void) { }
+WEAK bool ui_power_off_screen_shown(void) { return false; }
 
 WEAK void ui_refresh_battery(void) { }
 WEAK void ui_invalidate_battery_cache(void) { }

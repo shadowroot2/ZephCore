@@ -315,6 +315,13 @@ void ui_refresh_battery(void);
  */
 void ui_show_low_battery(bool hold);
 
+/** The same screen for a `shutdown y` / `poweroff` from any CLI (USB, app,
+ *  remote): "Battery 3.9v" / "Remote Shut Down" and the uptime. E-paper only. */
+void ui_show_cli_shutdown(void);
+
+/** A power-off screen is up: the UI must not draw over it. */
+bool ui_power_off_screen_shown(void);
+
 bool ui_shutdown_in_progress(void);
 
 /**
