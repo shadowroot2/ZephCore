@@ -328,7 +328,7 @@ struct NodePrefs {
 	uint32_t geo_out_sec;
 	uint16_t geo_stat_in;
 	uint16_t geo_stat_out;
-	/* `set chargewait` on the repeaters (helpers/ChargeWaitPolicy.h): below
+	/* `chargewait on` on the repeaters (helpers/ChargeWaitPolicy.h): below
 	 * chargewait_mv the node parks forwarding, GPS, LEDs and the buzzer
 	 * until the cell recovers. chargewait_saved / chargewait_buzzer hold what
 	 * was on before, so a reboot in the middle still restores it. */
@@ -337,6 +337,7 @@ struct NodePrefs {
 	uint8_t chargewait_active;
 	uint8_t chargewait_saved;
 	uint8_t chargewait_buzzer;
+	uint32_t chargewait_since;      // RTC seconds when the wait began, 0 = unknown
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* Quick replies for the message feed: short canned phrases sent
@@ -434,7 +435,7 @@ static inline uint8_t saneEnum(uint8_t v, uint8_t max) { return (v <= max) ? v :
 /* What `set autoshutdown on` selects; 2800 mV on the server roles. */
 #define AUTO_SHUTDOWN_ON_MV (AUTO_SHUTDOWN_DEFAULT_MV > 0 ? AUTO_SHUTDOWN_DEFAULT_MV : 2800)
 #define AUTO_SHUTDOWN_MIN_MV 2800
-/* `set chargewait` threshold until one is set; same range as autoshutdown. */
+/* `chargewait.threshold` until one is set; same range as autoshutdown. */
 #define CHARGE_WAIT_DEFAULT_MV 3400
 static inline void auto_shutdown_upgrade(NodePrefs *p) {
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0

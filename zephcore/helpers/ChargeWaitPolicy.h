@@ -1,6 +1,6 @@
 /*
  * SPDX-License-Identifier: MIT
- * ZephCore ChargeWaitPolicy - repeater "wait for charge" (`set chargewait`)
+ * ZephCore ChargeWaitPolicy - repeater "wait for charge" (`chargewait on`)
  *
  * Below the threshold a repeater stops forwarding, turns the GPS, LEDs and
  * buzzer off and turns mesh time sync on; once the cell is
@@ -37,10 +37,12 @@ enum : uint8_t {
 	CHARGE_WAIT_SAVED_MTS    = 1 << 3,
 };
 
-/* Start the wait: remember the settings and park them. No-op while waiting. */
-inline void chargeWaitEnter(NodePrefs &p, uint8_t buzzer_mode)
+/* Start the wait at RTC time `now`: remember the settings and park them.
+ * No-op while waiting. */
+inline void chargeWaitEnter(NodePrefs &p, uint8_t buzzer_mode, uint32_t now)
 {
 	if (p.chargewait_active) return;
+	p.chargewait_since = now;
 	uint8_t saved = 0;
 	if (!p.disable_fwd) saved |= CHARGE_WAIT_SAVED_REPEAT;
 	if (p.gps_enabled) saved |= CHARGE_WAIT_SAVED_GPS;
@@ -67,6 +69,7 @@ inline uint8_t chargeWaitExit(NodePrefs &p, uint8_t buzzer_mode)
 	p.meshtimesync = (saved & CHARGE_WAIT_SAVED_MTS) ? 1 : 0;
 	p.chargewait_active = 0;
 	p.chargewait_saved = 0;
+	p.chargewait_since = 0;
 	return p.chargewait_buzzer;
 }
 
@@ -92,6 +95,13 @@ inline bool chargeWaitParksCommand(const char *line)
 		if (*rest == '\0') return true;
 	}
 	return false;
+}
+
+/* Seconds the wait lasted, 0 when unknown: no start time, or a clock that
+ * reads before it (it was not set when the wait began). */
+inline uint32_t chargeWaitIdleSecs(uint32_t since, uint32_t now)
+{
+	return (since != 0 && now >= since) ? now - since : 0;
 }
 
 /* The charge (%) at which the wait ends, given the threshold's charge. */

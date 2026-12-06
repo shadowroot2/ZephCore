@@ -232,8 +232,8 @@ static bool cw_arg_is(const char *arg, const char *word)
 }
 #endif
 
-/* `get|set chargewait [on|off]`, `get|set chargewait.mv <mV>`; while the
- * wait is on, refuses the settings it parks. */
+/* `chargewait [on|off]`, `get|set chargewait.threshold <mV>`; while the wait is on,
+ * refuses the settings it parks. */
 bool PowerPolicy::handleChargeWaitCommand(const char *line, char *reply, size_t cap)
 {
 #if ZC_HAS_CHARGE_WAIT
@@ -241,7 +241,7 @@ bool PowerPolicy::handleChargeWaitCommand(const char *line, char *reply, size_t 
 		snprintf(reply, cap, "Error: chargewait active");
 		return true;
 	}
-	if (strcmp(line, "get chargewait") == 0) {
+	if (cw_arg_is(line, "chargewait")) {
 		if (!_prefs->chargewait_on) {
 			snprintf(reply, cap, "chargewait: off (%u mV)", _prefs->chargewait_mv);
 		} else if (_prefs->chargewait_active) {
@@ -254,12 +254,12 @@ bool PowerPolicy::handleChargeWaitCommand(const char *line, char *reply, size_t 
 		}
 		return true;
 	}
-	if (strcmp(line, "get chargewait.mv") == 0) {
-		snprintf(reply, cap, "chargewait.mv: %u mV", _prefs->chargewait_mv);
+	if (strcmp(line, "get chargewait.threshold") == 0) {
+		snprintf(reply, cap, "chargewait.threshold: %u mV", _prefs->chargewait_mv);
 		return true;
 	}
-	if (strncmp(line, "set chargewait ", 15) == 0) {
-		const char *arg = line + 15;
+	if (strncmp(line, "chargewait ", 11) == 0) {
+		const char *arg = line + 11;
 		bool on;
 
 		if (cw_arg_is(arg, "on")) {
@@ -281,8 +281,8 @@ bool PowerPolicy::handleChargeWaitCommand(const char *line, char *reply, size_t 
 		snprintf(reply, cap, "OK - chargewait %s", on ? "on" : "off");
 		return true;
 	}
-	if (strncmp(line, "set chargewait.mv ", 18) == 0) {
-		const char *arg = line + 18;
+	if (strncmp(line, "set chargewait.threshold ", 25) == 0) {
+		const char *arg = line + 25;
 		char *end = NULL;
 		long v = strtol(arg, &end, 10);
 
@@ -296,7 +296,7 @@ bool PowerPolicy::handleChargeWaitCommand(const char *line, char *reply, size_t 
 		if (_hooks.prefs_dirty) {
 			_hooks.prefs_dirty();
 		}
-		snprintf(reply, cap, "OK - chargewait.mv %ld mV", v);
+		snprintf(reply, cap, "OK - chargewait.threshold %ld mV", v);
 		return true;
 	}
 #else

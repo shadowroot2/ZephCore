@@ -24,29 +24,28 @@ help
 │  ├─ get/set af
 │  ├─ get/set path.hash.mode
 │  ├─ get/set dutycycle
+│  ├─ tempradio <freq> <bw> <sf> <cr> <minutes>
+│  └─ help rf.adv
+├─ rf.adv (из последней строки help rf, в списке групп нет)
+│  ├─ get/set extra.sf (LR2021)
 │  ├─ get/set int.thresh
 │  ├─ get/set radio.rxgain (кроме SX127x)
-│  ├─ get/set extra.sf (LR2021)
 │  ├─ get/set radio.fem.rxgain (при lna-bypass-gpios)
-│  ├─ get/set rxduty (кроме SX127x)
-│  └─ tempradio <freq> <bw> <sf> <cr> <minutes>
+│  └─ get/set rxduty (кроме SX127x)
 ├─ region
 │  ├─ region
 │  ├─ region [def|get|put|remove|list|load|save]
 │  └─ region [allowf|denyf|home|default]
-├─ cad (кроме SX127x)
-│  ├─ get cad
-│  ├─ get cad.stats
-│  ├─ get txdelay
-│  ├─ set cad.reset
-│  ├─ get cad.auto
-│  ├─ get cad.offset
-│  ├─ get probe.interval
-│  ├─ get cad.busycap
-│  └─ set cad.auto|offset|busycap|probe.interval
-├─ lbt
-│  ├─ get lbt.stats
-│  └─ get/set cad.ceiling
+├─ cad
+│  ├─ get cad (кроме SX127x)
+│  ├─ get cad.stats (кроме SX127x)
+│  ├─ get txdelay (кроме SX127x)
+│  ├─ set cad.reset (кроме SX127x)
+│  ├─ get/set cad.auto (кроме SX127x)
+│  ├─ get/set cad.busycap (кроме SX127x)
+│  ├─ get/set cad.ceiling
+│  ├─ get/set cad.offset (кроме SX127x)
+│  └─ get/set probe.interval (кроме SX127x)
 ├─ mesh
 │  ├─ advert
 │  ├─ advert.zerohop
@@ -88,16 +87,18 @@ help
 │  ├─ get pwrmgt.support
 │  ├─ get pwrmgt.source (при поддержке)
 │  ├─ get pwrmgt.bootreason
-│  ├─ get pwrmgt.bootmv (при поддержке)
-│  ├─ get/set chargewait [on|off] (repeater, при проверке батареи)
-│  └─ get/set chargewait.mv (repeater, при проверке батареи)
+│  └─ get pwrmgt.bootmv (при поддержке)
 ├─ bat
 │  ├─ bat
+│  ├─ chargewait [on|off] (repeater, при проверке батареи)
 │  ├─ get/set adc.multiplier (при battery ADC)
+│  ├─ get/set battery.stats
+│  ├─ get/set chargewait.threshold (repeater, при проверке батареи)
+│  └─ help alerts
+├─ alerts (из последней строки help bat, в списке групп нет)
 │  ├─ get/set battery.alert
 │  ├─ get/set battery.alert.interval
 │  ├─ get/set battery.alert.threshold
-│  ├─ get/set battery.stats
 │  └─ get/set messages.group
 ├─ sensor (при GNSS)
 │  ├─ sensor get <key>
@@ -126,6 +127,7 @@ help
 │  ├─ stats-core
 │  ├─ stats-charge
 │  ├─ clear stats
+│  ├─ get lbt.stats
 │  ├─ get pm (при ESP32 light sleep)
 │  ├─ get mem [<n>]
 │  ├─ get pwr [<n>]
@@ -255,8 +257,8 @@ help
 - `start dfu` — переводит устройство в режим обновления загрузчика (DFU); способ подключения зависит от платы.
 - `reboot` — перезагружает устройство.
 - `get/set cad.ceiling` — через сколько секунд пакет, задержанный занятым каналом, уходит всё равно: 5..59, по умолчанию 15.
-- `get/set chargewait [on|off]` — режим ожидания заряда (по умолчанию off). Когда батарея три замера подряд (раз в 30 с) ниже `chargewait.mv` и узел не на внешнем питании, репитер выключает ретрансляцию (`repeat off`), GPS (при наличии), светодиоды (зарядная индикация при USB остаётся) и buzzer (при наличии) и включает `meshtimesync`. Когда заряд три замера подряд на 5 % выше заряда порога, всё возвращается как было до входа в режим. `get` показывает порог и, если режим идёт, при каком заряде он закончится. Пока режим идёт, эти пять настроек менять нельзя: `set repeat`, `set leds`, `leds on|off`, `gps on|off|once`, `gps period <t>` и `set meshtimesync` отвечают `Error: chargewait active`, кнопки и переключатель GPS и светодиодов игнорируются. `set chargewait off` во время режима сразу всё возвращает. Есть там же, где `autoshutdown` (по умолчанию на nRF52).
-- `get/set chargewait.mv <mV>` — порог режима ожидания заряда: 2800..4200 мВ, по умолчанию 3400.
+- `chargewait [on|off]` — режим ожидания заряда (по умолчанию off); без аргумента показывает состояние. Когда батарея три замера подряд (раз в 30 с) ниже `chargewait.threshold` и узел не на внешнем питании, репитер выключает ретрансляцию (`repeat off`), GPS (при наличии), светодиоды (зарядная индикация при USB остаётся) и buzzer (при наличии) и включает `meshtimesync`. Когда заряд три замера подряд на 5 % выше заряда порога, всё возвращается как было до входа в режим. `chargewait` без аргумента показывает порог и, если режим идёт, при каком заряде он закончится. Пока режим идёт, эти пять настроек менять нельзя: `set repeat`, `set leds`, `leds on|off`, `gps on|off|once`, `gps period <t>` и `set meshtimesync` отвечают `Error: chargewait active`, кнопки и переключатель GPS и светодиодов игнорируются. `chargewait off` во время режима сразу всё возвращает. При входе в режим репитер пишет в `messages.group` `<имя>: Ожидание заряда!`, при выходе (по заряду или по `chargewait off`) — `<имя>: Заряд восстановлен!`, оба с зарядом, напряжением, температурой и аптаймом, как уведомление autoshutdown, при выходе ещё строкой `💤 <длительность>` — сколько длился режим (по часам узла от момента входа, перезагрузки внутри учитываются; если часы при входе не были выставлены, строки нет), и состояниями после перехода, каждое отдельной строкой: `🗣️ ON|OFF` (ретрансляция), `💡 ON|OFF` (светодиоды), на плате с GPS ещё `🛰️ ON|OFF`. Есть там же, где `autoshutdown` (по умолчанию на nRF52).
+- `get/set chargewait.threshold <mV>` — порог режима ожидания заряда: 2800..4200 мВ, по умолчанию 3400.
 - `get/set twin.guard` — не ретранслировать повреждённые копии уже переданного flood-пакета (по умолчанию on); `get` показывает, сколько копий задержано.
 - `shutdown y` — выключает устройство при поддержке платой; y подтверждает действие.
 - `erase` — стирает файловое хранилище и перезагружает устройство. Опасная команда: удаляет сохранённые данные; доступна локально.
@@ -277,26 +279,33 @@ get/set twin.guard
 У каждой настройки своя строка `get/set`; настройки `flood.*` — в `help flood`.
 Ответ занимает 135 байт с NUL при пределе 158.
 
-### help rf — максимальная конфигурация
+### help rf и help rf.adv — максимальная конфигурация
+
+У каждой настройки своя строка `get/set`, как в help компаньона. Целиком группа не
+помещается в 158 байт, поэтому разделена на `rf` и `rf.adv`; `rf.adv` в списке групп
+нет (он занят до 156/158), на него указывает последняя строка `help rf`.
 
 ```text
 get freq
 get freqerr
-get/set:
-radio
-tx
-af
-path.hash.mode
-dutycycle
-int.thresh
-radio.rxgain
-extra.sf
-radio.fem.rxgain
-rxduty
+get/set radio
+get/set tx
+get/set af
+get/set path.hash.mode
+get/set dutycycle
 tempradio f bw sf cr min
+help rf.adv
 ```
 
-Размер с NUL: 149/158 байт.
+```text
+get/set extra.sf
+get/set int.thresh
+get/set radio.rxgain
+get/set radio.fem.rxgain
+get/set rxduty
+```
+
+Размер с NUL: `rf` — 135/158, `rf.adv` — 97/158 байт.
 
 ### help bridge и help bridge.cfg
 

@@ -11,6 +11,7 @@
 #include <helpers/NodePrefs.h>
 #include "RepeaterDataStore.h"
 #include "BatteryAlert.h"
+#include <helpers/ChargeWaitPolicy.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK)
 #include "observer_creds.h"
 #endif
@@ -195,6 +196,7 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
 
   void timeSyncTick();  // ZEPHCORE
   void batteryAlertTick();
+  bool sendBatteryNotice(uint16_t battery_mv, const char* headline, const char* extra);  // ZEPHCORE
   void handleRegionLoadLine(uint32_t sender_timestamp, char* command, char* reply);  // ZEPHCORE
 
 protected:
@@ -367,6 +369,11 @@ public:
   /* Auto-shutdown: queue the notice in the messages group; false when no
    * packet could be had. txPending(): packets are still waiting or on the air. */
   bool sendShutdownNotice(uint16_t battery_mv);
+#if ZC_HAS_CHARGE_WAIT
+  /* `chargewait`: "Ожидание заряда!" on entry, "Заряд восстановлен!" on exit,
+   * each with the states after the change, one per line. */
+  bool sendChargeWaitNotice(bool enter, uint16_t battery_mv, const char* states);
+#endif
   bool txPending() const { return _mgr->getOutboundTotal() > 0 || _radio->isTxActive(); }
   float getContentionEstimate() const override {
     return getContentionTracker().getContentionEstimate();

@@ -815,7 +815,7 @@ restart-reason message partially compensates) and bounded by
   once per discharge cycle; re-arms on external power, recovery above
   threshold + 150 mV, or threshold change.
 
-**Wait for charge** (`get|set chargewait`, `chargewait.mv`; repeater and
+**Wait for charge** (`chargewait [on|off]`, `get|set chargewait.threshold`; repeater and
 repeater bridge where auto-shutdown is built): `PowerPolicy` reuses the
 auto-shutdown sampling (30 s, three readings in a row, no start on external
 power) and calls the server loop's hook; `helpers/ChargeWaitPolicy.h` holds the
@@ -823,7 +823,11 @@ prefs transition. Start: forwarding off, GPS off, LEDs off, buzzer off,
 `meshtimesync` on; the previous values go to `prefs.json` (`zc.cw_saved`,
 `zc.cw_buzz`; the buzzer mode is not otherwise a server pref), so a reboot
 mid-wait keeps waiting and re-mutes the buzzer at boot. End: the threshold's
-battery-curve charge + 5 points, then the stored values come back. Mid-wait
+battery-curve charge + 5 points, then the stored values come back. Entry and
+exit each post a notice to `messages.group` (`BatteryAlert::noticeMessage()`,
+the auto-shutdown text with another headline); the exit one adds the wait's
+length from `chargewait_since` (RTC seconds at entry). A notice that would
+exceed one 160-byte message shortens the node name, at a UTF-8 boundary. Mid-wait
 the CLI refuses the commands that change the five settings
 (`chargeWaitParksCommand()`, ahead of the role on USB and remote), and the
 server loop drops the GPS button/switch actions; the button UI asks

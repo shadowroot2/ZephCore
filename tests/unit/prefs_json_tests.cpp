@@ -68,13 +68,13 @@ TEST(pjson_server_roundtrip, "UNIT-PJSON-002", "Server prefs survive prefs.json 
     // A wait for charge survives a reboot with what it has to restore.
     NodePrefs w = defaults();
     w.chargewait_on = 1; w.chargewait_mv = 3550; w.chargewait_active = 1;
-    w.chargewait_saved = 0x0B; w.chargewait_buzzer = 3;
+    w.chargewait_saved = 0x0B; w.chargewait_buzzer = 3; w.chargewait_since = 1765000000;
     MemStream ws;
     CHECK(serverPrefsToJson(w, ws));
     NodePrefs wq = defaults();
     CHECK(serverPrefsFromJson(wq, ws));
     CHECK(wq.chargewait_on == 1 && wq.chargewait_mv == 3550 && wq.chargewait_active == 1);
-    CHECK(wq.chargewait_saved == 0x0B && wq.chargewait_buzzer == 3);
+    CHECK(wq.chargewait_saved == 0x0B && wq.chargewait_buzzer == 3 && wq.chargewait_since == 1765000000);
     // An out-of-range threshold in the file falls back to the default.
     MemStream badcw("{zc:{cw_mv:100}}");
     NodePrefs c = defaults();

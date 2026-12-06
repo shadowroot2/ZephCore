@@ -6,6 +6,7 @@
 
 #include <helpers/CommonCLI.h>
 #include <helpers/TrackingMessage.h>
+#include <helpers/UTF8Helpers.h>
 #include <helpers/battery_curve.h>
 #include <mesh/Utils.h>
 #include <zephyr/kernel.h>
@@ -318,9 +319,10 @@ bool BatteryAlert::pollAlert(mesh::MainBoard& board, mesh::RTCClock& rtc, const 
 	return true;
 }
 
-void BatteryAlert::shutdownMessage(mesh::MainBoard& board, mesh::RTCClock& rtc,
-				   const char* node_name, uint16_t mv, mesh::GroupChannel& channel,
-				   uint8_t* data, size_t& len)
+void BatteryAlert::noticeMessage(mesh::MainBoard& board, mesh::RTCClock& rtc,
+				 const char* node_name, uint16_t mv, const char* headline,
+				 const char* extra, mesh::GroupChannel& channel, uint8_t* data,
+				 size_t& len)
 {
 	char* text = envelope(rtc, channel, data);
 	char temperature[10] = "n/a";
@@ -330,9 +332,17 @@ void BatteryAlert::shutdownMessage(mesh::MainBoard& board, mesh::RTCClock& rtc,
 	}
 	char uptime[16];
 	tracking_duration_str(uptime, sizeof(uptime), (uint64_t)k_uptime_get());
-	snprintf(text, 161, "%.31s: Отключение!\n🪫 %u%% %u.%02uV\n🌡️ %s\n⏱️ %s",
-		 node_name, battery_curve_lookup(&battery_curve_default, mv),
-		 mv / 1000U, (mv % 1000U) / 10U, temperature, uptime);
+	char body[161];
+	snprintf(body, sizeof(body), "%s\n🪫 %u%% %u.%02uV\n🌡️ %s\n⏱️ %s%s%s",
+		 headline, battery_curve_lookup(&battery_curve_default, mv),
+		 mv / 1000U, (mv % 1000U) / 10U, temperature, uptime,
+		 extra ? "\n" : "", extra ? extra : "");
+	/* One message holds 160 bytes: the node name gives way, whole UTF-8
+	 * characters only, so the readings are never cut. */
+	const size_t body_len = strlen(body);
+	const size_t room = body_len + 2 < 160 ? 160 - 2 - body_len : 0;
+	const size_t name_len = mesh::validUtf8PrefixLength(node_name, room < 31 ? room : 31);
+	snprintf(text, 161, "%.*s: %s", (int)name_len, node_name, body);
 	len = 5 + strlen(text);
 }
 

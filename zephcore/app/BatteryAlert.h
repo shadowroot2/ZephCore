@@ -35,11 +35,13 @@ public:
 	/* The message from poll() was queued. */
 	void sent(mesh::RTCClock& rtc);
 
-	/* The auto-shutdown notice, the same text as the companion's without a
-	 * position, for the messages group. Always built: it does not depend on
-	 * battery.alert. */
-	void shutdownMessage(mesh::MainBoard& board, mesh::RTCClock& rtc, const char* node_name,
-			     uint16_t mv, mesh::GroupChannel& channel, uint8_t* data, size_t& len);
+	/* A power notice for the messages group: "<name>: <headline>" with charge,
+	 * voltage, temperature, uptime and an optional last line (nullptr = none).
+	 * The auto-shutdown one ("Отключение!") is the companion's text without a
+	 * position. Always built: it does not depend on battery.alert. */
+	void noticeMessage(mesh::MainBoard& board, mesh::RTCClock& rtc, const char* node_name,
+			   uint16_t mv, const char* headline, const char* extra,
+			   mesh::GroupChannel& channel, uint8_t* data, size_t& len);
 
 	static void formatUptime(uint64_t uptime_ms, char* out, size_t out_len);
 

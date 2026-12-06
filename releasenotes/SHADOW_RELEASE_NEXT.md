@@ -132,16 +132,30 @@ On every board with a charge indication on USB (ThinkNode M3 and M6, XIAO nRF528
 blinks and the solid light for a full cell now show even after `leds off`. The heartbeat, unread blinks and the
 radio LED stay dark as before.
 
+## Remote `help rf`: one `get/set` per setting
+
+The repeater's LoRa `help rf` no longer glues settings under one `get/set:` line: each has its own `get/set`, as
+in the companion's help. The rarer settings moved to `help rf.adv`; the last line of `help rf` points to it.
+
+## Remote help: no `lbt` group, `help cad` one setting per line
+
+`get/set cad.ceiling` moved into `help cad` (on every radio; on SX127x it is the only line there), `get lbt.stats`
+into `help stat`, and the `lbt` group is gone. `help cad` now lists one `get/set` per setting instead of the glued
+`set cad.auto|offset|busycap|probe.interval`.
+
 ## Repeaters wait for charge: `chargewait`
 
-A repeater on a low battery can now step back until it is charged. `set chargewait on` turns it on (off by
-default), `set chargewait.mv <mV>` sets the threshold (2800–4200 mV, default 3400). Below the threshold, three
+A repeater on a low battery can now step back until it is charged. `chargewait on` turns it on (off by
+default), `set chargewait.threshold <mV>` sets the threshold (2800–4200 mV, default 3400). Below the threshold, three
 readings in a row 30 s apart and only on battery, the repeater stops forwarding, turns the GPS, LEDs and buzzer
 off (where fitted) and turns mesh time sync on. Once the charge is 5 points above the threshold's charge, everything
-goes back to what it was before. Until then these settings cannot be changed: the commands reply
-`Error: chargewait active` and the buttons are ignored; `set chargewait off` ends the wait at once. A reboot in
+goes back to what it was before. The repeater announces both in `messages.group`: `Ожидание заряда!` on entry,
+`Заряд восстановлен!` on exit, with the charge, voltage, temperature, uptime, on exit also `💤` how long the wait
+lasted, and what is on or off after the change, one line each (`🗣️` repeat, `💡` LEDs, `🛰️` GPS where fitted, `ON` or `OFF`). Until then these settings cannot be changed: the commands reply
+`Error: chargewait active` and the buttons are ignored; `chargewait off` ends the wait at once; bare `chargewait` shows the state. A reboot in
 the middle keeps the wait and still restores the settings afterwards.
-The commands are in the USB help and in `help power` over LoRa; they exist where `autoshutdown` does (nRF52 by
+The commands are in the USB help and in `help bat` over LoRa; the battery alerts moved from `help bat` to
+`help alerts`, which the last line of `help bat` points to; they exist where `autoshutdown` does (nRF52 by
 default).
 
 ## Remote CLI of repeaters and room servers

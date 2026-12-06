@@ -69,11 +69,7 @@ static inline bool repeater_cli_ota_command(const char *line)
 static inline const char *repeater_remote_cli_help(const char *line, bool bridge_ble = true)
 {
 	REMOTE_HELP_STRING(groups,
-		"id | access | rf | region"
-#if REPEATER_HELP_HAS_CAD
-		" | cad"
-#endif
-		" | lbt | mesh | flood | find | gps"
+		"id | access | rf | region | cad | mesh | flood | find | gps"
 #if REPEATER_HELP_HAS_UI
 		" | ui"
 #endif
@@ -95,38 +91,45 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		" | sys\nhelp <group>");
 	REMOTE_HELP_STRING(id,
 		"get role\nget/set name\nget/set owner.info\nget public.key\nset prv.key");
+	/* As the companion's rf / rf.adv; rf.adv is reached from the last line
+	 * of rf, the group list has no room for it. */
 	REMOTE_HELP_STRING(rf,
 		"get freq\n"
 #if defined(CONFIG_ZEPHCORE_RADIO_LR2021)
 		"get freqerr\n"
 #endif
-		"get/set:\nradio\ntx\naf\npath.hash.mode\ndutycycle\nint.thresh\n"
-#if !defined(CONFIG_ZEPHCORE_RADIO_SX127X)
-		"radio.rxgain\n"
-#endif
+		"get/set radio\nget/set tx\nget/set af\nget/set path.hash.mode\n"
+		"get/set dutycycle\ntempradio f bw sf cr min\nhelp rf.adv");
+	REMOTE_HELP_STRING(rf_adv,
 #if defined(CONFIG_ZEPHCORE_RADIO_LR2021)
-		"extra.sf\n"
+		"get/set extra.sf\n"
+#endif
+		"get/set int.thresh"
+#if !defined(CONFIG_ZEPHCORE_RADIO_SX127X)
+		"\nget/set radio.rxgain"
 #endif
 #if REPEATER_HELP_HAS_FEM
-		"radio.fem.rxgain\n"
+		"\nget/set radio.fem.rxgain"
 #endif
 #if REPEATER_HELP_HAS_CAD
-		"rxduty\n"
+		"\nget/set rxduty"
 #endif
-		"tempradio f bw sf cr min"
 		);
-#if REPEATER_HELP_HAS_CAD
+	/* cad.ceiling is the LBT limit on every radio; the rest needs CAD. */
 	REMOTE_HELP_STRING(cad,
+#if REPEATER_HELP_HAS_CAD
 		"get cad\nget cad.stats\nget txdelay\nset cad.reset\n"
-		"get cad.auto\nget cad.offset\nget probe.interval\nget cad.busycap\n"
-		"set cad.auto|offset|busycap|probe.interval");
+		"get/set cad.auto\nget/set cad.busycap\n"
 #endif
+		"get/set cad.ceiling"
+#if REPEATER_HELP_HAS_CAD
+		"\nget/set cad.offset\nget/set probe.interval"
+#endif
+		);
 	REMOTE_HELP_STRING(mesh,
 		"advert[.zerohop]\nget/set repeat\nget/set advert.interval\n"
 		"get/set loop.detect\nget/set meshtimesync\nget/set multi.acks\n"
 		"get/set twin.guard");
-	REMOTE_HELP_STRING(lbt,
-		"get lbt.stats\nget/set cad.ceiling");
 	REMOTE_HELP_STRING(flood,
 		"get/set flood.advert.interval\nget/set flood.max\n"
 		"get/set flood.max.advert\nget/set flood.max.unscoped");
@@ -182,23 +185,31 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #if defined(CONFIG_ZEPHCORE_CLI_PWRMGT)
 		"\nget pwrmgt.bootmv"
 #endif
-#if REPEATER_HELP_HAS_CHARGE_WAIT
-		"\nget/set chargewait [on|off]\nget/set chargewait.mv"
-#endif
 		);
+	/* alerts is reached from the last line of bat, the group list has no
+	 * room for it. */
 	REMOTE_HELP_STRING(bat,
 		"bat\n"
+#if REPEATER_HELP_HAS_CHARGE_WAIT
+		"chargewait [on|off]\n"
+#endif
 #if REPEATER_HELP_HAS_ADC
 		"get/set adc.multiplier\n"
 #endif
+		"get/set battery.stats\n"
+#if REPEATER_HELP_HAS_CHARGE_WAIT
+		"get/set chargewait.threshold\n"
+#endif
+		"help alerts");
+	REMOTE_HELP_STRING(alerts,
 		"get/set battery.alert\nget/set battery.alert.interval\n"
-		"get/set battery.alert.threshold\nget/set battery.stats\nget/set messages.group");
+		"get/set battery.alert.threshold\nget/set messages.group");
 #if REPEATER_HELP_HAS_GNSS
 	REMOTE_HELP_STRING(sensor,
 		"sensor get <key>\nsensor set <key> <value>\nsensor list <start>");
 #endif
 	REMOTE_HELP_STRING(stat,
-		"stats-packets\nstats-radio\nstats-core\nstats-charge\nclear stats"
+		"stats-packets\nstats-radio\nstats-core\nstats-charge\nclear stats\nget lbt.stats"
 #if REPEATER_HELP_HAS_PM
 		"\nget pm"
 #endif
@@ -251,11 +262,9 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 	if (strcmp(line, "help id") == 0) return id;
 	if (strcmp(line, "help access") == 0) return access;
 	if (strcmp(line, "help rf") == 0) return rf;
+	if (strcmp(line, "help rf.adv") == 0) return rf_adv;
 	if (strcmp(line, "help region") == 0) return region;
-#if REPEATER_HELP_HAS_CAD
 	if (strcmp(line, "help cad") == 0) return cad;
-#endif
-	if (strcmp(line, "help lbt") == 0) return lbt;
 	if (strcmp(line, "help mesh") == 0) return mesh;
 	if (strcmp(line, "help flood") == 0) return flood;
 	if (strcmp(line, "help find") == 0) return find;
@@ -265,6 +274,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 	if (strcmp(line, "help power") == 0) return power;
 	if (strcmp(line, "help bat") == 0) return bat;
+	if (strcmp(line, "help alerts") == 0) return alerts;
 #if REPEATER_HELP_HAS_GNSS
 	if (strcmp(line, "help sensor") == 0) return sensor;
 #endif

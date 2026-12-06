@@ -37,6 +37,9 @@ struct ServerRole {
 	CommonCLICallbacks *callbacks_b;
 	NodePrefs *prefs_b;
 	bool (*send_shutdown_notice)(uint16_t battery_mv);  /* queued in the messages group */
+	/* `chargewait` began (true) or ended, with the state lines after the
+	 * change; queued in the messages group. */
+	bool (*send_charge_wait_notice)(bool enter, uint16_t battery_mv, const char *states);
 	bool (*tx_pending)(void);
 #endif
 };

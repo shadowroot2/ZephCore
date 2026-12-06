@@ -304,6 +304,7 @@ protected:
 		def("cw_act", _p->chargewait_active);
 		def("cw_saved", _p->chargewait_saved);
 		def("cw_buzz", _p->chargewait_buzzer);
+		def("cw_since", _p->chargewait_since);
 	}
 
 public:

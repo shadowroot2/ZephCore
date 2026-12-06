@@ -40,6 +40,11 @@ static const ServerRole repeater_role = {
 	.handle_command = [](char *command, char *reply) { repeater_mesh.handleCommand(0, command, reply); },
 	.note_gps_time_sync = [] { repeater_mesh.noteGPSTimeSync(); },
 	.send_shutdown_notice = [](uint16_t mv) { return repeater_mesh.sendShutdownNotice(mv); },
+#if ZC_HAS_CHARGE_WAIT
+	.send_charge_wait_notice = [](bool enter, uint16_t mv, const char *states) {
+		return repeater_mesh.sendChargeWaitNotice(enter, mv, states);
+	},
+#endif
 	.tx_pending = [] { return repeater_mesh.txPending(); },
 #endif
 };

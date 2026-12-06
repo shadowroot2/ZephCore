@@ -175,29 +175,28 @@ help
 │  ├─ get/set af
 │  ├─ get/set path.hash.mode
 │  ├─ get/set dutycycle
+│  ├─ tempradio <freq> <bw> <sf> <cr> <minutes>
+│  └─ help rf.adv
+├─ rf.adv (из последней строки help rf, в списке групп нет)
+│  ├─ get/set extra.sf (LR2021)
 │  ├─ get/set int.thresh
 │  ├─ get/set radio.rxgain (кроме SX127x)
-│  ├─ get/set extra.sf (LR2021)
 │  ├─ get/set radio.fem.rxgain (при lna-bypass-gpios)
-│  ├─ get/set rxduty (кроме SX127x)
-│  └─ tempradio <freq> <bw> <sf> <cr> <minutes>
+│  └─ get/set rxduty (кроме SX127x)
 ├─ region
 │  ├─ region
 │  ├─ region [def|get|put|remove|list|load|save]
 │  └─ region [allowf|denyf|home|default]
-├─ cad (кроме SX127x)
-│  ├─ get cad
-│  ├─ get cad.stats
-│  ├─ get txdelay
-│  ├─ set cad.reset
-│  ├─ get cad.auto
-│  ├─ get cad.offset
-│  ├─ get probe.interval
-│  ├─ get cad.busycap
-│  └─ set cad.auto|offset|busycap|probe.interval
-├─ lbt
-│  ├─ get lbt.stats
-│  └─ get/set cad.ceiling
+├─ cad
+│  ├─ get cad (кроме SX127x)
+│  ├─ get cad.stats (кроме SX127x)
+│  ├─ get txdelay (кроме SX127x)
+│  ├─ set cad.reset (кроме SX127x)
+│  ├─ get/set cad.auto (кроме SX127x)
+│  ├─ get/set cad.busycap (кроме SX127x)
+│  ├─ get/set cad.ceiling
+│  ├─ get/set cad.offset (кроме SX127x)
+│  └─ get/set probe.interval (кроме SX127x)
 ├─ mesh
 │  ├─ advert
 │  ├─ advert.zerohop
@@ -239,16 +238,18 @@ help
 │  ├─ get pwrmgt.support
 │  ├─ get pwrmgt.source (при поддержке)
 │  ├─ get pwrmgt.bootreason
-│  ├─ get pwrmgt.bootmv (при поддержке)
-│  ├─ get/set chargewait [on|off] (repeater, при проверке батареи)
-│  └─ get/set chargewait.mv (repeater, при проверке батареи)
+│  └─ get pwrmgt.bootmv (при поддержке)
 ├─ bat
 │  ├─ bat
+│  ├─ chargewait [on|off] (repeater, при проверке батареи)
 │  ├─ get/set adc.multiplier (при battery ADC)
+│  ├─ get/set battery.stats
+│  ├─ get/set chargewait.threshold (repeater, при проверке батареи)
+│  └─ help alerts
+├─ alerts (из последней строки help bat, в списке групп нет)
 │  ├─ get/set battery.alert
 │  ├─ get/set battery.alert.interval
 │  ├─ get/set battery.alert.threshold
-│  ├─ get/set battery.stats
 │  └─ get/set messages.group
 ├─ sensor (при GNSS)
 │  ├─ sensor get <key>
@@ -277,6 +278,7 @@ help
 │  ├─ stats-core
 │  ├─ stats-charge
 │  ├─ clear stats
+│  ├─ get lbt.stats
 │  ├─ get pm (при ESP32 light sleep)
 │  ├─ get mem [<n>]
 │  ├─ get pwr [<n>]
@@ -320,10 +322,10 @@ help
 - `log` — при `CONFIG_LOG`. Файла журнала у репиттера нет, поэтому `log erase`
   и выгрузка `log` в help отсутствуют.
 
-`get/set autoshutdown` в дерево не входит (группа `bat` занята на 157/158 байт), но по LoRa работает так же, как по USB. `set repeat` на платах с off-grid режимом тоже выполняется удалённо и сразу переводит узел на off-grid частоту. `leds [on|off]` и `bl [on|off]` работают удалённо, но в `help ui` не перечислены.
+`get/set autoshutdown` в дерево не входит, но по LoRa работает так же, как по USB. `set repeat` на платах с off-grid режимом тоже выполняется удалённо и сразу переводит узел на off-grid частоту. `leds [on|off]` и `bl [on|off]` работают удалённо, но в `help ui` не перечислены.
 
-Максимальный размер группы: 158 байт с NUL. `rf` LR2021 — 149/158,
-`mesh` — 135/158, `lbt` — 34/158, `flood` — 100/158, `gps` — 141/158, `ui` — 153/158, `bat` — 157/158, `bridge` BLE — 88/158, ESP-NOW — 53/158, `bridge.cfg` — 88/158.
+Максимальный размер группы: 158 байт с NUL. `rf` LR2021 — 135/158, `rf.adv` — 97/158,
+`mesh` — 135/158, `cad` — 147/158 (SX127x — 20/158), `stat` — 126/158, список групп — 151/158, `flood` — 100/158, `gps` — 141/158, `ui` — 153/158, `bat` — 110/158, `alerts` — 108/158, `bridge` BLE — 88/158, ESP-NOW — 53/158, `bridge.cfg` — 88/158.
 
 ### Вид `help mesh` и `help flood` на устройстве
 
@@ -361,26 +363,33 @@ get/set tz.offset
 
 Ответ занимает 153 байта с NUL при пределе 158.
 
-### help rf — максимальная конфигурация
+### help rf и help rf.adv — максимальная конфигурация
+
+У каждой настройки своя строка `get/set`, как в help компаньона. Целиком группа не
+помещается в 158 байт, поэтому разделена на `rf` и `rf.adv`; `rf.adv` в списке групп
+нет (он занят до 156/158), на него указывает последняя строка `help rf`.
 
 ```text
 get freq
 get freqerr
-get/set:
-radio
-tx
-af
-path.hash.mode
-dutycycle
-int.thresh
-radio.rxgain
-extra.sf
-radio.fem.rxgain
-rxduty
+get/set radio
+get/set tx
+get/set af
+get/set path.hash.mode
+get/set dutycycle
 tempradio f bw sf cr min
+help rf.adv
 ```
 
-Размер с NUL: 149/158 байт.
+```text
+get/set extra.sf
+get/set int.thresh
+get/set radio.rxgain
+get/set radio.fem.rxgain
+get/set rxduty
+```
+
+Размер с NUL: `rf` — 135/158, `rf.adv` — 97/158 байт.
 
 ### help bridge и help bridge.cfg
 

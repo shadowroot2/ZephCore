@@ -171,6 +171,9 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"neighbors\r\n"
 		"neighbor.remove <pubkey>\r\n"
 		CLI_BL_SWITCH_HELP
+#if ZC_HAS_CHARGE_WAIT
+		"chargewait [on|off]\r\n"
+#endif
 #if !defined(CONFIG_ZEPHCORE_NO_GPS) && \
 	(DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
     DT_HAS_COMPAT_STATUS_OKAY(u_blox_m8) || \
@@ -292,8 +295,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 		"get/set cad.ceiling (5-59 s)\r\n"
 #if ZC_HAS_CHARGE_WAIT
-		"get/set chargewait [on|off]\r\n"
-		"get/set chargewait.mv <mV>\r\n"
+		"get/set chargewait.threshold <mV>\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		"get/set display.rotate\r\n"

@@ -250,9 +250,9 @@ TEST(rtc_unique, "UNIT-RTC-001", "Unique timestamps survive repeated and backwar
 }
 TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized and packet bounded") {
     const char *commands[] = {
-        "help", "?", "help id", "help rf", "help cad", "help lbt",
+        "help", "?", "help id", "help rf", "help rf.adv", "help cad",
         "help mesh", "help flood", "help find", "help region", "help access", "help gps",
-		"help ui", "help power", "help bat", "help sensor", "help stat",
+		"help ui", "help power", "help bat", "help alerts", "help sensor", "help stat",
 		"help log", "help sys", "help bridge", "help bridge.cfg", "help uplink"
     };
     for (const char *command : commands) {
@@ -305,13 +305,21 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(std::strstr(gps_help, "\nget gps\n") == nullptr);
 	CHECK(std::strcmp(repeater_remote_cli_help("help log"), "log start\nlog stop") == 0);
     CHECK(std::strstr(repeater_remote_cli_help("help rf"), "set freq") == nullptr);
-    CHECK(std::strstr(repeater_remote_cli_help("help rf"), "radio.rxgain") != nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help rf"), "tempradio") != nullptr);
 	const char *rf_help = repeater_remote_cli_help("help rf");
-	CHECK(std::strstr(rf_help, "get freq\nget freqerr\n") == rf_help);
+	CHECK(std::strstr(rf_help, "get freq\nget freqerr\nget/set radio\nget/set tx\n") == rf_help);
+	CHECK(std::strstr(rf_help, "get/set:") == nullptr);
+	CHECK(std::strstr(rf_help, "\nhelp rf.adv") != nullptr);
+	CHECK(std::strcmp(repeater_remote_cli_help("help rf.adv"),
+	                  "get/set extra.sf\nget/set int.thresh\nget/set radio.rxgain\n"
+	                  "get/set radio.fem.rxgain\nget/set rxduty") == 0);
 	const char *cad_help = repeater_remote_cli_help("help cad");
-	CHECK(std::strstr(cad_help, "get cad.stats\nget txdelay\nset cad.reset\n") != nullptr);
-	CHECK(std::strstr(cad_help, "set cad.reset") < std::strstr(cad_help, "get cad.auto"));
+	CHECK(std::strcmp(cad_help,
+	                  "get cad\nget cad.stats\nget txdelay\nset cad.reset\n"
+	                  "get/set cad.auto\nget/set cad.busycap\nget/set cad.ceiling\n"
+	                  "get/set cad.offset\nget/set probe.interval") == 0);
+	CHECK(std::strstr(repeater_remote_cli_help("help stat"), "clear stats\nget lbt.stats") != nullptr);
+	CHECK(repeater_remote_cli_help("help lbt") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "advert[.zerohop]\nget/set repeat\n") ==
 	      repeater_remote_cli_help("help mesh"));
 	CHECK(std::strcmp(repeater_remote_cli_help("help flood"),
@@ -327,7 +335,6 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
     CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "flood.") == nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "backoff.multiplier") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "get/set twin.guard") != nullptr);
-	CHECK(std::strcmp(repeater_remote_cli_help("help lbt"), "get lbt.stats\nget/set cad.ceiling") == 0);
     CHECK(std::strstr(repeater_remote_cli_help("help find"), "discover.neighbors") != nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help find"), "flood.") == nullptr);
     CHECK(repeater_remote_cli_help("help mesh.2") == nullptr);
@@ -337,7 +344,13 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(std::strstr(repeater_remote_cli_help("help"), "| bat |") != nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help"), "batt") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help power"), "battery.alert.threshold") == nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help bat"), "battery.alert.threshold") != nullptr);
+	CHECK(std::strcmp(repeater_remote_cli_help("help bat"),
+	                  "bat\nchargewait [on|off]\nget/set adc.multiplier\nget/set battery.stats\n"
+	                  "get/set chargewait.threshold\nhelp alerts") == 0);
+	CHECK(std::strcmp(repeater_remote_cli_help("help alerts"),
+	                  "get/set battery.alert\nget/set battery.alert.interval\n"
+	                  "get/set battery.alert.threshold\nget/set messages.group") == 0);
+	CHECK(std::strstr(repeater_remote_cli_help("help power"), "chargewait") == nullptr);
 	CHECK(repeater_remote_cli_help("help batt") == nullptr);
 	CHECK(repeater_remote_cli_help("help battery") == nullptr);
 	CHECK(repeater_remote_cli_help("help power.2") == nullptr);

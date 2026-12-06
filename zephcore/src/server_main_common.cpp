@@ -62,6 +62,7 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)
 #endif
 #include <app/PowerPolicy.h>
 #include <helpers/ChargeWaitPolicy.h>
+#include <helpers/TrackingMessage.h>
 #include <helpers/buzzer_gate.h>
 #include <helpers/led_gate.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
@@ -235,7 +236,7 @@ extern "C" bool mesh_charge_wait_active(void)
 	return atomic_get(&charge_wait_active) != 0;
 }
 
-/* `set chargewait`: the prefs transition, then the hardware behind it. The
+/* `chargewait on|off`: the prefs transition, then the hardware behind it. The
  * buzzer mode is not a server pref, so the one to restore is kept in
  * prefs.chargewait_buzzer. */
 static void power_charge_wait(bool enter)
@@ -248,8 +249,10 @@ static void power_charge_wait(bool enter)
 	const bool gps_was_on = p.gps_enabled != 0;
 #endif
 
+	const uint32_t idle_s = mesh::chargeWaitIdleSecs(p.chargewait_since, rtc_clock.getCurrentTime());
+
 	if (enter) {
-		mesh::chargeWaitEnter(p, zephcore_buzzer_mode());
+		mesh::chargeWaitEnter(p, zephcore_buzzer_mode(), rtc_clock.getCurrentTime());
 		zephcore_buzzer_set_mode(ZEPHCORE_BUZZER_OFF, false);
 	} else {
 		zephcore_buzzer_set_mode(mesh::chargeWaitExit(p, zephcore_buzzer_mode()), false);
@@ -263,6 +266,28 @@ static void power_charge_wait(bool enter)
 	}
 #endif
 	server_role->callbacks->savePrefs();
+	if (server_role->send_charge_wait_notice) {
+		char idle[24] = "";
+		char states[64];
+
+		/* On exit, how long the wait lasted: 💤 <duration>. */
+		if (!enter && idle_s != 0) {
+			char dur[16];
+
+			tracking_duration_str(dur, sizeof(dur), (uint64_t)idle_s * 1000U);
+			snprintf(idle, sizeof(idle), "💤 %s\n", dur);
+		}
+		/* One line each: 🗣️ repeat, 💡 LEDs, 🛰️ GPS (where fitted). */
+		snprintf(states, sizeof(states), "%s🗣️ %s\n💡 %s%s", idle,
+			 p.disable_fwd ? "OFF" : "ON", p.leds_disabled ? "OFF" : "ON",
+#if ZEPHCORE_HAS_GPS
+			 p.gps_enabled ? "\n🛰️ ON" : "\n🛰️ OFF"
+#else
+			 ""
+#endif
+			 );
+		server_role->send_charge_wait_notice(enter, zephyr_board.getBattMilliVolts(), states);
+	}
 }
 #endif
 

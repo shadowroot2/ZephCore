@@ -1106,7 +1106,8 @@ bool RoomServerMesh::sendShutdownNotice(uint16_t battery_mv) {
   mesh::GroupChannel channel;
   uint8_t data[BatteryAlert::DATA_SIZE];
   size_t len;
-  _battery.shutdownMessage(_board, *getRTCClock(), _prefs.node_name, battery_mv, channel, data, len);
+  _battery.noticeMessage(_board, *getRTCClock(), _prefs.node_name, battery_mv, "Отключение!",
+                         nullptr, channel, data, len);
   mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, len);
   if (!pkt) {
     LOG_WRN("Shutdown notice: no packet available");

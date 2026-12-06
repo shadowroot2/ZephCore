@@ -4,7 +4,7 @@
  * The companion's low-battery policy, on every build that reads a battery,
  * with or without a UI: auto-shutdown (prefs.auto_shutdown_mv, `get|set
  * autoshutdown`) and the v-contact low-battery alert (prefs.v_battery_alert_mv);
- * on the repeaters also the wait for charge (`get|set chargewait`,
+ * on the repeaters also the wait for charge (`chargewait [on|off]`,
  * helpers/ChargeWaitPolicy.h). Driven by the housekeeping tick, main thread
  * only.
  *
@@ -64,8 +64,8 @@ public:
 	void tick();
 	bool isShuttingDown() const { return _shutting_down; }
 
-	/* `get|set autoshutdown`, `get|set chargewait[.mv]`; true if the line
-	 * was one. */
+	/* `get|set autoshutdown`, `chargewait [on|off]`, `get|set chargewait.threshold`;
+	 * true if the line was one. */
 	bool handleCommand(const char *line, char *reply, size_t cap);
 
 	/* The alert threshold in mV, 0 = off. The 0xFFFF default is 200 mV above
@@ -97,7 +97,7 @@ private:
 	uint8_t _charge_wait_count = 0;
 };
 
-/* `get|set autoshutdown` and `get|set chargewait[.mv]` for the remote CLI of the server roles; false if the
+/* `get|set autoshutdown`, `chargewait [on|off]` and `get|set chargewait.threshold` for the remote CLI of the server roles; false if the
  * line was not one or the node has no policy. */
 bool server_power_command(const char *line, char *reply, size_t cap);
 

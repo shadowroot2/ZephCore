@@ -1637,20 +1637,35 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
   }
 }
 
-// ZEPHCORE: ours. The low-battery auto-shutdown notice, as the companion sends it.
-bool RepeaterMesh::sendShutdownNotice(uint16_t battery_mv) {
+// ZEPHCORE: ours. A power notice in the messages group.
+bool RepeaterMesh::sendBatteryNotice(uint16_t battery_mv, const char* headline,
+                                     const char* extra) {
   mesh::GroupChannel channel;
   uint8_t data[BatteryAlert::DATA_SIZE];
   size_t len;
-  _battery.shutdownMessage(_board, *getRTCClock(), _prefs.node_name, battery_mv, channel, data, len);
+  _battery.noticeMessage(_board, *getRTCClock(), _prefs.node_name, battery_mv, headline,
+                         extra, channel, data, len);
   mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, len);
   if (!pkt) {
-    LOG_WRN("Shutdown notice: no packet available");
+    LOG_WRN("%s notice: no packet available", headline);
     return false;
   }
   sendFloodScoped(default_scope, pkt, 0, _prefs.path_hash_mode + 1);
   return true;
 }
+
+// ZEPHCORE: ours. The low-battery auto-shutdown notice, as the companion sends it.
+bool RepeaterMesh::sendShutdownNotice(uint16_t battery_mv) {
+  return sendBatteryNotice(battery_mv, "Отключение!", nullptr);
+}
+
+#if ZC_HAS_CHARGE_WAIT
+// ZEPHCORE: ours. `chargewait`: the wait began or ended; `states` is the
+// repeat / LEDs / GPS lines as they are now.
+bool RepeaterMesh::sendChargeWaitNotice(bool enter, uint16_t battery_mv, const char* states) {
+  return sendBatteryNotice(battery_mv, enter ? "Ожидание заряда!" : "Заряд восстановлен!", states);
+}
+#endif
 
 // ZEPHCORE: ours. Deadline-driven maintenance.
 void RepeaterMesh::batteryAlertTick() {

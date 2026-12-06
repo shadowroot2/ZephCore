@@ -143,19 +143,21 @@ TEST(offgrid_normalize, "UNIT-OFFGRID-003", "Off-grid: a repeat flag on a mesh f
 TEST(charge_wait_round_trip, "UNIT-POLICY-004", "Charge wait parks repeat GPS LEDs, turns meshtimesync on, restores all") {
     NodePrefs p; initNodePrefs(&p);
     p.disable_fwd = 0; p.gps_enabled = 1; p.leds_disabled = 0; p.meshtimesync = 0;
-    chargeWaitEnter(p, 1);
+    chargeWaitEnter(p, 1, 1000);
     CHECK(p.chargewait_active == 1);
     CHECK(p.disable_fwd == 1 && p.gps_enabled == 0 && p.leds_disabled == 1 && p.meshtimesync == 1);
+    CHECK(p.chargewait_since == 1000);
     /* A second start while waiting must not overwrite what was saved. */
-    chargeWaitEnter(p, 0);
+    chargeWaitEnter(p, 0, 2000);
+    CHECK(p.chargewait_since == 1000);  // a second start keeps the first time
     CHECK(chargeWaitExit(p, 0) == 1);
-    CHECK(p.chargewait_active == 0);
+    CHECK(p.chargewait_active == 0 && p.chargewait_since == 0);
     CHECK(p.disable_fwd == 0 && p.gps_enabled == 1 && p.leds_disabled == 0 && p.meshtimesync == 0);
 }
 TEST(charge_wait_keeps_off_settings, "UNIT-POLICY-005", "Charge wait restores settings that were already off as off") {
     NodePrefs p; initNodePrefs(&p);
     p.disable_fwd = 1; p.gps_enabled = 0; p.leds_disabled = 1; p.meshtimesync = 1;
-    chargeWaitEnter(p, 0);
+    chargeWaitEnter(p, 0, 2000);
     CHECK(chargeWaitExit(p, 3) == 0);
     CHECK(p.disable_fwd == 1 && p.gps_enabled == 0 && p.leds_disabled == 1 && p.meshtimesync == 1);
     /* Not waiting: exit changes nothing and keeps the current buzzer mode. */
@@ -176,7 +178,13 @@ TEST(charge_wait_parked_commands, "UNIT-POLICY-007", "Charge wait refuses the co
     }
     for (const char *c : {"get repeat", "get leds", "leds", "gps", "gps sync", "gps fix", "gps period",
                           "get meshtimesync", "set leds.brightness 50", "set leds.hb off", "gps onx",
-                          "set chargewait off", "set autoshutdown off"}) {
+                          "chargewait off", "chargewait", "set autoshutdown off"}) {
         CHECK(!chargeWaitParksCommand(c));
     }
+}
+TEST(charge_wait_idle, "UNIT-POLICY-008", "Charge wait idle time is known only with a start time the clock has passed") {
+    CHECK(chargeWaitIdleSecs(1000, 4600) == 3600);
+    CHECK(chargeWaitIdleSecs(1000, 1000) == 0);
+    CHECK(chargeWaitIdleSecs(0, 4600) == 0);      // no start time
+    CHECK(chargeWaitIdleSecs(5000, 4600) == 0);   // clock reads before the start
 }
