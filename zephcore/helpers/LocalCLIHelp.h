@@ -80,10 +80,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if COMPANION_HAS_LEDS
 		"leds [on|off]\r\n"
 #endif
-#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
-	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"autoshutdown [on|off]\r\n"
-#endif
 		CLI_BL_SWITCH_HELP
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 		"reply get <n>\r\nreply set <n> <text>\r\n"
@@ -154,6 +150,10 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"stop ota\r\n"
 #endif
 		"reboot\r\n"
+#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
+	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
+		"autoshutdown [on|off]\r\n"
+#endif
 #if IS_ENABLED(CONFIG_POWEROFF)
 		"shutdown y\r\n"
 #endif
@@ -167,6 +167,11 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"ver\r\n"
 		"board\r\n"
 		"bat (V, %, uptime, alert settings)\r\n"
+		"bat.alert [on|off] (default on)\r\n"
+		"bat.stats [on|off] (default off)\r\n"
+#if ZC_HAS_CHARGE_WAIT
+		"chargewait [on|off]\r\n"
+#endif
 		"uptime\r\n"
 		"advert\r\n"
 		"advert.zerohop\r\n"
@@ -175,16 +180,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"discover.neighbors\r\n"
 		"neighbors\r\n"
 		"neighbor.remove <pubkey>\r\n"
-		"bat.alert [on|off] (default on)\r\n"
-		"bat.stats [on|off] (default off)\r\n"
 		CLI_BL_SWITCH_HELP
-#if ZC_HAS_CHARGE_WAIT
-		"chargewait [on|off]\r\n"
-#endif
-#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
-	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"autoshutdown [on|off]\r\n"
-#endif
 #if !defined(CONFIG_ZEPHCORE_NO_GPS) && \
 	(DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
     DT_HAS_COMPAT_STATUS_OKAY(u_blox_m8) || \
@@ -385,20 +381,21 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"clear stats\r\n"
 		"start dfu\r\n"
 		"reboot\r\n"
+#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
+	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
+		"autoshutdown [on|off]\r\n"
+#endif
 		"shutdown y\r\n"
 		"erase\r\n"
 		"help";
 	static_assert(sizeof(repeater) <= REPEATER_CLI_TX_BUF_SIZE);
 	static const char room_server[] =
 		"CLI room server:\r\n"
-		"ver\r\nboard\r\nbat (V, %, uptime, alert settings)\r\nuptime\r\nadvert\r\nadvert.zerohop\r\n"
-		"clock\r\nclock sync\r\n"
-#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
-	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"autoshutdown [on|off]\r\n"
-#endif
+		"ver\r\nboard\r\nbat (V, %, uptime, alert settings)\r\n"
 		"bat.alert [on|off] (default on)\r\n"
 		"bat.stats [on|off] (default off)\r\n"
+		"uptime\r\nadvert\r\nadvert.zerohop\r\n"
+		"clock\r\nclock sync\r\n"
 		CLI_BL_SWITCH_HELP
 #if !defined(CONFIG_BOARD_RPI_PICO)
 #if LOCAL_HELP_HAS_GPS
@@ -471,6 +468,10 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_WIFI_OTA)
 		"start ota\r\nstop ota\r\n"
+#endif
+#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
+	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
+		"autoshutdown [on|off]\r\n"
 #endif
 		"reboot\r\nerase\r\nhelp";
 
