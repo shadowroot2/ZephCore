@@ -339,11 +339,15 @@ void BatteryAlert::noticeMessage(mesh::MainBoard& board, mesh::RTCClock& rtc,
 		 extra ? "\n" : "", extra ? extra : "");
 	/* One message holds 160 bytes: the node name gives way, whole UTF-8
 	 * characters only, so the readings are never cut. */
-	const size_t body_len = strlen(body);
+	size_t body_len = strlen(body);
 	const size_t room = body_len + 2 < 160 ? 160 - 2 - body_len : 0;
 	const size_t name_len = mesh::validUtf8PrefixLength(node_name, room < 31 ? room : 31);
-	snprintf(text, 161, "%.*s: %s", (int)name_len, node_name, body);
-	len = 5 + strlen(text);
+	body_len = mesh::validUtf8PrefixLength(body, 160 - 2 - name_len);
+	memcpy(text, node_name, name_len);
+	memcpy(text + name_len, ": ", 2);
+	memcpy(text + name_len + 2, body, body_len);
+	text[name_len + 2 + body_len] = '\0';
+	len = 5 + name_len + 2 + body_len;
 }
 
 void BatteryAlert::sent(mesh::RTCClock& rtc)
