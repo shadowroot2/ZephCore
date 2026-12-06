@@ -26,6 +26,7 @@
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <zephyr/kernel.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <zephyr/logging/log.h>
@@ -1143,11 +1144,22 @@ void ui_show_low_battery(bool hold)
 	mc_display_on();
 	mc_display_clear();
 
-	const char *l1 = "Low Battery";
+	char l1[24] = "Low Battery";
 	const char *l2 = "Shutting Down";
 	uint16_t w  = mc_display_width();
 	uint8_t  fw = mc_display_font_width();
 	uint8_t  fh = mc_display_font_height();
+	uint16_t mv = s_batt_provider ? s_batt_provider() : 0;
+
+	/* "Low Battery 3.2v" when it fits the panel width. */
+	if (mv != 0) {
+		unsigned dv = ((unsigned)mv + 50U) / 100U;
+
+		snprintf(l1, sizeof(l1), "Low Battery %u.%uv", dv / 10U, dv % 10U);
+		if (fw && w && (int)strlen(l1) * fw > (int)w) {
+			l1[11] = '\0';
+		}
+	}
 	int x1 = (fw && w) ? ((int)w - (int)strlen(l1) * fw) / 2 : 0;
 	int x2 = (fw && w) ? ((int)w - (int)strlen(l2) * fw) / 2 : 0;
 	if (x1 < 0) x1 = 0;
@@ -1157,6 +1169,25 @@ void ui_show_low_battery(bool hold)
 
 	mc_display_text(x1, y1, l1, false);
 	mc_display_text(x2, y1 + fh + 2, l2, false);
+
+	/* Uptime at the bottom centre; e-paper keeps it after power-off. */
+	uint32_t up_min = (uint32_t)(k_uptime_get() / 60000);
+	char up[24];
+
+	snprintf(up, sizeof(up), "Uptime %ud %02uh %02um",
+		 (unsigned)(up_min / 1440), (unsigned)(up_min / 60 % 24), (unsigned)(up_min % 60));
+	const char *up_text = up;
+
+	if (fw && w && (int)strlen(up) * fw > (int)w) {
+		up_text = up + 7;  /* without "Uptime " */
+	}
+	int x3 = (fw && w) ? ((int)w - (int)strlen(up_text) * fw) / 2 : 0;
+	int y3 = (int)mc_display_height() - (int)fh - 2;
+
+	if (x3 < 0) x3 = 0;
+	if (y3 > y1 + 2 * ((int)fh + 2)) {
+		mc_display_text(x3, y3, up_text, false);
+	}
 	mc_display_finalize();
 	/* The normal EPD auto-off path leaves SSD16xx blanked.  finalize() writes
 	 * its RAM but does not move pixels until blanking is released, so commit

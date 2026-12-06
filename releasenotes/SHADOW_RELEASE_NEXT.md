@@ -121,6 +121,12 @@ repeater sends a local advert every 180 minutes (`advert.interval 180`, was off)
 (`flood.advert.interval 24`, was 47) and forwards floods up to 32 hops (`flood.max 32`, was 64). Settings
 already saved in `prefs.json` are not changed.
 
+## Voltage and uptime on the auto-shutdown screen
+
+The auto-shutdown screen shows the battery voltage in its title (`Low Battery 3.2v`) and the uptime at the bottom
+centre (`Uptime 6d 04h 10m`). On e-paper
+(ThinkNode M1, T-ECHO) it stays on the screen after the power-off, so you can see how long the node ran.
+
 ## ThinkNode M1 battery ADC as MeshCore
 
 The M1 reads its battery as MeshCore's ThinkNodeM1Board does: 3.0 V ADC range (gain 1/5) and the 2:1 divider,
