@@ -86,3 +86,39 @@ void ui_format_local_clock(uint32_t utc_epoch, char *hhmm, size_t hhmm_size,
 	snprintf(date, date_size, "%02d.%02d.%04d", tm.tm_mday, tm.tm_mon + 1,
 		 tm.tm_year + 1900);
 }
+
+int ui_parse_hhmm(const char *s)
+{
+	int h = 0;
+	int m = 0;
+	int digits = 0;
+
+	for (; *s >= '0' && *s <= '9'; s++) {
+		if (++digits > 2) {
+			return -1;
+		}
+		h = h * 10 + (*s - '0');
+	}
+	if (digits == 0 || *s++ != ':') {
+		return -1;
+	}
+	if (s[0] < '0' || s[0] > '9' || s[1] < '0' || s[1] > '9' || s[2] != '\0') {
+		return -1;
+	}
+	m = (s[0] - '0') * 10 + (s[1] - '0');
+	if (h > 23 || m > 59) {
+		return -1;
+	}
+	return h * 60 + m;
+}
+
+bool ui_minute_in_window(uint16_t minute, uint16_t start, uint16_t end)
+{
+	if (start == end) {
+		return true;
+	}
+	if (start < end) {
+		return minute >= start && minute < end;
+	}
+	return minute >= start || minute < end;
+}

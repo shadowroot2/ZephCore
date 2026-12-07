@@ -19,6 +19,7 @@
 #include "ui_mesh_actions.h"
 #include "display.h"
 #include <helpers/buzzer_gate.h>
+#include <helpers/led_gate.h>
 #include <helpers/ui/ui_timezone.h> /* ZEPHCORE: minute-resolution timezone */
 #include <helpers/TrackingMessage.h>
 
@@ -174,7 +175,9 @@ static const enum ui_page active_pages[] = {
 #if MC_DISPLAY_HAS_BACKLIGHT
 	UI_PAGE_BACKLIGHT,
 #endif
+#if ZEPHCORE_HAS_LEDS
 	UI_PAGE_LEDS,
+#endif
 	UI_PAGE_SHUTDOWN,
 #if UI_UPDATE_AVAILABLE
 	UI_PAGE_DFU,
@@ -198,7 +201,9 @@ static const enum ui_page active_pages[] = {
 #if MC_DISPLAY_HAS_BACKLIGHT
 	UI_PAGE_BACKLIGHT,
 #endif
+#if ZEPHCORE_HAS_LEDS
 	UI_PAGE_LEDS,
+#endif
 	UI_PAGE_ADVERT,
 	UI_PAGE_RECENT,
 	UI_PAGE_RADIO,
@@ -1799,11 +1804,37 @@ static void backlight_state_text(char *buf, size_t n)
 
 	if (bl == 0) {
 		snprintf(buf, n, "Backlight: off");
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	} else {
+		snprintf(buf, n, "Backlight: %u%% %us",
+			 (unsigned)mc_display_get_backlight_pct(), (unsigned)(uint16_t)(bl / 1000));
+#else
 	} else if (bl % 1000 == 0) {
 		snprintf(buf, n, "Backlight: %us", (unsigned)(bl / 1000));
 	} else {
 		snprintf(buf, n, "Backlight: %ums", (unsigned)bl);
+#endif
 	}
+}
+
+/* What a press does: on a PWM backlight the next step of stepBacklightLevel(). */
+static const char *backlight_hint(bool color)
+{
+	bool off = mc_display_get_auto_off_ms() == 0;
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	static char hint[16];
+	uint8_t pct = mc_display_get_backlight_pct();
+
+	if (off || pct < 100) {
+		snprintf(hint, sizeof(hint), "Press for %u%%",
+			 off ? 10U : (unsigned)(pct / 10 + 1) * 10U);
+		return hint;
+	}
+#endif
+	if (color) {
+		return off ? "Press to enable" : "Press to disable";
+	}
+	return off ? "Press to Enable" : "Press to Disable";
 }
 #endif
 
@@ -1845,13 +1876,12 @@ static void render_backlight_mono(void)
 {
 	char buf[24];
 	int y = CONTENT_Y;
-	bool off = mc_display_get_auto_off_ms() == 0;
 
 	backlight_state_text(buf, sizeof(buf));
 	mc_display_text(0, y, buf, false);
 	y += LINE_H;
 
-	draw_centered(y + 8, off ? "Press to Enable" : "Press to Disable");
+	draw_centered(y + 8, backlight_hint(false));
 }
 
 #if MC_DISPLAY_COLOR_PANEL
@@ -1865,8 +1895,7 @@ static void render_backlight_color(void)
 	mc_display_color_text(0, y, buf,
 			      off ? UI_COLOR_DISABLED : UI_COLOR_VALUE);
 	y += LINE_H + 4;
-	draw_centered_color(y, off ? "Press to enable" : "Press to disable",
-			    UI_COLOR_VALUE);
+	draw_centered_color(y, backlight_hint(true), UI_COLOR_VALUE);
 }
 #endif /* MC_DISPLAY_COLOR_PANEL */
 

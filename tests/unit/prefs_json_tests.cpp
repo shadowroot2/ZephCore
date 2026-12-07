@@ -407,3 +407,42 @@ TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to 30 s, sur
 	CHECK(companionPrefsFromJson(b, big));
 	CHECK(b.clock_timeout_s == 3600);
 }
+
+TEST(pjson_backlight_level, "UNIT-PJSON-019", "Backlight brightness and day/night window: defaults, prefs.json, range") {
+	NodePrefs p = defaults();
+	CHECK(p.bl_brightness == 100 && p.bl_start_min == 0 && p.bl_end_min == 0);
+
+	p.bl_brightness = 40; p.bl_start_min = 450; p.bl_end_min = 1320;
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.bl_brightness == 40 && client.bl_start_min == 450 && client.bl_end_min == 1320);
+	CHECK(repeater.bl_brightness == 40 && repeater.bl_start_min == 450 && repeater.bl_end_min == 1320);
+
+	MemStream bad("{zc:{bl_bright:0,bl_start:2000,bl_end:1440}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.bl_brightness == 100 && b.bl_start_min == 1439 && b.bl_end_min == 1439);
+}
+
+TEST(pjson_backlight_step, "UNIT-PJSON-020", "The PWM BACKLIGHT page steps off, 10, 20 ... 100 %, off") {
+	NodePrefs p = defaults();
+	p.bl_timeout_ms = 5000;
+	p.bl_brightness = 100;
+
+	CHECK(stepBacklightLevel(p) == 0 && p.bl_timeout_ms == 0);
+	for (uint8_t level = 10; level <= 100; level += 10) {
+		CHECK(stepBacklightLevel(p) == 5000 && p.bl_brightness == level);
+	}
+	CHECK(stepBacklightLevel(p) == 0 && p.bl_window_ms == 5000);
+
+	// A level set by bl.brightness goes to the next step above it.
+	CHECK(stepBacklightLevel(p) == 5000 && p.bl_brightness == 10);
+	p.bl_brightness = 45;
+	CHECK(stepBacklightLevel(p) == 5000 && p.bl_brightness == 50);
+	p.bl_brightness = 1;
+	CHECK(stepBacklightLevel(p) == 5000 && p.bl_brightness == 10);
+}

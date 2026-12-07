@@ -5267,6 +5267,9 @@ int main(void)
 	}
 	/* 0 is a real policy: the backlight never lights. */
 	mc_display_set_auto_off_ms(companion_mesh.prefs.bl_timeout_ms);
+	mc_display_set_backlight_pct(companion_mesh.prefs.bl_brightness);
+	mc_display_set_backlight_window(companion_mesh.prefs.bl_start_min,
+					companion_mesh.prefs.bl_end_min);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	ui_set_clock_face_timeout_s(companion_mesh.prefs.clock_timeout_s);

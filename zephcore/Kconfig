@@ -1503,8 +1503,26 @@ config ZEPHCORE_CHARGE_WAIT_DEFAULT_MILLIVOLTS
 	  off). A board whose battery curve puts the default too low sets its
 	  own in board.conf.
 
+config ZEPHCORE_BATTERY_LIPO
+	bool "LiPo cell profile"
+	help
+	  The board runs on a single LiPo cell: auto-shutdown defaults to
+	  3300 mV (on nRF52, where external power is detected) and no cutoff
+	  below 3200 mV is accepted. Set in the board's board.conf.
+
+config ZEPHCORE_AUTO_SHUTDOWN_MIN_MILLIVOLTS
+	int "Lowest auto-shutdown threshold the CLI accepts (mV)"
+	range 2800 4200
+	default 3200 if ZEPHCORE_BATTERY_LIPO
+	default 2800
+	help
+	  Floor of `autoshutdown.threshold` and `chargewait.threshold`. A cutoff
+	  saved below it rises to it at boot and stays on. A board whose cell
+	  should not go that low sets its own in board.conf.
+
 config ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
 	int "Low-battery auto-shutdown threshold (mV, 0 = disabled)"
+	default 3300 if ZEPHCORE_BATTERY_LIPO && SOC_SERIES_NRF52
 	default 3200 if SOC_SERIES_NRF52
 	default 0
 	help
@@ -1665,7 +1683,8 @@ config ZEPHCORE_UI_CLOCK_FACE
 	  30, 0 = never) the display shows the local time (HH:MM) in large
 	  digits, the date (DD.MM.YYYY) and the battery charge. It is redrawn
 	  when the minute changes; an e-paper panel is redrawn with the display
-	  off too, without the backlight. The first press only leaves it.
+	  off too, without the backlight. A press with the display off only
+	  lights it; the next one, while lit, takes the face down.
 	  Meant for watch-style boards.
 
 config ZEPHCORE_UI_DESIGN_JOYSTICK

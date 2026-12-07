@@ -22,6 +22,21 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* The board has an LED the firmware drives. Without one there is no LEDs page
+ * and no leds CLI. Host tests build no devicetree. */
+#if defined(__ZEPHYR__)
+#include <zephyr/devicetree.h>
+#define ZEPHCORE_HAS_LEDS (DT_NODE_EXISTS(DT_ALIAS(led0)) || \
+	DT_NODE_EXISTS(DT_ALIAS(led1)) || \
+	DT_NODE_EXISTS(DT_ALIAS(lora_tx_led)) || \
+	DT_NODE_EXISTS(DT_ALIAS(lora_tx_pwm_led)) || \
+	DT_NODE_EXISTS(DT_ALIAS(heartbeat_pwm_led)) || \
+	DT_NODE_EXISTS(DT_ALIAS(low_battery_led)) || \
+	DT_NODE_EXISTS(DT_ALIAS(ble_status_led)))
+#elif !defined(ZEPHCORE_HAS_LEDS)
+#define ZEPHCORE_HAS_LEDS 1
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

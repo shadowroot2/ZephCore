@@ -843,7 +843,7 @@ server loop drops the GPS button/switch actions; the button UI asks
 UI or headless): the v-contact alert above (companion only) and auto-shutdown
 (`autoshutdown [on|off]` at `autoshutdown.threshold`, kept in
 `auto_shutdown_threshold_mv`; `auto_shutdown_mv` is the live cutoff, 0 = off; companion default
-`CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS`, **3200 mV on nRF52**, 0 elsewhere
+`CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS`, **3200 mV on nRF52** (3300 with the LiPo profile), 0 elsewhere
 because ESP32 cannot tell USB power from battery; the server roles start with 0
 and, when it fires, post a notice in `alerts.group` and power off once it is
 on the air). Both sample every 30 s on the
@@ -853,7 +853,11 @@ and treat anything under 2000 mV as "no battery" (a board without a cell reads
 grace (8 s) for it to be fetched; a server has nobody to tell and stores the
 reason (`Low Voltage`) for the next boot instead. The UI only draws the warning
 (`ui_show_low_battery()`). A stored 3300 mV (the old default) is migrated to
-3200 once (`zc.aoff_set`). The policy is wired into the shared server loop
+3200 once (`zc.aoff_set`). The lowest cutoff and wait-for-charge threshold is the board's
+`CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MIN_MILLIVOLTS` (2800; 3200 with the LiPo profile, which is also the
+server-role default there); the prefs sanitizer raises a cutoff saved below it to it and leaves auto-shutdown on.
+The LiPo profile, `CONFIG_ZEPHCORE_BATTERY_LIPO` in a board.conf (ThinkNode M1, M3, M8, T1000-E), sets the cutoff to
+3300 on nRF52 and the floor to 3200. The policy is wired into the shared server loop
 (`server_main_common.cpp`), so the threshold is a server CLI command too, and
 `zc.auto_off_mv` / `zc.aoff_set` are common prefs keys rather than
 companion-only ones.
@@ -1208,6 +1212,9 @@ repeater still blinks on every transmit. `ui_common.c` overrides the weak `zephc
 hook so a CLI change also stops a lit heartbeat and refreshes the UI's LEDs page. Persisted in
 `NodePrefs.leds_disabled` (companion offset 93; repeater offset 120, magic-encoded — see §13).
 Does not cover the display backlight, which has its own UI brightness setting (`display_brightness`).
+A board with none of the LED aliases the drivers read (`ZEPHCORE_HAS_LEDS` in `helpers/led_gate.h`: `led0`,
+`led1`, `lora-tx-led`, `lora-tx-pwm-led`, `heartbeat-pwm-led`, `low-battery-led`, `ble-status-led`) has no
+LEDs page and no `leds` commands; they are not in its USB, app or remote help either.
 
 **LED brightness** (`set leds.brightness 0-100`): a board that aliases `heartbeat-pwm-led` /
 `lora-tx-pwm-led` drives that LED through PWM (`zephcore_led_pwm_write()`), and the PWM alias wins over
@@ -1291,7 +1298,7 @@ E-paper (SSD16xx): the auto-off keeps the image and puts the controller in deep 
 ### 8.2 Pages (Button UI)
 
 **Repeater and room server** (`ZEPHCORE_UI_SERVER`, `helpers/ui/ui_task.h`): Status, Radio, Backlight
-(boards with a frontlight supply), LEDs, Shutdown, and DFU on nRF52 and ESP32-S3 (a double press runs
+(boards with a frontlight supply), LEDs (boards with an LED), Shutdown, and DFU on nRF52 and ESP32-S3 (a double press runs
 `start dfu`); a bridge adds Bridge and Bridge info after Radio. Everything a companion owns is not
 compiled in: the messages, feed and quick-reply code (and the `ui_state` they need), the SOS, tracking,
 NAV, off-grid, Bluetooth, WiFi and buzzer-mode pages and their key actions, the SOS hold gesture and the
@@ -1302,7 +1309,7 @@ applied on the main thread (`MESH_EVENT_UI_ACTION` in `server_main_common.cpp`).
 **Companion** (up to 17 pages): Messages, Public, Recent, Radio, Traffic,
 Bluetooth, WiFi (WiFi companion builds only), Advert, GPS, Tracking, SOS,
 Buzzer (if buzzer present), Backlight (e-paper frontlight boards),
-LEDs, Sensors, Offgrid, DFU (nRF52: reboot to the
+LEDs (boards with an LED), Sensors, Offgrid, DFU (nRF52: reboot to the
 BLE DFU bootloader; ESP32 BLE OTA builds: open the BLE OTA window; absent
 elsewhere), Shutdown. Manual shutdown renders `Power OFF` before entering the
 shared power-off path; e-paper retains the final frame.
@@ -1310,8 +1317,9 @@ shared power-off path; e-paper retains the final frame.
 With `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8) a **clock face** covers the page after `clock.timeout`
 seconds without a press (`clock_timeout_s`, default 30, `0` = never; applied at boot on every role): local `HH:MM`
 in the 6x8 font magnified to the panel (`mc_display_text_scaled()`), the date `DD.MM.YYYY` centered on the bottom
-row, the battery percentage top right, no top bar or page dots. It is not a page: navigation is unchanged, the
-first press only takes it down (consumed like a wake) and every press restarts the wait. It does not come up while
+row, the battery percentage top right, no top bar or page dots. It is not a page: navigation is unchanged. On
+the face a press with the display off only lights it and a press while it is lit takes the face down (both
+consumed like a wake); every other press restarts the wait. It does not come up while
 navigation is active. While it is up, `ui_set_clock()` schedules a render when the minute turns over, so it lags
 the minute by up to one clock push (companion housekeeping, 5 s; repeater and room server, the maintenance wake,
 up to 60 s). E-paper renders with the display off, so the face stays current after the auto-off with the
@@ -1324,6 +1332,18 @@ none was kept). `0` means the backlight never lights, message blinks included.
 Every role applies the stored `bl.timeout` at boot, right after the prefs load.
 On joystick and keyboard UIs the screen-off setting sets the lit window only while the backlight is on: it never
 re-lights a backlight that `bl off` switched off.
+
+A backlight is a regulator (`disp_pwr_enable`) or a PWM channel (`disp_backlight_pwm`, a `pwm-leds` child,
+ThinkNode M8); `MC_DISPLAY_HAS_BACKLIGHT` covers both. A PWM one lights at `bl.brightness` (`bl_brightness`,
+1..100 %, default 100), and its Backlight page steps off -> 10 -> 20 ... 100 % -> off (`stepBacklightLevel()`),
+on the companion's mesh thread and on the server roles' main thread (`UI_ACTION_BL_STEP`). The PWM needs an
+instance of its own: channels of one instance share the period, which the buzzer changes.
+`bl.start_time` .. `bl.end_time` (`bl_start_min`, `bl_end_min`, local minutes) is a day/night window: outside
+it `backlight_set()` keeps the backlight dark, blinks included, while the display works. It wraps midnight when
+the end is earlier, start equal to end is all day, and a clock that is not set leaves it open. The window is
+checked against each clock push (`mc_display_backlight_clock()`, next to `ui_set_clock()` on both role loops),
+so it switches up to one push late. In the remote help the backlight lines are `help ui.bl`, reached from the
+last line of `ui` on the server roles (their group list is full) and listed among the groups on the companion.
 
 The **Messages** page is the status it has always been — message count,
 link state, offgrid and uptime. The **Public** page holds the conversation

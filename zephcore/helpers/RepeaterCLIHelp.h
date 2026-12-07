@@ -171,15 +171,26 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #if REPEATER_HELP_HAS_DISPLAY_ROTATE
 		"\nget/set display.rotate"
 #endif
-#if MC_DISPLAY_HAS_BACKLIGHT
-		"\nget/set bl.timeout"
-#endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 		"\nget/set clock.timeout"
 #endif
 		"\nget/set input.rotate\nget/set tz.offset"
+#if MC_DISPLAY_HAS_BACKLIGHT
+		"\nhelp ui.bl"
+#endif
 #endif
 		);
+#endif
+#if REPEATER_HELP_HAS_DISPLAY
+#if MC_DISPLAY_HAS_BACKLIGHT
+	/* Backlight settings, reached from the last line of ui: the group list
+	 * has no room for it. */
+	REMOTE_HELP_STRING(ui_bl,
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		"get/set bl.brightness\n"
+#endif
+		"get/set bl.end_time\nget/set bl.start_time\nget/set bl.timeout");
+#endif
 #endif
 	REMOTE_HELP_STRING(power,
 		"power\n"
@@ -283,6 +294,11 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 	if (strcmp(line, "help gps") == 0) return gps;
 #if REPEATER_HELP_HAS_UI
 	if (strcmp(line, "help ui") == 0) return ui + 1;  /* lines start with \n */
+#endif
+#if REPEATER_HELP_HAS_DISPLAY
+#if MC_DISPLAY_HAS_BACKLIGHT
+	if (strcmp(line, "help ui.bl") == 0) return ui_bl;
+#endif
 #endif
 	if (strcmp(line, "help power") == 0) return power;
 	if (strcmp(line, "help bat") == 0) return bat;

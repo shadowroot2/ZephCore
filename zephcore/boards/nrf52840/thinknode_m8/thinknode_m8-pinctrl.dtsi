@@ -9,6 +9,7 @@
  * I2C0 (RTC/sensors):  SDA=P0.26, SCL=P0.27
  * UART0 (GPS 115200):  TX=P1.04 (→GPS RX), RX=P1.02 (←GPS TX)
  * PWM0 (buzzer):       P1.01
+ * PWM1 (frontlight):   P1.11
  * QSPI (MX25R1635F):   SCK=P1.14, CS=P1.15, IO0=P1.12, IO1=P1.13,
  *                      IO2=P0.07, IO3=P0.05
  */
@@ -90,6 +91,19 @@
 	pwm0_sleep: pwm0_sleep {
 		group1 {
 			psels = <NRF_PSEL(PWM_OUT0, 1, 1)>;
+			low-power-enable;
+		};
+	};
+
+	pwm1_default: pwm1_default {
+		group1 {
+			psels = <NRF_PSEL(PWM_OUT0, 1, 11)>;
+		};
+	};
+
+	pwm1_sleep: pwm1_sleep {
+		group1 {
+			psels = <NRF_PSEL(PWM_OUT0, 1, 11)>;
 			low-power-enable;
 		};
 	};

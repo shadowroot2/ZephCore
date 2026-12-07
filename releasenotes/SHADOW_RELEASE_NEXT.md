@@ -151,9 +151,30 @@ divider, as in MeshCore. The Pico W cannot tell USB from battery, so auto-shutdo
 New board `thinknode_m8`: the nRF52840 + SX1262 watch with a 1.54" e-paper, AG3352Q GNSS, PCF8563 RTC,
 buzzer and QSPI flash. After `clock.timeout` seconds without a press (default 30, `0` = off) the screen shows
 a clock face: the time (HH:MM) in large digits, the date (07.12.2026) and the battery charge, redrawn every
-minute even after the screen times out, without lighting the frontlight. The first press takes it down.
+minute even after the screen times out, without lighting the frontlight. A press lights the screen, the next one (while lit) shows the menu.
 The encoder push is Enter, button E pages (one tap next, two taps back); turning the encoder does nothing yet.
 Not tested on hardware and not in releases yet.
+
+## Backlight brightness and a day/night window
+
+On the ThinkNode M8 the frontlight dims: `set bl.brightness <1-100>` (default 100 %), and a press on the
+BACKLIGHT page steps off -> 10 -> 20 ... 100 % -> off. On every board with a separate backlight,
+`set bl.start_time <H:MM>` and `set bl.end_time <H:MM>` limit it to a window of local time (`7:30`, `23:59`;
+`19:00` .. `7:00` is night only); outside it the backlight does not light, the screen works. Start equal to end
+(the default) is all day. In the help the backlight settings moved to `help ui.bl`.
+
+## LiPo profile: auto-shutdown at 3.3 V, never below 3.2 V
+
+On boards with the LiPo profile (`CONFIG_ZEPHCORE_BATTERY_LIPO`: ThinkNode M1, M3, M8 and T1000-E) auto-shutdown
+defaults to 3300 mV, and `autoshutdown.threshold` and `chargewait.threshold`
+accept 3200..4200 mV, protecting their LiPo cells. A node that already saved the old 3200 keeps it
+(`set autoshutdown.threshold 3300` changes it); a
+lower value saved before rises to 3200 at boot and auto-shutdown stays on. Other boards keep 2800.
+
+## No LED page or commands on boards without LEDs
+
+A board with no LED (the ThinkNode M8) no longer shows the LEDs page or accepts `leds`, `get/set leds`,
+`leds.hb`, `leds.radio` and `leds.brightness`; the help lists none of them.
 
 ## ThinkNode M1 and T-ECHO stay off after Power OFF
 

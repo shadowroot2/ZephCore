@@ -6,6 +6,7 @@
 #include <zephyr/sys/util.h>
 #if defined(__ZEPHYR__)
 #include <helpers/ui/display.h>
+#include <helpers/led_gate.h>
 #endif
 /* Host tests build no devicetree: no backlight window to name. */
 #ifndef MC_DISPLAY_HAS_BACKLIGHT
@@ -179,7 +180,11 @@ static inline const char *companion_app_cli_help(const char *line)
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
 		       " | wifi"
 #endif
-		       " | extra | ui | power | stat | sys\n"
+		       " | extra | ui"
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+		       " | ui.bl"
+#endif
+		       " | power | stat | sys\n"
 		       "Use: help <group>";
 	}
 	if (strcmp(line, "help id") == 0) {
@@ -271,17 +276,29 @@ static inline const char *companion_app_cli_help(const char *line)
 		       "leds [on|off]\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
-#if MC_DISPLAY_HAS_BACKLIGHT
-		       "bl [on|off]\nget/set bl.timeout\n"
-#endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 		       "get/set clock.timeout\n"
 #endif
-		       "get/set display.rotate\nget/set input.rotate\n"
+		       "get/set display.rotate\nget/set input.rotate"
+#if ZEPHCORE_HAS_LEDS
+		       "\n"
 #endif
+#endif
+#if ZEPHCORE_HAS_LEDS
 		       "get/set leds.hb\n"
-		       "get/set leds.radio";
+		       "get/set leds.radio"
+#endif
+		       ;
 	}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	if (strcmp(line, "help ui.bl") == 0) {
+		return "bl [on|off]\n"
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		       "get/set bl.brightness\n"
+#endif
+		       "get/set bl.end_time\nget/set bl.start_time\nget/set bl.timeout";
+	}
+#endif
 	if (strcmp(line, "help power") == 0) {
 		return "bat\nautoshutdown [on|off]\nget/set adc.multiplier\n"
 		       "get/set autoshutdown.emergency\nget/set autoshutdown.threshold\n"
@@ -300,7 +317,11 @@ static inline const char *companion_remote_cli_help(const char *line)
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
 		       " | wifi"
 #endif
-		       " | extra | ui | power | stat | sys\nUse: help <group>";
+		       " | extra | ui"
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+		       " | ui.bl"
+#endif
+		       " | power | stat | sys\nUse: help <group>";
 	}
 	if (strcmp(line, "help id") == 0) {
 		return "get role\nget ble.name\nget/set name\nget/set owner.info\nget public.key";
@@ -373,21 +394,30 @@ static inline const char *companion_remote_cli_help(const char *line)
 		       "leds [on|off]\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
-#if MC_DISPLAY_HAS_BACKLIGHT
-		       "bl [on|off]\n"
-#endif
-#if MC_DISPLAY_HAS_BACKLIGHT
-		       "get/set bl.timeout\n"
-#endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 		       "get/set clock.timeout\n"
 #endif
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-		       "get buzzer\n"
+		       "get buzzer"
+#if ZEPHCORE_HAS_LEDS
+		       "\n"
 #endif
-		       "get/set leds.hb\nget/set leds.radio";
+#endif
+#if ZEPHCORE_HAS_LEDS
+		       "get/set leds.hb\nget/set leds.radio"
+#endif
+		       ;
 	}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	if (strcmp(line, "help ui.bl") == 0) {
+		return "bl [on|off]\n"
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		       "get/set bl.brightness\n"
+#endif
+		       "get/set bl.end_time\nget/set bl.start_time\nget/set bl.timeout";
+	}
+#endif
 	if (strcmp(line, "help power") == 0) {
 		return "bat\nautoshutdown\nget adc.multiplier\n"
 		       "get autoshutdown.emergency\nget autoshutdown.threshold";
@@ -445,8 +475,10 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"tracking", "tracking on",
 		"tracking off", "nav", "wp list",
 #endif
-		"fall on", "fall off", "leds on", "leds off", "buzz on", "buzz off",
-		"buzz", "leds",
+		"fall on", "fall off", "buzz on", "buzz off", "buzz",
+#if ZEPHCORE_HAS_LEDS
+		"leds on", "leds off", "leds",
+#endif
 		"stats-packets", "stats-radio", "stats-core",
 		"gps setloc", "gps advert",
 #if COMPANION_HAS_GPS
@@ -466,10 +498,16 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"get tracking.group", "get tracking.interval",
 #endif
 		"get fall.sens",
-		"get leds.hb", "get leds.radio", "get adc.multiplier",
+#if ZEPHCORE_HAS_LEDS
+		"get leds.hb", "get leds.radio",
+#endif
+		"get adc.multiplier",
 		"autoshutdown", "get autoshutdown.emergency", "get autoshutdown.threshold", "bat",
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-		"get bl.timeout",
+		"get bl.timeout", "get bl.end_time", "get bl.start_time",
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
+		"get bl.brightness",
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 		"get clock.timeout",
@@ -488,10 +526,15 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 #if COMPANION_HAS_GPS
 		"set gps duty ",
 #endif
-		"set fall.sens ", "set leds.hb ",
-		"set leds.radio ",
+		"set fall.sens ",
+#if ZEPHCORE_HAS_LEDS
+		"set leds.hb ", "set leds.radio ",
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-		"set bl.timeout ",
+		"set bl.timeout ", "set bl.end_time ", "set bl.start_time ",
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
+		"set bl.brightness ",
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 		"set clock.timeout ",
@@ -510,9 +553,11 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
  * "buzz" report the current value via its get form. */
 static inline const char *companion_cli_alias_command(const char *line)
 {
+#if ZEPHCORE_HAS_LEDS
 	if (strcmp(line, "leds on") == 0) return "set leds on";
 	if (strcmp(line, "leds off") == 0) return "set leds off";
 	if (strcmp(line, "leds") == 0) return "get leds";
+#endif
 	if (strcmp(line, "buzz on") == 0) return "set buzzer on";
 	if (strcmp(line, "buzz off") == 0) return "set buzzer off";
 	if (strcmp(line, "buzz") == 0) return "get buzzer";

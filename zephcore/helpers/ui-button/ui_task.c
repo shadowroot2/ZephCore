@@ -1393,10 +1393,12 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 	}
 
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
-	/* Every press restarts the clock face wait; the press that takes the
-	 * face down is consumed like a wake. */
-	if (clock_face_leave()) {
+	/* On the clock face a press with the display off only lights it; a
+	 * press while it is lit takes the face down. Either is consumed like a
+	 * wake. Every other press restarts the face's wait. */
+	if (get_state()->clock_face) {
 		if (mc_display_is_on()) {
+			clock_face_leave();
 			mc_display_reset_auto_off();
 		} else {
 			mc_display_on();
@@ -1405,6 +1407,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		schedule_render();
 		return;
 	}
+	clock_face_arm();
 #endif
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY

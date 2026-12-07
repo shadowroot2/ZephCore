@@ -98,6 +98,7 @@ static const NodePrefs* cliDefaults() {
 #define CLI_HAS_HB_LED     (DT_NODE_HAS_PROP(DT_ALIAS(led0), gpios) || \
 			    DT_NODE_HAS_PROP(DT_ALIAS(led1), gpios))
 
+#if ZEPHCORE_HAS_LEDS
 struct CliModeName { const char* name; uint8_t val; };
 
 static const CliModeName LEDS_RADIO_NAMES[] = {
@@ -124,6 +125,7 @@ static const char* cliModeName(const CliModeName* tbl, size_t n, uint8_t v) {
 /* Returns the mode value, or -1 if the argument matches nothing. "default"
  * resolves through cliDefaults() like every other setting. */
 static int cliModeValue(const CliModeName* tbl, size_t n, const char* arg, uint8_t def_val);
+#endif
 
 static const char* cliSkipSpace(const char* s) {
 	while (*s == ' ') s++;
@@ -136,6 +138,7 @@ static bool cliIsDefault(const char* arg) {
 	return *cliSkipSpace(s + 7) == '\0';
 }
 
+#if ZEPHCORE_HAS_LEDS
 static int cliModeValue(const CliModeName* tbl, size_t n, const char* arg, uint8_t def_val) {
 	const char* s = cliSkipSpace(arg);
 	if (cliIsDefault(s)) return (int)def_val;
@@ -144,6 +147,7 @@ static int cliModeValue(const CliModeName* tbl, size_t n, const char* arg, uint8
 	}
 	return -1;
 }
+#endif
 
 /* Integer argument, or "default".  false = unparseable; the caller reports
  * usage rather than acting on a silently-zeroed value. */
@@ -350,6 +354,7 @@ void CommonCLI::scheduleReboot(uint8_t type)
  * not fold the input buffer: a value can be the second token (`password
  * <value>`). */
 void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, char* reply) {
+#if ZEPHCORE_HAS_LEDS
 	/* "leds [on|off]": the short form of get/set leds, as on a companion. */
 	if (strcmp(command, "leds") == 0) {
 		command = "get leds";
@@ -358,6 +363,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 	} else if (strcmp(command, "leds off") == 0) {
 		command = "set leds off";
 	}
+#endif
 	if (handleRadioCmd(sender_timestamp, command, reply)) {  // is a radio CLI command?
 		return;
 	}
@@ -1201,6 +1207,7 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		}
 		return;
 	}
+#if ZEPHCORE_HAS_LEDS
 	/* MUST stay above the "leds" branch: that one compares only the first
 	 * four characters, so "leds.radio"/"leds.hb"/"leds.brightness" all
 	 * match it and would otherwise return the master switch instead. */
@@ -1216,6 +1223,9 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		snprintf(reply, CLI_REPLY_SIZE, "> %u%%", (unsigned)_prefs->led_brightness);
 	} else if (memcmp(config, "leds", 4) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %s", _prefs->leds_disabled ? "off" : "on");
+#else
+	if (false) {
+#endif
 #ifndef ZEPHCORE_REPEATER
 	} else if (memcmp(config, "buzzer", 6) == 0) {
 		uint8_t mode = zephcore_buzzer_mode_from_prefs(_prefs->buzzer_quiet);
@@ -1352,6 +1362,16 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 	} else if (memcmp(config, "bl.timeout", 10) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %u s",
 			 mc_display_get_auto_off_ms() / 1000);
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	} else if (memcmp(config, "bl.start_time", 13) == 0 || memcmp(config, "bl.end_time", 11) == 0) {
+		uint16_t m = config[3] == 's' ? _prefs->bl_start_min : _prefs->bl_end_min;
+
+		snprintf(reply, CLI_REPLY_SIZE, "> %02u:%02u", (unsigned)(m / 60), (unsigned)(m % 60));
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
+	} else if (memcmp(config, "bl.brightness", 13) == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %u%%", (unsigned)_prefs->bl_brightness);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	} else if (memcmp(config, "clock.timeout", 13) == 0) {
@@ -1506,6 +1526,7 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 
 void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, char* reply) {
 	const char* config = &command[4];
+#if ZEPHCORE_HAS_LEDS
 	if (memcmp(config, "leds.radio ", 11) == 0) {
 		/* What the LoRa activity LED reacts to. Below the master switch:
 		 * "set leds off" keeps it dark whatever this says. */
@@ -1561,6 +1582,9 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			savePrefs();
 			strcpy(reply, "OK");
 		}
+#else
+	if (false) {
+#endif
 #ifndef ZEPHCORE_REPEATER
 	} else if (memcmp(config, "buzzer ", 7) == 0) {
 		/* 0 = silent, 1 = sound + vibration, 2 = vibration only,
@@ -1994,6 +2018,44 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			mc_display_reset_auto_off();
 			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.timeout=%u",
 				 (unsigned)v);
+		}
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	} else if (memcmp(config, "bl.start_time ", 14) == 0 || memcmp(config, "bl.end_time ", 12) == 0) {
+		/* Day/night window, local time; start == end = all day. */
+		bool start = config[3] == 's';
+		int m = ui_parse_hhmm(&config[start ? 14 : 12]);
+
+		if (m < 0) {
+			snprintf(reply, CLI_REPLY_SIZE, "Error: %s H:MM (0:00..23:59)",
+				 start ? "bl.start_time" : "bl.end_time");
+		} else {
+			if (start) {
+				_prefs->bl_start_min = (uint16_t)m;
+			} else {
+				_prefs->bl_end_min = (uint16_t)m;
+			}
+			savePrefs();
+			mc_display_set_backlight_window(_prefs->bl_start_min, _prefs->bl_end_min);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - %s=%02d:%02d",
+				 start ? "bl.start_time" : "bl.end_time", m / 60, m % 60);
+		}
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
+	} else if (memcmp(config, "bl.brightness ", 14) == 0) {
+		/* PWM backlight brightness while lit, 1..100 %. */
+		const char *val = &config[14];
+		char *end;
+		unsigned long v = strtoul(val, &end, 10);
+		bool trailing_pct = (*end == '%' && end[1] == '\0');
+
+		if (end == val || (*end != '\0' && !trailing_pct) || v < 1 || v > 100) {
+			strcpy(reply, "Error: bl.brightness <1-100>");
+		} else {
+			_prefs->bl_brightness = (uint8_t)v;
+			savePrefs();
+			mc_display_set_backlight_pct(_prefs->bl_brightness);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.brightness=%u%%", (unsigned)v);
 		}
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE

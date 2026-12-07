@@ -536,7 +536,13 @@ extern "C" void mesh_handle_ui_actions(void)
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	if (actions & UI_ACTION_BL_TIMEOUT_TOGGLE) {
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		uint32_t ms = stepBacklightLevel(s_mesh->prefs);
+
+		mc_display_set_backlight_pct(s_mesh->prefs.bl_brightness);
+#else
 		uint32_t ms = setBacklightEnabled(s_mesh->prefs, s_mesh->prefs.bl_timeout_ms == 0);
+#endif
 		mc_display_set_auto_off_ms(ms);
 		if (ms > 0) {
 			mc_display_on();
@@ -546,7 +552,8 @@ extern "C" void mesh_handle_ui_actions(void)
 		buzzer_play(ms > 0 ? MELODY_LED_ON : MELODY_LED_OFF);
 #endif
 		ui_request_render();
-		LOG_INF("bl_timeout=%u ms (button)", (unsigned)ms);
+		LOG_INF("bl_timeout=%u ms, bl_brightness=%u%% (button)", (unsigned)ms,
+			(unsigned)s_mesh->prefs.bl_brightness);
 		need_save = true;
 	}
 #endif
@@ -601,6 +608,9 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 	ui_set_clock(s_rtc_clock->getCurrentTime());
 	ui_set_timezone_offset_minutes(tz_offset_minutes(s_mesh->prefs.tz_offset));
 	ui_set_tz(tz_offset_minutes(s_mesh->prefs.tz_offset));
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	mc_display_backlight_clock(s_rtc_clock->getCurrentTime());
+#endif
 
 	ui_push_radio_state(*s_lora_radio);
 	/* The app and the CLI change it too. */

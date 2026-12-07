@@ -672,6 +672,7 @@ extern "C" void mesh_set_leds_disabled(bool disabled)
 #define UI_ACTION_GPS_ON        BIT(2)
 #define UI_ACTION_GPS_OFF       BIT(3)
 #define UI_ACTION_DFU           BIT(4)
+#define UI_ACTION_BL_STEP       BIT(5)
 static atomic_t pending_ui_actions;
 
 static void post_ui_action(atomic_val_t action)
@@ -693,6 +694,12 @@ extern "C" void mesh_send_zerohop_advert(void)
 extern "C" void mesh_reboot_to_dfu(void)
 {
 	post_ui_action(UI_ACTION_DFU);
+}
+
+/* The BACKLIGHT page: on/off, or a brightness step on a PWM backlight. */
+extern "C" void mesh_bl_timeout_toggle(void)
+{
+	post_ui_action(UI_ACTION_BL_STEP);
 }
 
 extern "C" void mesh_gps_set_enabled(bool enable)
@@ -817,6 +824,24 @@ static void server_event_loop(void)
 
 				server_role->handle_command(dfu, reply);
 			}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+			if (actions & UI_ACTION_BL_STEP) {
+				NodePrefs *p = server_role->prefs;
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+				uint32_t ms = stepBacklightLevel(*p);
+
+				mc_display_set_backlight_pct(p->bl_brightness);
+#else
+				uint32_t ms = setBacklightEnabled(*p, p->bl_timeout_ms == 0);
+#endif
+				mc_display_set_auto_off_ms(ms);
+				if (ms > 0) {
+					mc_display_on();
+				}
+				server_role->callbacks->savePrefs();
+				ui_request_render();
+			}
+#endif
 #if ZEPHCORE_HAS_GPS
 			char gps_on[] = "gps on";
 			char gps_off[] = "gps off";
@@ -895,6 +920,9 @@ static void server_event_loop(void)
 				ui_set_timezone_offset_minutes(tz_offset_minutes(server_role->prefs->tz_offset));
 				ui_set_tz(tz_offset_minutes(server_role->prefs->tz_offset));
 			}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+			mc_display_backlight_clock(rtc_clock.getCurrentTime());
+#endif
 
 #ifdef ZEPHCORE_LORA
 			/* Refresh live radio state (noise floor, TX power
@@ -1082,6 +1110,8 @@ int server_main(const ServerRole &role)
 	data_store.loadPrefs(*role.prefs);
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 	mc_display_set_auto_off_ms(role.prefs->bl_timeout_ms);
+	mc_display_set_backlight_pct(role.prefs->bl_brightness);
+	mc_display_set_backlight_window(role.prefs->bl_start_min, role.prefs->bl_end_min);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	ui_set_clock_face_timeout_s(role.prefs->clock_timeout_s);

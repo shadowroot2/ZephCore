@@ -50,3 +50,22 @@ TEST(ui_clock_face, "UNIT-UI-003", "Watch face time and date are local, across m
     }
     ui_set_timezone_offset_minutes(300);
 }
+
+TEST(ui_backlight_window, "UNIT-UI-004", "Backlight times parse as H:MM or HH:MM; the window wraps midnight") {
+    CHECK(ui_parse_hhmm("7:30") == 450);
+    CHECK(ui_parse_hhmm("07:30") == 450);
+    CHECK(ui_parse_hhmm("0:00") == 0);
+    CHECK(ui_parse_hhmm("23:59") == 1439);
+    const char *bad[] = {"", ":30", "7", "7:3", "7:300", "24:00", "7:60", "123:00", "7:30 ", "a:00",
+                         "99999999999:00"};
+    for (const char *s : bad) {
+        CHECK(ui_parse_hhmm(s) == -1);
+    }
+
+    CHECK(ui_minute_in_window(0, 0, 0) && ui_minute_in_window(1000, 600, 600));
+    CHECK(ui_minute_in_window(450, 450, 1320) && ui_minute_in_window(1319, 450, 1320));
+    CHECK(!ui_minute_in_window(1320, 450, 1320) && !ui_minute_in_window(449, 450, 1320));
+    CHECK(ui_minute_in_window(1140, 1140, 420) && ui_minute_in_window(0, 1140, 420));
+    CHECK(ui_minute_in_window(419, 1140, 420));
+    CHECK(!ui_minute_in_window(420, 1140, 420) && !ui_minute_in_window(1139, 1140, 420));
+}

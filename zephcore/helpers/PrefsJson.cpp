@@ -81,6 +81,9 @@ protected:
 		def("bl_timeout", _p->bl_timeout_ms);
 		def("bl_window", _p->bl_window_ms);
 		def("clock_to", _p->clock_timeout_s);
+		def("bl_bright", _p->bl_brightness);
+		def("bl_start", _p->bl_start_min);
+		def("bl_end", _p->bl_end_min);
 		def("pwr_sav_set", _p->powersaving_set);
 		def("gps_stby", _p->gps_standby_max);
 		/* Low-battery auto-shutdown: every role that protects a cell, not

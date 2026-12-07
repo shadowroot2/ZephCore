@@ -99,8 +99,8 @@ bool mc_display_is_on(void);
  */
 bool mc_display_is_epd(void);
 
-/* True when the panel carries its own backlight regulator (an e-paper
- * frontlight or similar) that the driver switches with display on/off. */
+/* True when the panel carries its own backlight (an e-paper frontlight or
+ * similar) that the driver switches with display on/off. */
 bool mc_display_has_backlight(void);
 
 /* Color overlay support is compiled only when the devicetree names a raw
@@ -148,10 +148,29 @@ bool mc_display_has_backlight(void);
 #define MC_DISPLAY_ROTATE_SUPPORTED 0
 #endif
 
-/* A board whose backlight is a regulator of its own (an e-paper
- * frontlight, "disp_pwr_enable"): only those show and set a backlight
+/* A board whose backlight is its own switch (an e-paper frontlight): a
+ * regulator ("disp_pwr_enable") or a PWM channel ("disp_backlight_pwm", a
+ * pwm-leds child, which also dims). Only those show and set a backlight
  * window. */
-#define MC_DISPLAY_HAS_BACKLIGHT DT_NODE_EXISTS(DT_NODELABEL(disp_pwr_enable))
+#define MC_DISPLAY_HAS_BACKLIGHT_PWM DT_NODE_EXISTS(DT_NODELABEL(disp_backlight_pwm))
+#define MC_DISPLAY_HAS_BACKLIGHT \
+	(DT_NODE_EXISTS(DT_NODELABEL(disp_pwr_enable)) || MC_DISPLAY_HAS_BACKLIGHT_PWM)
+
+/**
+ * Brightness of a PWM backlight in percent (1..100), applied live while it is
+ * lit and kept for the next time it lights. No-op without a PWM backlight.
+ */
+void mc_display_set_backlight_pct(uint8_t pct);
+uint8_t mc_display_get_backlight_pct(void);
+
+/**
+ * Day/night window for the backlight, local minutes since midnight: outside
+ * [start, end) it stays dark (end < start wraps midnight, equal = all day).
+ * mc_display_backlight_clock() feeds the UTC time it is checked against;
+ * until a set clock arrives the window is open.
+ */
+void mc_display_set_backlight_window(uint16_t start_min, uint16_t end_min);
+void mc_display_backlight_clock(uint32_t utc_epoch);
 
 /**
  * Rotate the panel 180 degrees, for cases that mount the screen upside down

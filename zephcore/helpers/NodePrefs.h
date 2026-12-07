@@ -236,6 +236,14 @@ struct NodePrefs {
 	 * ("clock.timeout", CONFIG_ZEPHCORE_UI_CLOCK_FACE); 0 = never. */
 	uint16_t clock_timeout_s;
 
+	/* PWM backlight brightness while lit, 1..100 % ("bl.brightness"). */
+	uint8_t bl_brightness;
+
+	/* Local minutes since midnight the backlight may light from / until
+	 * ("bl.start_time", "bl.end_time"); equal = all day. */
+	uint16_t bl_start_min;
+	uint16_t bl_end_min;
+
 	/* Hours from UTC, -12..+14 in quarter hours (float, as upstream), applied
 	 * only when formatting a clock for the local display. It must never reach
 	 * RTCClock or any timestamp that leaves this node. See tz_offset.h. */
@@ -278,7 +286,7 @@ struct NodePrefs {
 	uint8_t display_brightness;     // 0 = default (100%), else 10–100
 	uint8_t wake_on_msg;            // 0 = don't wake display on message, 1 = wake (default)
 	uint16_t screen_off_secs;       // 0 = default (Kconfig), else 5–300
-	uint16_t auto_shutdown_mv;      // low-batt auto-shutdown threshold; 0 = off, else 2800–4200
+	uint16_t auto_shutdown_mv;      // low-batt auto-shutdown threshold; 0 = off, else AUTO_SHUTDOWN_MIN_MV–4200
 	/* 1 = auto_shutdown_mv is a choice made after the default moved from
 	 * 3300 to 3200 mV; a stored 3300 without it is the old default and
 	 * becomes 3200 once (PrefsJson, the legacy loader). */
@@ -343,7 +351,7 @@ struct NodePrefs {
 	uint8_t chargewait_buzzer;
 	uint32_t chargewait_since;      // RTC seconds when the wait began, 0 = unknown
 	/* `autoshutdown.threshold`: the cutoff `autoshutdown on` applies; equals
-	 * auto_shutdown_mv while it is on (2800–4200). */
+	 * auto_shutdown_mv while it is on (AUTO_SHUTDOWN_MIN_MV–4200). */
 	uint16_t auto_shutdown_threshold_mv;
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
@@ -382,6 +390,22 @@ static inline uint32_t setBacklightEnabled(NodePrefs& prefs, bool enabled)
 	} else if (prefs.bl_timeout_ms == 0) {
 		prefs.bl_timeout_ms = backlightWindowMs(prefs);
 	}
+	return prefs.bl_timeout_ms;
+}
+
+/* The BACKLIGHT page on a PWM backlight: off -> 10 -> 20 ... 100 % -> off.
+ * From a level set by "bl.brightness" it goes to the next step above it.
+ * Returns the lit window, 0 when it switched the backlight off. */
+static inline uint32_t stepBacklightLevel(NodePrefs& prefs)
+{
+	if (prefs.bl_timeout_ms == 0) {
+		prefs.bl_brightness = 10;
+		return setBacklightEnabled(prefs, true);
+	}
+	if (prefs.bl_brightness >= 100) {
+		return setBacklightEnabled(prefs, false);
+	}
+	prefs.bl_brightness = (uint8_t)((prefs.bl_brightness / 10 + 1) * 10);
 	return prefs.bl_timeout_ms;
 }
 
@@ -439,9 +463,14 @@ static inline uint8_t saneEnum(uint8_t v, uint8_t max) { return (v <= max) ? v :
 #else
 #define AUTO_SHUTDOWN_DEFAULT_MV 0
 #endif
-/* The default `autoshutdown.threshold`; 2800 mV on the server roles. */
-#define AUTO_SHUTDOWN_ON_MV (AUTO_SHUTDOWN_DEFAULT_MV > 0 ? AUTO_SHUTDOWN_DEFAULT_MV : 2800)
+/* The lowest cutoff the CLI accepts (the board's, Kconfig). */
+#ifdef CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MIN_MILLIVOLTS
+#define AUTO_SHUTDOWN_MIN_MV CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MIN_MILLIVOLTS
+#else
 #define AUTO_SHUTDOWN_MIN_MV 2800
+#endif
+/* The default `autoshutdown.threshold`; the floor on the server roles. */
+#define AUTO_SHUTDOWN_ON_MV (AUTO_SHUTDOWN_DEFAULT_MV > 0 ? AUTO_SHUTDOWN_DEFAULT_MV : AUTO_SHUTDOWN_MIN_MV)
 /* `chargewait.threshold` until one is set (the board's, Kconfig); same
  * range as autoshutdown. */
 #ifdef CONFIG_ZEPHCORE_CHARGE_WAIT_DEFAULT_MILLIVOLTS
@@ -454,8 +483,9 @@ static inline uint8_t saneEnum(uint8_t v, uint8_t max) { return (v <= max) ? v :
 static inline void auto_shutdown_sync_threshold(NodePrefs *p) {
 	if (p->auto_shutdown_mv != 0) {
 		p->auto_shutdown_threshold_mv = p->auto_shutdown_mv;
-	} else if (p->auto_shutdown_threshold_mv < AUTO_SHUTDOWN_MIN_MV ||
-		   p->auto_shutdown_threshold_mv > 4200) {
+	} else if (p->auto_shutdown_threshold_mv < AUTO_SHUTDOWN_MIN_MV) {
+		p->auto_shutdown_threshold_mv = AUTO_SHUTDOWN_MIN_MV;
+	} else if (p->auto_shutdown_threshold_mv > 4200) {
 		p->auto_shutdown_threshold_mv = AUTO_SHUTDOWN_ON_MV;
 	}
 }
@@ -592,6 +622,9 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->bl_timeout_ms       = clampPref<uint32_t>(p->bl_timeout_ms, 0, 3600000);
 	p->bl_window_ms        = clampPref<uint32_t>(p->bl_window_ms, 0, 3600000);
 	p->clock_timeout_s     = clampPref<uint16_t>(p->clock_timeout_s, 0, 3600);
+	if (p->bl_brightness == 0 || p->bl_brightness > 100) p->bl_brightness = 100;
+	p->bl_start_min        = clampPref<uint16_t>(p->bl_start_min, 0, 1439);
+	p->bl_end_min          = clampPref<uint16_t>(p->bl_end_min, 0, 1439);
 	/* Defaults that are on, not off. */
 	p->rx_boost            = saneBool<uint8_t>(p->rx_boost, 1);
 	p->fem_rxgain          = saneBool<uint8_t>(p->fem_rxgain, 1);
@@ -668,10 +701,12 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	/* 0 = board/Kconfig default on both, else the range the UI offers. */
 	if (p->display_brightness != 0) p->display_brightness = clampPref<uint8_t>(p->display_brightness, 10, 100);
 	if (p->screen_off_secs != 0) p->screen_off_secs = clampPref<uint16_t>(p->screen_off_secs, 5, 300);
-	/* 0 = off.  Outside the cell range it either never fires or powers the
-	 * node off the moment it boots — the one that looks like a dead device. */
-	if (p->auto_shutdown_mv != 0 &&
-	    (p->auto_shutdown_mv < AUTO_SHUTDOWN_MIN_MV || p->auto_shutdown_mv > 4200)) {
+	/* 0 = off.  Above the cell range it powers the node off the moment it
+	 * boots, the one that looks like a dead device; a cutoff saved under the
+	 * floor rises to it and stays on. */
+	if (p->auto_shutdown_mv != 0 && p->auto_shutdown_mv < AUTO_SHUTDOWN_MIN_MV) {
+		p->auto_shutdown_mv = AUTO_SHUTDOWN_MIN_MV;
+	} else if (p->auto_shutdown_mv > 4200) {
 		p->auto_shutdown_mv = AUTO_SHUTDOWN_DEFAULT_MV;
 	}
 	auto_shutdown_sync_threshold(p);
@@ -764,6 +799,9 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->bl_window_ms = 10000;
 #endif
 	prefs->clock_timeout_s = 30;      // clock face after 30 s without a press
+	prefs->bl_brightness = 100;       // PWM backlight at full duty
+	prefs->bl_start_min = 0;          // backlight all day (start == end)
+	prefs->bl_end_min = 0;
 	prefs->v_contact_enabled = 1;     // Default ON — v-contact loopback admin chat (companion)
 	prefs->v_battery_alert_mv = 0xFFFF; // Sentinel: derive from board auto-shutdown threshold
 	prefs->wifi_enabled = 1;          // as upstream: WiFi still stays off until an SSID is set

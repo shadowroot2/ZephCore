@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -20,6 +21,11 @@ void ui_timezone_format_label(char *out, size_t out_size);
 /* Local time as "HH:MM" (6 bytes) and date as "DD.MM.YYYY" (11 bytes). */
 void ui_format_local_clock(uint32_t utc_epoch, char *hhmm, size_t hhmm_size,
 			   char *date, size_t date_size);
+/* Minutes since midnight from "H:MM" or "HH:MM" (0:00..23:59); -1 if malformed. */
+int ui_parse_hhmm(const char *s);
+/* Local minute in [start, end), wrapping midnight when end < start; start == end
+ * is the whole day. */
+bool ui_minute_in_window(uint16_t minute, uint16_t start, uint16_t end);
 
 #ifdef __cplusplus
 }

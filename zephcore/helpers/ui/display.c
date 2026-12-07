@@ -16,6 +16,7 @@
 
 #include "display.h"
 #include "display_charset.h"
+#include "ui_timezone.h"
 #include <zephyr/sys/iterable_sections.h>
 #include "doom_game.h"
 #include "pm_sleep_guard.h"
@@ -29,6 +30,9 @@ TYPE_SECTION_START_EXTERN(struct cfb_font, cfb_font);
 TYPE_SECTION_END_EXTERN(struct cfb_font, cfb_font);
 #include <zephyr/drivers/display.h>
 #include <zephyr/drivers/regulator.h>
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+#include <zephyr/drivers/pwm.h>
+#endif
 #include <zephyr/kernel.h>
 #include <zephyr/sys/byteorder.h>
 #include <string.h>
@@ -143,6 +147,13 @@ static const struct device *backlight_reg;
 
 static bool backlight_on;
 
+/* Optional PWM backlight: lit at backlight_pct of full duty. */
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+static const struct pwm_dt_spec backlight_pwm =
+	PWM_DT_SPEC_GET(DT_NODELABEL(disp_backlight_pwm));
+static uint8_t backlight_pct = 100;
+#endif
+
 /* Optional TFT panel VDD regulator (e.g. T114 P0.03).
  * Enabled once before CFB init and never disabled => panel VDD must stay on.
  * Screenless builds omit display.c entirely so this is never called. */
@@ -183,8 +194,34 @@ static inline void epd_hash_u32(uint32_t v)
 	epd_hash_bytes(&v, sizeof(v));
 }
 
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+static void backlight_pwm_write(bool on)
+{
+	uint32_t pulse = on ? (uint32_t)((uint64_t)backlight_pwm.period * backlight_pct / 100U) : 0U;
+	int err = pwm_set_pulse_dt(&backlight_pwm, pulse);
+
+	if (err) {
+		LOG_WRN("backlight PWM: %d", err);
+	}
+}
+#endif
+
+/* Day/night window ("bl.start_time" .. "bl.end_time", local time): outside it
+ * the backlight stays dark. Open while the clock is not set. */
+static bool backlight_allowed = true;
+static uint16_t backlight_window_start;
+static uint16_t backlight_window_end;
+static uint32_t backlight_clock_utc;
+
 static inline void backlight_set(bool on)
 {
+	on = on && backlight_allowed;
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	if (on != backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
+		backlight_pwm_write(on);
+		backlight_on = on;
+	}
+#endif
 	if (backlight_reg && device_is_ready(backlight_reg) && on != backlight_on) {
 		if (on) {
 			regulator_enable(backlight_reg);
@@ -766,7 +803,57 @@ bool mc_display_is_epd(void)
 
 bool mc_display_has_backlight(void)
 {
-	return backlight_reg != NULL;
+	return backlight_reg != NULL || MC_DISPLAY_HAS_BACKLIGHT_PWM;
+}
+
+void mc_display_set_backlight_pct(uint8_t pct)
+{
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	backlight_pct = CLAMP(pct, 1U, 100U);
+	if (backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
+		backlight_pwm_write(true);
+	}
+#else
+	ARG_UNUSED(pct);
+#endif
+}
+
+static void backlight_window_apply(void)
+{
+	bool allowed = true;
+
+	if (backlight_window_start != backlight_window_end && backlight_clock_utc > 1735689600U) {
+		uint16_t minute = (uint16_t)(ui_local_day_seconds(backlight_clock_utc) / 60U);
+
+		allowed = ui_minute_in_window(minute, backlight_window_start, backlight_window_end);
+	}
+	if (allowed == backlight_allowed) {
+		return;
+	}
+	backlight_allowed = allowed;
+	backlight_set(allowed && disp_on && mc_display_get_auto_off_ms() > 0);
+}
+
+void mc_display_set_backlight_window(uint16_t start_min, uint16_t end_min)
+{
+	backlight_window_start = start_min;
+	backlight_window_end = end_min;
+	backlight_window_apply();
+}
+
+void mc_display_backlight_clock(uint32_t utc_epoch)
+{
+	backlight_clock_utc = utc_epoch;
+	backlight_window_apply();
+}
+
+uint8_t mc_display_get_backlight_pct(void)
+{
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	return backlight_pct;
+#else
+	return 100;
+#endif
 }
 
 int mc_display_set_rotated(bool rotated)

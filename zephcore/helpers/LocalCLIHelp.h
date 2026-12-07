@@ -26,8 +26,15 @@ enum class LocalCLIHelpRole {
 /* Keep the complete local catalogue bounded. */
 static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
+#define CLI_BL_BRIGHTNESS_HELP "get/set bl.brightness (1-100 %)\r\n"
+#else
+#define CLI_BL_BRIGHTNESS_HELP ""
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-#define CLI_BACKLIGHT_HELP "get/set bl.timeout (s)\r\n"
+#define CLI_BACKLIGHT_HELP CLI_BL_BRIGHTNESS_HELP \
+	"get/set bl.end_time (H:MM)\r\nget/set bl.start_time (H:MM)\r\n" \
+	"get/set bl.timeout (s)\r\n"
 #define CLI_BL_SWITCH_HELP "bl [on|off]\r\n"
 #else
 #define CLI_BACKLIGHT_HELP ""
@@ -103,7 +110,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 		"get/set autoshutdown.emergency\r\n"
-		"get/set autoshutdown.threshold <mV> (2800..4200)\r\n"
+		"get/set autoshutdown.threshold <mV> (" STRINGIFY(AUTO_SHUTDOWN_MIN_MV) "..4200)\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		CLI_BACKLIGHT_HELP
@@ -135,8 +142,11 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set input.rotate\r\n"
 #endif
 		"get/set int.thresh\r\nget/set lat\r\n"
+#if ZEPHCORE_HAS_LEDS
 		"get/set leds.hb\r\n"
-		"get/set leds.radio\r\nget/set lon\r\n"
+		"get/set leds.radio\r\n"
+#endif
+		"get/set lon\r\n"
 		"get/set meshtimesync\r\n"
 		"get/set name\r\n"
 #if defined(CONFIG_BOARD_HELTEC_WIFI_LORA32_V43)
@@ -201,7 +211,9 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"gps guard [on|off|accept]\r\ngps fence [<m>]\r\ngps ref\r\n"
 #endif
 #endif
+#if ZEPHCORE_HAS_LEDS
 		"leds [on|off]\r\n"
+#endif
 		"password <value>\r\n"
 		"power\r\n"
 #if ZC_PM_LIGHT_SLEEP
@@ -289,7 +301,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set alerts.group <name> (default #repeaters)\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"get/set autoshutdown.threshold <mV> (2800..4200)\r\n"
+		"get/set autoshutdown.threshold <mV> (" STRINGIFY(AUTO_SHUTDOWN_MIN_MV) "..4200)\r\n"
 #endif
 		"get/set bat.alert.interval <hours> (1..168, default 12)\r\n"
 		"get/set bat.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
@@ -332,10 +344,13 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set input.rotate\r\n"
 #endif
 		"get/set int.thresh\r\nget/set lat\r\n"
+#if ZEPHCORE_HAS_LEDS
 		"get/set leds\r\n"
 		"get/set leds.brightness\r\n"
 		"get/set leds.hb\r\n"
-		"get/set leds.radio\r\nget/set lon\r\n"
+		"get/set leds.radio\r\n"
+#endif
+		"get/set lon\r\n"
 		"get/set loop.detect\r\n"
 		"get/set meshtimesync\r\n"
 		"get/set multi.acks\r\n"
@@ -416,7 +431,9 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"gps setloc|advert\r\n"
 #endif
 #endif
+#if ZEPHCORE_HAS_LEDS
 		"leds [on|off]\r\n"
+#endif
 		"password <value>\r\npower\r\n"
 #if ZC_PM_LIGHT_SLEEP
 		"powersaving [on|off]\r\n"
@@ -448,7 +465,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set allow.read.only\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"get/set autoshutdown.threshold <mV> (2800..4200)\r\n"
+		"get/set autoshutdown.threshold <mV> (" STRINGIFY(AUTO_SHUTDOWN_MIN_MV) "..4200)\r\n"
 #endif
 		"get/set bat.alert.interval <hours> (1..168, default 12)\r\n"
 		"get/set bat.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
@@ -465,7 +482,11 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 #endif
 		"get/set guest.password\r\nget/set input.rotate\r\nget/set int.thresh\r\n"
-		"get/set lat\r\nget/set leds.hb\r\nget/set leds.radio\r\nget/set lon\r\n"
+		"get/set lat\r\n"
+#if ZEPHCORE_HAS_LEDS
+		"get/set leds.hb\r\nget/set leds.radio\r\n"
+#endif
+		"get/set lon\r\n"
 		"get/set loop.detect\r\nget/set meshtimesync\r\nget/set multi.acks\r\n"
 		"get/set name\r\nget/set owner.info\r\nget/set path.hash.mode\r\n"
 		"get/set prv.key\r\nget/set radio\r\nget/set radio.fem.rxgain\r\n"

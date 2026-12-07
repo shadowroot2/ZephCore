@@ -107,11 +107,13 @@
 		};
 	};
 
-	/* EPD frontlight (P1.11), switched with the display by display.c. */
-	disp_pwr_enable: disp-pwr-enable {
-		compatible = "regulator-fixed";
-		regulator-name = "disp-pwr-enable";
-		enable-gpios = <&gpio1 11 GPIO_ACTIVE_HIGH>;
+	/* EPD frontlight (P1.11), dimmed by PWM as Meshtastic does; lit with
+	 * the display by display.c. */
+	disp_backlight {
+		compatible = "pwm-leds";
+		disp_backlight_pwm: disp_backlight_pwm {
+			pwms = <&pwm1 0 PWM_USEC(100) PWM_POLARITY_NORMAL>;
+		};
 	};
 
 	/* Rails hogged on at boot, dropped at power-off as in MeshCore's
@@ -209,6 +211,14 @@
 	status = "okay";
 	pinctrl-0 = <&pwm0_default>;
 	pinctrl-1 = <&pwm0_sleep>;
+	pinctrl-names = "default", "sleep";
+};
+
+/* Own instance: channels of one PWM share the period, which the buzzer changes. */
+&pwm1 {
+	status = "okay";
+	pinctrl-0 = <&pwm1_default>;
+	pinctrl-1 = <&pwm1_sleep>;
 	pinctrl-names = "default", "sleep";
 };
 
