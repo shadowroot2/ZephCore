@@ -1,0 +1,14 @@
+# Copyright (c) 2026 ZephCore
+# SPDX-License-Identifier: MIT
+
+description: |
+  Aosong AHT10 temperature and humidity sensor.
+
+  Shares address 0x38 and the measurement frame with the AHT20, but needs
+  the 0xE1 calibration command at init. Channels are
+  SENSOR_CHAN_AMBIENT_TEMP (degrees C, plus
+  CONFIG_ZEPHCORE_AHT_TEMP_OFFSET_MILLIC) and SENSOR_CHAN_HUMIDITY (%RH).
+
+compatible: "aosong,aht10"
+
+include: [sensor-device.yaml, i2c-device.yaml]

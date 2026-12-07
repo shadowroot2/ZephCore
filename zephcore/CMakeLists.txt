@@ -474,6 +474,10 @@ target_sources(app PRIVATE adapters/clock/ZephyrRTCDiscover.c)
 target_sources_ifdef(CONFIG_ZEPHCORE_GPS_GUARD app PRIVATE helpers/gps_guard.cpp)
 target_sources_ifdef(CONFIG_SENSOR app PRIVATE adapters/sensors/spa06.c)
 
+# AHT10 (0xE1 calibration, which the Zephyr AHT20 driver lacks). Compiles to
+# nothing when no aosong,aht10 node is present.
+target_sources_ifdef(CONFIG_SENSOR app PRIVATE adapters/sensors/aht10.c)
+
 # T1000-E onboard NTC + photocell on the SAADC. Same deal: compiles to nothing
 # when no seeed,t1000e-analog node is present.
 target_sources_ifdef(CONFIG_SENSOR app PRIVATE adapters/sensors/t1000e_analog.c)

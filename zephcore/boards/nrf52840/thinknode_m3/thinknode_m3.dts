@@ -254,11 +254,15 @@
 	/* ThinkNode M3 has an onboard PCF8563 RTC — opt in to boot-time time
 	 * restore (auto-detected at runtime among the supported chips). */
 	#include "../../common/rtc-i2c.dtsi"
+
+	/* On-board AHT10, powered by DHT_POWER (P0.03, board.overlay) */
+	aht10: aht10@38 {
+		compatible = "aosong,aht10";
+		reg = <0x38>;
+	};
 };
 
-/* The M3 has AHT10. It requires calibration command 0xE1, unlike the
- * AHT20/DHT20 node supplied by sensors-i2c.dtsi. ZephyrEnvSensors uses the
- * correct AHT10 protocol directly. */
+/* 0x38 is the AHT10 above, not the AHT20 of sensors-i2c.dtsi. */
 &aht20 {
 	status = "disabled";
 };

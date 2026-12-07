@@ -881,7 +881,7 @@ config ZEPHCORE_AHT_TEMP_OFFSET_MILLIC
 	default 0
 	range -20000 20000
 	help
-	  Calibration added to AHT10/AHT20 temperature readings. Boards whose
+	  Calibration added to AHT10 temperature readings. Boards whose
 	  sensor placement causes a known thermal offset set this in board.conf.
 
 config ZEPHCORE_LED_PWM

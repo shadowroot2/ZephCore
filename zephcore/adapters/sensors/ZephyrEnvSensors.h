@@ -3,7 +3,7 @@
  * Zephyr Environment & Power Sensors
  *
  * Environment: temperature, humidity, pressure, light
- *   Supports: SHTC3, AHT20/DHT20/AM2301B, SHT4x, SHT3x, BME280, BME680, BMP280, BMP388, LPS22HB, SPA06
+ *   Supports: SHTC3, AHT10, AHT20/DHT20/AM2301B, SHT4x, SHT3x, BME280, BME680, BMP280, BMP388, LPS22HB, SPA06
  *   Board-local analog sensors: T1000-E NTC thermistor + photocell
  *
  * Power monitors: voltage, current, power

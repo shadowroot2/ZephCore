@@ -171,6 +171,14 @@ accept 3200..4200 mV, protecting their LiPo cells. A node that already saved the
 (`set autoshutdown.threshold 3300` changes it); a
 lower value saved before rises to 3200 at boot and auto-shutdown stays on. Other boards keep 2800.
 
+## ThinkNode M3: AHT10 back in telemetry
+
+The M3's AHT10 had not been read since the 1.18.0 port: telemetry carried no
+temperature or humidity, and the SOS, fall and power-off notices showed the MCU
+temperature instead. It is now its own sensor driver (`aosong,aht10`, with the
+0xE1 calibration and the −5 °C offset): temperature and humidity go out on
+channel 2, and the notices use them again.
+
 ## No LED page or commands on boards without LEDs
 
 A board with no LED (the ThinkNode M8) no longer shows the LEDs page or accepts `leds`, `get/set leds`,
