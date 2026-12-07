@@ -11,6 +11,8 @@
 # whose upstream sources are CRLF, so its patches are checked out as CRLF.
 *.patch text eol=lf
 zephcore/patches/modules/loramac-node/*.patch text eol=crlf
+# Against OTAFIX, whose Makefile is CRLF and ghostfat.c LF: kept byte for byte.
+zephcore/tools/bootloader_thinknode_m8/gcc15.patch -text
 
 # Firmware images and other binaries.
 *.bin binary
