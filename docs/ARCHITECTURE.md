@@ -856,7 +856,7 @@ reason (`Low Voltage`) for the next boot instead. The UI only draws the warning
 3200 once (`zc.aoff_set`). The lowest cutoff and wait-for-charge threshold is the board's
 `CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MIN_MILLIVOLTS` (2800; 3200 with the LiPo profile, which is also the
 server-role default there); the prefs sanitizer raises a cutoff saved below it to it and leaves auto-shutdown on.
-The LiPo profile, `CONFIG_ZEPHCORE_BATTERY_LIPO` in a board.conf (ThinkNode M1, M3, M8, T1000-E), sets the cutoff to
+The LiPo profile, `CONFIG_ZEPHCORE_BATTERY_LIPO` in a board.conf (ThinkNode M1, M3, M8, T1000-E, LilyGo T-Echo), sets the cutoff to
 3300 on nRF52 and the floor to 3200. The policy is wired into the shared server loop
 (`server_main_common.cpp`), so the threshold is a server CLI command too, and
 `zc.auto_off_mv` / `zc.aoff_set` are common prefs keys rather than

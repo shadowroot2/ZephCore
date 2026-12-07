@@ -165,7 +165,7 @@ BACKLIGHT page steps off -> 10 -> 20 ... 100 % -> off. On every board with a sep
 
 ## LiPo profile: auto-shutdown at 3.3 V, never below 3.2 V
 
-On boards with the LiPo profile (`CONFIG_ZEPHCORE_BATTERY_LIPO`: ThinkNode M1, M3, M8 and T1000-E) auto-shutdown
+On boards with the LiPo profile (`CONFIG_ZEPHCORE_BATTERY_LIPO`: ThinkNode M1, M3, M8, T1000-E and LilyGo T-Echo) auto-shutdown
 defaults to 3300 mV, and `autoshutdown.threshold` and `chargewait.threshold`
 accept 3200..4200 mV, protecting their LiPo cells. A node that already saved the old 3200 keeps it
 (`set autoshutdown.threshold 3300` changes it); a
