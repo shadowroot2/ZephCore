@@ -351,6 +351,38 @@ static void feed_hold(void)
 #endif
 }
 
+#if UI_HAS_WHEEL
+/* ENTER one level down: into the list (its first row, Public, highlighted),
+ * then as a hold — the conversation, its quick replies, the reply. */
+static void feed_enter(void)
+{
+	struct ui_state *s = get_state();
+
+	if (!s->feed_focus) {
+		s->feed_focus = true;
+		s->chat_sel = 0;
+		ui_request_render_now();
+		return;
+	}
+	feed_hold();
+}
+
+/* The light key one level up: picker, conversation, list. */
+static void feed_back(void)
+{
+	struct ui_state *s = get_state();
+
+	if (s->qr_open) {
+		s->qr_open = false;
+	} else if (s->chat_open) {
+		s->chat_open = false;
+	} else {
+		s->feed_focus = false;
+	}
+	ui_request_render_now();
+}
+#endif
+
 #endif /* !ZEPHCORE_UI_SERVER */
 #ifndef ZEPHCORE_UI_SERVER
 /* The first screen's SOS launch: 1 short + 1 long — the short arms a
@@ -384,7 +416,11 @@ static void home_hold_handler(struct k_work *work)
 	 * Inside one it opens the quick-reply picker; on the picker it
 	 * takes the row. */
 	if (ui_pages_current() == UI_PAGE_PUBLIC) {
+#if UI_HAS_WHEEL
+		feed_enter();
+#else
 		feed_hold();
+#endif
 		return;
 	}
 	if (st->nav_active) {
@@ -780,6 +816,21 @@ static void feed_page_next(void)
 	}
 	ui_request_render_now();
 }
+
+/* One screenful back towards the newest message; stops at the newest. */
+static void feed_page_prev(void)
+{
+	struct ui_state *s = get_state();
+	const struct ui_chat *c = ui_chat_nth(&s->chats, s->chat_sel);
+
+	if (c == NULL || c->count == 0) {
+		return;
+	}
+	s->chat_view = ui_chat_page_before(c, s->chat_view, s->rtc_epoch,
+					   s->tz_offset_min, mc_display_font_width(),
+					   ui_pages_feed_page_rows());
+	ui_request_render_now();
+}
 #endif /* CONFIG_ZEPHCORE_UI_DISPLAY && !ZEPHCORE_UI_SERVER */
 
 #ifndef ZEPHCORE_UI_SERVER
@@ -892,6 +943,10 @@ static void action_page_enter(void)
 		break;
 
 	case UI_PAGE_PUBLIC:
+#if UI_HAS_WHEEL
+		feed_enter();
+		break;
+#endif
 		if (ENTER_FROM_HOLD) {
 			/* One action button: the hold is the choice — the
 			 * highlighted conversation, or the picker row. */
@@ -1171,6 +1226,24 @@ static void play_dfu_enter_melody(void)
 #endif
 }
 
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && defined(CONFIG_ZEPHCORE_CLI_DFU)
+/* The light key held LIGHT_HOLD_DFU_MS on external power: the firmware-update
+ * bootloader, as `start dfu`. On battery the hold does nothing more. The
+ * delay is the long press of the M3 and T1000-E power key. */
+#define LIGHT_HOLD_DFU_MS 1000U
+static struct k_work_delayable light_hold_work;
+
+static void light_hold_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	if (ui_external_power_present()) {
+		LOG_INF("light key held on external power: DFU");
+		play_dfu_enter_melody();
+		zephcore_reboot_to_bootloader();
+	}
+}
+#endif
+
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 #ifndef ZEPHCORE_UI_SERVER
 static void action_ble_toggle(void)
@@ -1287,10 +1360,82 @@ static bool is_ui_action_code(uint16_t code)
 }
 #endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
 
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY)
+/* A rotary encoder detent (INPUT_REL_WHEEL, +1 clockwise). It wakes the
+ * display and the clock face as a press does; then it flips the pages, or,
+ * once ENTER has entered the feed's list, walks it (conversations, the open
+ * chat's pages, the quick replies; the turn that pages forward walks up). */
+static void ui_wheel(int dir)
+{
+	if (splash_active) {
+		return;
+	}
+#if defined(CONFIG_ZEPHCORE_EASTER_EGG_DOOM) && !defined(ZEPHCORE_UI_SERVER)
+	if (doom_game_is_running()) {
+		return;
+	}
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	if (get_state()->clock_face) {
+		if (mc_display_is_on()) {
+			clock_face_leave();
+			mc_display_reset_auto_off();
+		} else {
+			mc_display_on();
+		}
+		schedule_render();
+		return;
+	}
+	clock_face_arm();
+#endif
+	if (!mc_display_is_on()) {
+		mc_display_on();
+		schedule_render();
+		return;
+	}
+	mc_display_reset_auto_off();
+
+#ifndef ZEPHCORE_UI_SERVER
+	if (ui_pages_current() == UI_PAGE_PUBLIC && get_state()->feed_focus) {
+		struct ui_state *s = get_state();
+
+		dir = -dir;
+		if (s->qr_open) {
+			qr_picker_step(dir);
+		} else if (s->chat_open) {
+			if (dir > 0) {
+				feed_page_next();
+			} else {
+				feed_page_prev();
+			}
+		} else if (dir > 0) {
+			chat_list_next();
+		} else {
+			chat_list_prev();
+		}
+		return;
+	}
+#endif
+	if (dir > 0) {
+		action_page_next();
+	} else {
+		action_page_prev();
+	}
+}
+#endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
+
 static void ui_input_cb(struct input_event *evt, void *user_data)
 {
 	ARG_UNUSED(user_data);
 
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY)
+	if (evt->type == INPUT_EV_REL && evt->code == INPUT_REL_WHEEL) {
+		if (evt->value != 0) {
+			ui_wheel(evt->value > 0 ? 1 : -1);
+		}
+		return;
+	}
+#endif
 	if (evt->type != INPUT_EV_KEY) {
 		return;
 	}
@@ -1330,6 +1475,45 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 
 		/* Forward all key events (press + release) to Doom */
 		doom_game_input(code, evt->value);
+		return;
+	}
+#endif
+
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+	/* The light key (KEY_L): a press lights the display and its backlight
+	 * for the auto-off interval and does nothing else; the clock face
+	 * stays up. On an encoder board's entered feed it steps back. Held on
+	 * external power it enters DFU (light_hold_handler). */
+	if (code == INPUT_KEY_L) {
+#ifdef CONFIG_ZEPHCORE_CLI_DFU
+		if (evt->value) {
+			k_work_reschedule(&light_hold_work, K_MSEC(LIGHT_HOLD_DFU_MS));
+		} else {
+			k_work_cancel_delayable(&light_hold_work);
+		}
+#endif
+#if UI_HAS_WHEEL && !defined(ZEPHCORE_UI_SERVER)
+		/* On the entered feed it is the way back, level by level. */
+		if (evt->value && mc_display_is_on() &&
+		    ui_pages_current() == UI_PAGE_PUBLIC && get_state()->feed_focus &&
+		    !get_state()->clock_face) {
+			mc_display_reset_auto_off();
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+			clock_face_arm();
+#endif
+			feed_back();
+			return;
+		}
+#endif
+		if (evt->value) {
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+			if (!get_state()->clock_face) {
+				clock_face_arm();
+			}
+#endif
+			mc_display_on();
+			schedule_render();
+		}
 		return;
 	}
 #endif
@@ -1679,6 +1863,9 @@ int ui_init(void)
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	k_work_init_delayable(&clock_face_work, clock_face_work_handler);
 #endif
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && defined(CONFIG_ZEPHCORE_CLI_DFU)
+	k_work_init_delayable(&light_hold_work, light_hold_handler);
+#endif
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 #ifndef ZEPHCORE_UI_SERVER
 #if !ENTER_FROM_HOLD
@@ -1998,11 +2185,12 @@ void ui_set_msg_count(uint16_t count)
 #endif
 
 	/* EPD is bistable and readable without backlight. If the user is parked
-	 * on the messages page, update the count silently via partial refresh
-	 * without waking the backlight. Any other page: leave it for the next
-	 * button press to avoid a pointless flash. */
+	 * on the messages page or the clock face, update the count silently via
+	 * partial refresh without waking the backlight. Any other page: leave it
+	 * for the next button press to avoid a pointless flash. */
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
-	if (mc_display_is_epd() && ui_pages_current() == UI_PAGE_MESSAGES) {
+	if (mc_display_is_epd() &&
+	    (ui_pages_current() == UI_PAGE_MESSAGES || s->clock_face)) {
 		schedule_render();
 	}
 #endif
@@ -2223,7 +2411,8 @@ void ui_set_gps_switch(bool present, bool enabled)
 	s->gps_switch_on = enabled;
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
-	if (ui_initialized && changed && ui_pages_current() == UI_PAGE_GPS) {
+	if (ui_initialized && changed &&
+	    (ui_pages_current() == UI_PAGE_GPS || s->clock_face)) {
 		schedule_render();
 	}
 #endif

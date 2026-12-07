@@ -14,7 +14,13 @@ LOG_MODULE_REGISTER(zephcore_fall, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 
 namespace {
 
-constexpr uint8_t I2C_ADDR_SC7A20 = 0x19;
+#define SC7A20_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(silan_sc7a20)
+#define HAS_SC7A20 DT_HAS_COMPAT_STATUS_OKAY(silan_sc7a20)
+#define HAS_ACCEL_POWER DT_NODE_EXISTS(DT_ALIAS(accel_power))
+
+#if HAS_SC7A20
+constexpr uint8_t I2C_ADDR_SC7A20 = DT_REG_ADDR(SC7A20_NODE);
+#endif
 constexpr uint8_t I2C_ADDR_QMA6100 = 0x12;
 struct fall_profile {
 	uint16_t free_fall_max_mg;
@@ -68,8 +74,12 @@ enum detector_state {
 	DETECTOR_COOLDOWN,
 };
 
+#if HAS_SC7A20
+static const struct device *const i2c = DEVICE_DT_GET(DT_BUS(SC7A20_NODE));
+#else
 static const struct device *const i2c = DEVICE_DT_GET(DT_NODELABEL(i2c0));
-#if defined(CONFIG_BOARD_THINKNODE_M3) || defined(CONFIG_BOARD_T1000_E)
+#endif
+#if HAS_ACCEL_POWER
 static const struct device *const accel_power = DEVICE_DT_GET(DT_ALIAS(accel_power));
 #endif
 #if defined(CONFIG_BOARD_T1000_E)
@@ -103,7 +113,9 @@ static uint8_t sensitivity = 3;
 static bool available;
 static bool enabled = true;
 static bool sample_work_initialized;
+#if HAS_ACCEL_POWER
 static bool accel_power_enabled;
+#endif
 #if defined(CONFIG_BOARD_T1000_E)
 static bool sensor_power_held;
 static bool sensor_enable_held;
@@ -180,6 +192,7 @@ static void update_idle_reference(int32_t x, int32_t y, int32_t z, uint32_t magn
 
 static int accel_power_on(void)
 {
+#if HAS_ACCEL_POWER
 	if (accel_power_enabled) {
 		return 0;
 	}
@@ -191,6 +204,9 @@ static int accel_power_on(void)
 		accel_power_enabled = true;
 	}
 	return rc;
+#else
+	return 0;
+#endif
 }
 
 static void accel_power_off(void)
@@ -201,10 +217,15 @@ static void accel_power_off(void)
 		sensor_enable_held = false;
 	}
 #endif
+#if HAS_ACCEL_POWER
 	if (accel_power_enabled) {
 		(void)regulator_disable(accel_power);
 		accel_power_enabled = false;
 	}
+#elif HAS_SC7A20
+	/* No power switch: CTRL_REG1 = 0 is the part's power-down mode. */
+	(void)i2c_reg_write_byte(i2c, I2C_ADDR_SC7A20, 0x20, 0x00);
+#endif
 #if defined(CONFIG_BOARD_T1000_E)
 	if (sensor_power_held) {
 		(void)regulator_disable(t1000_sensor_power);
@@ -213,7 +234,7 @@ static void accel_power_off(void)
 #endif
 }
 
-#if defined(CONFIG_BOARD_THINKNODE_M3)
+#if HAS_SC7A20
 static int accel_init(void)
 {
 	uint8_t whoami = 0;

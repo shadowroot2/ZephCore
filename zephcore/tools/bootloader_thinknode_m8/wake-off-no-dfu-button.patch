@@ -1,0 +1,23 @@
+diff --git a/src/main.c b/src/main.c
+index bd99713..70a6f13 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -248,11 +248,16 @@ static void check_dfu_mode(void) {
+   if (dfu_skip) return;
+ 
+   /*------------- Determine DFU mode (Serial, OTA, FRESET or normal) -------------*/
++  // A wake from System OFF by a GPIO: the DFU button may be the application's
++  // power-on key, held on purpose. Only a reset or power-on reads the buttons.
++  bool const reason_wake_off = (NRF_POWER->RESETREAS & POWER_RESETREAS_OFF_Msk) ? true : false;
++  bool const dfu_button = !reason_wake_off && button_pressed(BUTTON_DFU);
++
+   // DFU button pressed
+-  dfu_start = dfu_start || button_pressed(BUTTON_DFU);
++  dfu_start = dfu_start || dfu_button;
+ 
+   // DFU + FRESET are pressed --> OTA
+-  _ota_dfu = _ota_dfu || (button_pressed(BUTTON_DFU) && button_pressed(BUTTON_FRESET));
++  _ota_dfu = _ota_dfu || (dfu_button && button_pressed(BUTTON_FRESET));
+ 
+   bool const valid_app = bootloader_app_is_valid();
+   bool const just_start_app = valid_app && !dfu_start && (*dbl_reset_mem) == DFU_DBL_RESET_APP;

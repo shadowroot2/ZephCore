@@ -611,6 +611,9 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 	mc_display_backlight_clock(s_rtc_clock->getCurrentTime());
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH)
+	mc_display_backlight_breathe(ui_battery_charging());
+#endif
 
 	ui_push_radio_state(*s_lora_radio);
 	/* The app and the CLI change it too. */

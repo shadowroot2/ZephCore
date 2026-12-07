@@ -1092,6 +1092,31 @@ bool ui_external_power_present(void)
 #endif
 }
 
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+bool ui_battery_charging(void)
+{
+	static uint32_t last_sample_ms;
+	static bool sampled;
+	static bool full;
+	uint32_t now = k_uptime_get_32();
+
+	if (!ui_external_power_present()) {
+		sampled = false;
+		full = false;
+		return false;
+	}
+	if (!full && s_batt_provider &&
+	    (!sampled || (now - last_sample_ms) >= CHARGE_PERCENT_SAMPLE_MS)) {
+		uint16_t mv = s_batt_provider();
+
+		full = mv != 0 && battery_curve_lookup(&battery_curve_default, mv) == 100;
+		last_sample_ms = now;
+		sampled = true;
+	}
+	return !full;
+}
+#endif
+
 void ui_refresh_battery(void)
 {
 	if (!s_batt_provider) {

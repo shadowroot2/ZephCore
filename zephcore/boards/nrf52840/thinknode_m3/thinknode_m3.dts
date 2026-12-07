@@ -255,6 +255,12 @@
 	 * restore (auto-detected at runtime among the supported chips). */
 	#include "../../common/rtc-i2c.dtsi"
 
+	/* SC7A20H behind ACC_POWER (accel-power), used by the fall detector */
+	accel: sc7a20@19 {
+		compatible = "silan,sc7a20";
+		reg = <0x19>;
+	};
+
 	/* On-board AHT10, powered by DHT_POWER (P0.03, board.overlay) */
 	aht10: aht10@38 {
 		compatible = "aosong,aht10";

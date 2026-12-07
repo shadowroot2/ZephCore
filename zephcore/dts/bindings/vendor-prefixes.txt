@@ -1,2 +1,3 @@
 goertek	Goertek Inc.
+silan	Silan Microelectronics Co., Ltd.
 zephcore	ZephCore

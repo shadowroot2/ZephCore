@@ -55,7 +55,7 @@ setting no longer turns a switched-off backlight back on after a reboot.
 
 A fresh node, or one whose prefs are reset, starts with fall detection off;
 turn it on with `fall on`. A node that already saved its choice keeps it
-through the upgrade. Fall exists on the T1000-E and ThinkNode M3 only.
+through the upgrade. Fall exists on the T1000-E, ThinkNode M3 and M8 only.
 
 ## Repeater auto-shutdown: off by default, with a notice
 
@@ -152,8 +152,31 @@ New board `thinknode_m8`: the nRF52840 + SX1262 watch with a 1.54" e-paper, AG33
 buzzer and QSPI flash. After `clock.timeout` seconds without a press (default 30, `0` = off) the screen shows
 a clock face: the time (HH:MM) in large digits, the date (07.12.2026) and the battery charge, redrawn every
 minute even after the screen times out, without lighting the frontlight. A press lights the screen, the next one (while lit) shows the menu.
-The encoder push is Enter, button E pages (one tap next, two taps back); turning the encoder does nothing yet.
+The encoder push is Enter; turning the encoder pages.
 Not tested on hardware and not in releases yet.
+
+## ThinkNode M8: encoder rotation, fall detection, a fuller clock face
+
+- Turning the encoder flips the pages. On the PUBLIC page a short encoder press enters the list (Public is
+  highlighted): turning walks the conversations, a press opens one, turning then pages through it, a press
+  opens the quick replies and a press sends the chosen one. Button E goes back a level: replies, conversation,
+  out of the list. Like a press, a turn first wakes the screen.
+- Elsewhere button E no longer pages: a short press lights the screen and the frontlight for `bl.timeout`, the
+  clock face included (it stays up). Held 1 s with USB connected (as the M3 and T1000-E), it reboots into the UF2 bootloader, as
+  `start dfu`.
+- The on-board SC7A20 accelerometer now feeds fall detection: `fall on`, `fall.sens`, as on the ThinkNode M3.
+  Off by default; while off the accelerometer is put in power-down.
+- The clock face also shows the uptime (top left), the BLE state before the battery (no icon: off; the
+  Bluetooth rune: advertising; the rune inverted: phone connected), a location pin after it with the number of
+  satellites while the GPS is on (refreshed with the face, at least every minute),
+  and the number of messages waiting for the
+  app under the time (`MSG: N`).
+- After a power-off the M8 powers on by holding button E and the encoder push together for a second; either
+  alone, or a short press, leaves it off. Plugging in USB powers it on as before. Needs the M8 bootloader with
+  `wake-off-no-dfu-button.patch` (`zephcore/tools/bootloader_thinknode_m8/`): E is its DFU button, and an
+  unpatched one takes the held E for DFU and stays in BLE OTA.
+- The first MESSAGES page is gone on the M8: the clock face shows its content. The menu starts at the chats
+  (PUBLIC); SOS is sent from the SOS page.
 
 ## Backlight brightness and a day/night window
 
@@ -162,6 +185,11 @@ BACKLIGHT page steps off -> 10 -> 20 ... 100 % -> off. On every board with a sep
 `set bl.start_time <H:MM>` and `set bl.end_time <H:MM>` limit it to a window of local time (`7:30`, `23:59`;
 `19:00` .. `7:00` is night only); outside it the backlight does not light, the screen works. Start equal to end
 (the default) is all day. In the help the backlight settings moved to `help ui.bl`.
+
+While the ThinkNode M8 is charging and its screen has gone dark, the frontlight slowly fades in and out
+(about 3 s per breath, up to `bl.brightness`, with a 1 s dark pause between breaths), and stops once the cell is full (100 %, as the M3 and T1000-E
+judge it; it stays stopped until the cable comes out). It stays dark when the backlight is switched off or outside the
+day/night window; a press lights the screen as usual and the breathing resumes when it times out.
 
 ## LiPo profile: auto-shutdown at 3.3 V, never below 3.2 V
 

@@ -7,7 +7,7 @@ seconds after start, cause not yet known. Elecrow does not publish its M8 bootlo
 
 | | |
 |---|---|
-| DFU button | E (P0.12), held at reset: UF2 drive `ThinkNodeM8` |
+| DFU button | E (P0.12), held at reset or power-on: BLE OTA (`TNM8_DFU`); ignored on a wake from System OFF |
 | FRESET | crown push (P0.06); E + crown at reset: BLE OTA |
 | LEDs | none (`LEDS_NUMBER 0`) |
 | No application | BLE OTA, advertising `TNM8_DFU`; double reset gives the UF2 drive |
@@ -26,6 +26,7 @@ git clone --branch 0.9.2-OTAFIX2.3-BP1.4 https://github.com/oltaco/Adafruit_nRF5
 cd otafix
 git submodule update --init --depth 1
 git apply /path/to/zephcore/tools/bootloader_thinknode_m8/gcc15.patch
+git apply /path/to/zephcore/tools/bootloader_thinknode_m8/wake-off-no-dfu-button.patch
 mkdir -p src/boards/thinknode_m8
 cp /path/to/zephcore/tools/bootloader_thinknode_m8/board/* src/boards/thinknode_m8/
 make BOARD=thinknode_m8 all
@@ -33,6 +34,12 @@ make BOARD=thinknode_m8 all
 
 `gcc15.patch` is only needed with GCC 15: it extends the GCC 12-14 `min-pagesize` workaround to 15 and adds the
 `nonstring` attribute to `ghostfat.c`, both as upstream Adafruit did.
+
+`wake-off-no-dfu-button.patch`: ZephCore powers the M8 on by holding E with the crown push
+(`CONFIG_ZEPHCORE_POWER_ON_HOLD_MS`, `wake-key2`), and
+a wake from System OFF is a reset that runs the bootloader first. Unpatched, the held keys are read as DFU (+ FRESET)
+and the watch sits in BLE OTA with no timeout. Patched, a reset with `RESETREAS.OFF` set skips the buttons; a
+reset-pin press or power-on still reads them.
 
 Output in `_build/build-thinknode_m8/`:
 

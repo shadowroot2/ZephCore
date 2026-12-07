@@ -185,7 +185,9 @@ static const enum ui_page active_pages[] = {
 };
 #else
 static const enum ui_page active_pages[] = {
-	UI_PAGE_MESSAGES,
+#ifndef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	UI_PAGE_MESSAGES,	/* the clock face carries its content */
+#endif
 	UI_PAGE_PUBLIC,
 #if ZEPHCORE_HAS_GPS
 	UI_PAGE_TRACKING, /* ZEPHCORE: safety/tracking pages */
@@ -836,14 +838,15 @@ static void render_chat_list(int rows, bool color, uint16_t sel_color,
 					 c->name);
 			}
 			if (color) {
-				uint16_t col = (i == state.chat_sel) ? sel_color
+				uint16_t col = (i == state.chat_sel &&
+						(!UI_HAS_WHEEL || state.feed_focus)) ? sel_color
 						: (c->unread > 0 ? warn_color
 								 : val_color);
 
 				mc_display_color_text(0, y, buf, col);
 			} else {
 				mc_display_text(0, y, buf, false);
-				if (i == state.chat_sel) {
+				if (i == state.chat_sel && (!UI_HAS_WHEEL || state.feed_focus)) {
 					/* A selected row is a solid band:
 					 * text inverting with the band reads
 					 * better on an e-paper than inverted
@@ -858,15 +861,16 @@ static void render_chat_list(int rows, bool color, uint16_t sel_color,
 	}
 	if (rows > 1) {
 		int bottom_y = (int)DISP_H - LINE_H;
+		const char *hint = !UI_HAS_WHEEL ? "Long press ENTER" :
+				   state.feed_focus ? "Push: open E: back" : "Push to select";
 
 		if (bottom_y < CONTENT_Y) {
 			bottom_y = CONTENT_Y;
 		}
 		if (color) {
-			draw_centered_color(bottom_y, "Long press ENTER",
-					    UI_COLOR_DISABLED);
+			draw_centered_color(bottom_y, hint, UI_COLOR_DISABLED);
 		} else {
-			draw_centered(bottom_y, "Long press ENTER");
+			draw_centered(bottom_y, hint);
 		}
 	}
 }
@@ -2374,13 +2378,37 @@ static void render_shutdown(void)
 }
 
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
-/* Watch face: battery top right, local HH:MM as large as the panel allows
- * between it and the date centered on the bottom row. The 6x8 cell has a
- * blank last column and row. */
+#ifndef ZEPHCORE_UI_SERVER
+/* Bluetooth rune, 8x13, MSB first. */
+static const uint8_t ble_icon[] = {
+	0x08, 0x0C, 0x0A, 0x49, 0x2A, 0x1C, 0x08, 0x1C, 0x2A, 0x49, 0x0A, 0x0C, 0x08,
+};
+#define BLE_ICON_W 8
+#define BLE_ICON_H 13
+#endif
+#if ZEPHCORE_HAS_GPS
+/* Location pin, 9x13, MSB first, two bytes a row. */
+static const uint8_t gps_icon[] = {
+	0x1C, 0x00, 0x63, 0x00, 0x41, 0x00, 0x88, 0x80, 0x9C, 0x80, 0x88, 0x80, 0x41, 0x00,
+	0x41, 0x00, 0x22, 0x00, 0x22, 0x00, 0x14, 0x00, 0x14, 0x00, 0x08, 0x00,
+};
+#define GPS_ICON_W 9
+#define GPS_ICON_H 13
+#endif
+
+/* Watch face: uptime top left; BLE state, GPS and battery top right; local
+ * HH:MM as large as the panel allows, the count of messages waiting for
+ * the app under it and the date centered on the bottom row. The 6x8 cell
+ * has a blank last column and row. BLE: no icon when off, the rune while
+ * advertising, the rune inverted while a client is connected. GPS: the pin
+ * and the satellites in view while the receiver is on, as last pushed (the
+ * count alone never repaints the face). */
 static void render_clock(void)
 {
 	char hhmm[6] = "--:--";
 	char date[11] = "";
+	char buf[16];
+	int right_x = DISP_W;
 
 	if (state.rtc_epoch > 1735689600) {
 		ui_format_local_clock(state.rtc_epoch, hhmm, sizeof(hhmm),
@@ -2388,19 +2416,69 @@ static void render_clock(void)
 	}
 
 	if (state.battery_mv > 0) {
-		char batt[5];
-
-		snprintf(batt, sizeof(batt), "%u%%", state.battery_pct);
-		mc_display_text(DISP_W - (int)strlen(batt) * FONT_W, TOP_BAR_Y, batt, false);
+		snprintf(buf, sizeof(buf), "%u%%", state.battery_pct);
+		right_x -= (int)strlen(buf) * FONT_W;
+		mc_display_text(right_x, TOP_BAR_Y, buf, false);
 	}
+
+#if ZEPHCORE_HAS_GPS
+	if (state.gps_enabled) {
+		snprintf(buf, sizeof(buf), "%u", state.gps_satellites);
+		right_x -= FONT_W / 2 + (int)strlen(buf) * FONT_W;
+		mc_display_text(right_x, TOP_BAR_Y, buf, false);
+		right_x -= GPS_ICON_W + 1;
+		mc_display_xbm(right_x, TOP_BAR_Y + MAX(0, (FONT_H - GPS_ICON_H) / 2),
+			       gps_icon, GPS_ICON_W, GPS_ICON_H);
+	}
+#endif
+#ifndef ZEPHCORE_UI_SERVER
+	if (state.ble_enabled) {
+		int icon_x = right_x - FONT_W / 2 - BLE_ICON_W - 1;
+		int icon_y = TOP_BAR_Y + MAX(0, (FONT_H - BLE_ICON_H) / 2);
+
+		mc_display_xbm(icon_x, icon_y, ble_icon, BLE_ICON_W, BLE_ICON_H);
+		if (ble_link_up()) {
+			mc_display_invert_rect(icon_x - 1, TOP_BAR_Y, BLE_ICON_W + 2, FONT_H);
+		}
+		right_x = icon_x - 1;
+	}
+#endif
+
+	/* Uptime in what is left on the left; minutes go first when it is
+	 * short of room. */
+	uint32_t up_s = (uint32_t)(k_uptime_get() / 1000);
+	uint32_t up_d = up_s / 86400U;
+	uint32_t up_h = (up_s % 86400U) / 3600U;
+	uint32_t up_m = (up_s % 3600U) / 60U;
+
+	if (up_d > 0) {
+		snprintf(buf, sizeof(buf), "%ud %uh %um", up_d, up_h, up_m);
+		if ((int)strlen(buf) * FONT_W > right_x - FONT_W / 2) {
+			snprintf(buf, sizeof(buf), "%ud %uh", up_d, up_h);
+		}
+	} else {
+		snprintf(buf, sizeof(buf), "%uh %um", up_h, up_m);
+	}
+	mc_display_text(0, TOP_BAR_Y, buf, false);
 
 	int top = TOP_BAR_Y + FONT_H;
 	int date_y = DISP_H - FONT_H - 2;
-	int scale = MAX(1, MIN(DISP_W / 30, (date_y - top) / 8));
+#ifndef ZEPHCORE_UI_SERVER
+	int bottom = date_y - FONT_H;	/* the message row */
+#else
+	int bottom = date_y;
+#endif
+	int scale = MAX(1, MIN(DISP_W / 30, (bottom - top) / 8));
 	int x = (DISP_W - (30 * scale - scale)) / 2;
-	int y = top + (date_y - top - 7 * scale) / 2;
+	int y = top + (bottom - top - 7 * scale) / 2;
 
 	mc_display_text_scaled(MAX(0, x), MAX(0, y), hhmm, scale);
+#ifndef ZEPHCORE_UI_SERVER
+	int clock_end = y + 7 * scale;
+
+	snprintf(buf, sizeof(buf), "MSG: %u", state.msg_count);
+	draw_centered(clock_end + (date_y - clock_end - FONT_H) / 2, buf);
+#endif
 	if (date[0]) {
 		draw_centered(date_y, date);
 	}

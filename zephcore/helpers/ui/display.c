@@ -148,6 +148,7 @@ static const struct device *backlight_reg;
 static bool backlight_on;
 
 /* Optional PWM backlight: lit at backlight_pct of full duty. */
+#define CHARGE_BREATH (MC_DISPLAY_HAS_BACKLIGHT_PWM && IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH))
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 static const struct pwm_dt_spec backlight_pwm =
 	PWM_DT_SPEC_GET(DT_NODELABEL(disp_backlight_pwm));
@@ -257,6 +258,88 @@ void mc_display_backlight_blink(uint8_t times)
 	}
 	backlight_blink_toggles_left = (uint8_t)(times * 2U);
 	k_work_reschedule(&backlight_blink_work, K_MSEC(150));
+}
+
+#if CHARGE_BREATH
+/* Charging breath: while requested and the display is off, the PWM
+ * backlight fades in and out (squared ramp up to backlight_pct). Never
+ * while the backlight is switched off or outside the day/night window.
+ * breath_lock orders the breath writes against the display coming on. */
+#define BREATH_STEP_MS  40
+#define BREATH_STEPS    40	/* per fade: 1.6 s in, 1.6 s out */
+#define BREATH_PAUSE_MS 1000	/* dark between a fade-out and the next fade-in */
+static struct k_work_delayable breath_work;
+static K_MUTEX_DEFINE(breath_lock);
+static bool breath_requested;
+static uint8_t breath_phase;
+
+static bool breath_may_run(void)
+{
+	return breath_requested && !disp_on && !backlight_on && backlight_allowed &&
+	       mc_display_get_auto_off_ms() > 0 && pwm_is_ready_dt(&backlight_pwm);
+}
+
+static void breath_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	k_mutex_lock(&breath_lock, K_FOREVER);
+	if (!breath_may_run()) {
+		if (!backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
+			(void)pwm_set_pulse_dt(&backlight_pwm, 0);
+		}
+		k_mutex_unlock(&breath_lock);
+		return;
+	}
+	uint32_t i = breath_phase < BREATH_STEPS ? breath_phase : 2U * BREATH_STEPS - breath_phase;
+	uint32_t pulse = (uint32_t)((uint64_t)backlight_pwm.period * backlight_pct * i * i /
+				    (100U * BREATH_STEPS * BREATH_STEPS));
+
+	(void)pwm_set_pulse_dt(&backlight_pwm, pulse);
+	k_work_reschedule(&breath_work, K_MSEC(i == 0 ? BREATH_PAUSE_MS : BREATH_STEP_MS));
+	breath_phase = (uint8_t)((breath_phase + 1U) % (2U * BREATH_STEPS));
+	k_mutex_unlock(&breath_lock);
+}
+
+/* Starts the breath if it may run and is not already running. */
+static void breath_kick(void)
+{
+	if (disp_initialized && breath_may_run() &&
+	    !k_work_delayable_is_pending(&breath_work)) {
+		breath_phase = 0;
+		k_work_reschedule(&breath_work, K_NO_WAIT);
+	}
+}
+
+/* Ends the breath with the backlight dark; request cleared. */
+static void breath_stop(void)
+{
+	k_mutex_lock(&breath_lock, K_FOREVER);
+	breath_requested = false;
+	k_work_cancel_delayable(&breath_work);
+	if (!backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
+		(void)pwm_set_pulse_dt(&backlight_pwm, 0);
+	}
+	k_mutex_unlock(&breath_lock);
+}
+#else
+static inline void breath_kick(void) { }
+static inline void breath_stop(void) { }
+#endif
+
+void mc_display_backlight_breathe(bool on)
+{
+#if CHARGE_BREATH
+	if (!on) {
+		if (breath_requested) {
+			breath_stop();
+		}
+		return;
+	}
+	breath_requested = true;
+	breath_kick();
+#else
+	ARG_UNUSED(on);
+#endif
 }
 
 static inline void panel_vdd_enable(void)
@@ -480,6 +563,7 @@ static void auto_off_handler(struct k_work *work)
 		backlight_set(false);
 		disp_set_on(false);
 		epd_sleep();
+		breath_kick();
 		return;
 	}
 	if (disp_on) {
@@ -705,6 +789,9 @@ int mc_display_init(void)
 	/* Set up auto-off timer and schedule initial timeout */
 	k_work_init_delayable(&auto_off_work, auto_off_handler);
 	k_work_init_delayable(&backlight_blink_work, backlight_blink_handler);
+#if CHARGE_BREATH
+	k_work_init_delayable(&breath_work, breath_handler);
+#endif
 	mc_display_reset_auto_off();
 
 	LOG_INF("display initialized (%ux%u, font %ux%u)",
@@ -756,6 +843,10 @@ void mc_display_on(void)
 	k_work_cancel_delayable(&backlight_blink_work);
 	backlight_blink_toggles_left = 0;
 
+#if CHARGE_BREATH
+	k_mutex_lock(&breath_lock, K_FOREVER);
+	k_work_cancel_delayable(&breath_work);
+#endif
 	if (!disp_on) {
 		/* EPD: content persists (bistable) — no need to unblank,
 		 * just restore backlight.  OLED: actually unblank. */
@@ -764,8 +855,17 @@ void mc_display_on(void)
 		}
 		disp_set_on(true);
 	}
-	/* A 0 policy keeps the backlight dark forever. */
+	/* A 0 policy keeps the backlight dark forever. The breath left the
+	 * PWM at some duty with backlight_on false: write the level. */
+#if CHARGE_BREATH
+	if (!backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
+		backlight_pwm_write(false);
+	}
+#endif
 	backlight_set(mc_display_get_auto_off_ms() > 0);
+#if CHARGE_BREATH
+	k_mutex_unlock(&breath_lock);
+#endif
 
 	mc_display_reset_auto_off();
 }
@@ -773,6 +873,7 @@ void mc_display_on(void)
 void mc_display_backlight_off(void)
 {
 	if (disp_initialized) {
+		breath_stop();
 		backlight_set(false);
 	}
 }
@@ -783,6 +884,7 @@ void mc_display_off(void)
 		return;
 	}
 	k_work_cancel_delayable(&backlight_blink_work);
+	breath_stop();
 
 	if (disp_on) {
 		display_blanking_on(disp_dev);
@@ -832,6 +934,7 @@ static void backlight_window_apply(void)
 	}
 	backlight_allowed = allowed;
 	backlight_set(allowed && disp_on && mc_display_get_auto_off_ms() > 0);
+	breath_kick();
 }
 
 void mc_display_set_backlight_window(uint16_t start_min, uint16_t end_min)

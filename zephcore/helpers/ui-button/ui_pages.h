@@ -33,6 +33,11 @@ extern "C" {
 #define ENTER_IS_A_HOLD(node) || (DT_PROP_BY_IDX(node, long_codes, 0) == INPUT_KEY_ENTER)
 #define ENTER_FROM_HOLD (0 DT_FOREACH_STATUS_OKAY(zephyr_input_longpress, ENTER_IS_A_HOLD))
 
+/* A rotary encoder: it turns through the pages, and a short ENTER on the
+ * feed page enters its list (feed_focus) for the encoder to walk; the light
+ * key backs out level by level. */
+#define UI_HAS_WHEEL DT_HAS_COMPAT_STATUS_OKAY(gpio_qdec)
+
 /* ========== Page Definitions ========== */
 enum ui_page {
 	UI_PAGE_MESSAGES = 0,   /* MSG count + connection status */
@@ -90,6 +95,7 @@ struct ui_state {
 	 * screen to show it and no RAM to spare for it. */
 	struct ui_chat_list chats;	/* channels first, then direct chats */
 	uint8_t  chat_sel;		/* list index in display order */
+	bool     feed_focus;		/* UI_HAS_WHEEL: the list is entered */
 	bool     chat_open;		/* inside the selected conversation */
 	struct ui_feed_cursor chat_view; /* row at the top of its feed */
 	/* The quick-reply picker over an open conversation: the non-empty

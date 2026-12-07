@@ -1,0 +1,13 @@
+# Copyright (c) 2026 ZephCore
+# SPDX-License-Identifier: MIT
+
+description: |
+  Silan SC7A20 / SC7A20H 3-axis accelerometer (WHO_AM_I 0x11).
+
+  No Zephyr sensor driver: the node tells the fall detector
+  (adapters/sensors/FallDetector.cpp) that the part is fitted and where.
+  A board that switches its supply also sets the accel-power alias.
+
+compatible: "silan,sc7a20"
+
+include: [i2c-device.yaml]

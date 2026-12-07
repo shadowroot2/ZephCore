@@ -147,7 +147,7 @@ help
    └─ erase
 ```
 
-Команды Fall во всех help показываются на платах с питанием акселерометра (alias `accel-power` в devicetree; сейчас T1000-E и ThinkNode M3); `buzz` — при buzzer (`CONFIG_ZEPHCORE_UI_BUZZER`), `leds [on|off]` — при heartbeat LED (`led0`/`led1` с `gpios`), `leds.hb` и `leds.radio` — при любом светодиоде платы (`led0`, `led1`, `lora-tx-led`, `lora-tx-pwm-led`, `heartbeat-pwm-led`, `low-battery-led`, `ble-status-led`; без них LED-команд нет и в USB-справке, и сами команды не принимаются); `display.rotate` и `input.rotate` добавляются в `ui` на сборках с дисплеем, `bl [on|off]` и `bl.timeout` — на платах с отдельной подсветкой (`disp_pwr_enable` в devicetree). Группа `quick-reply` (команды `reply get|set`) есть только на сборках с дисплеем и стоит в `help` сразу после `mesh`.
+Команды Fall во всех help показываются на платах с акселерометром (alias `accel-power` или узел `silan,sc7a20` в devicetree; сейчас T1000-E, ThinkNode M3 и M8); `buzz` — при buzzer (`CONFIG_ZEPHCORE_UI_BUZZER`), `leds [on|off]` — при heartbeat LED (`led0`/`led1` с `gpios`), `leds.hb` и `leds.radio` — при любом светодиоде платы (`led0`, `led1`, `lora-tx-led`, `lora-tx-pwm-led`, `heartbeat-pwm-led`, `low-battery-led`, `ble-status-led`; без них LED-команд нет и в USB-справке, и сами команды не принимаются); `display.rotate` и `input.rotate` добавляются в `ui` на сборках с дисплеем, `bl [on|off]` и `bl.timeout` — на платах с отдельной подсветкой (`disp_pwr_enable` в devicetree). Группа `quick-reply` (команды `reply get|set`) есть только на сборках с дисплеем и стоит в `help` сразу после `mesh`.
 
 ### Remote LoRa CLI: Companion
 

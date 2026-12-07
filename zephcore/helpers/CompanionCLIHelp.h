@@ -25,10 +25,12 @@
 #endif
 
 /* Fall detection exists where the board wires an accelerometer supply
- * (alias accel-power); LED commands where it has a heartbeat LED. Host tests
+ * (alias accel-power) or declares an SC7A20; LED commands where it has a
+ * heartbeat LED. Host tests
  * build no devicetree and set these themselves. */
 #if defined(__ZEPHYR__)
-#if DT_NODE_EXISTS(DT_ALIAS(accel_power)) && !defined(ZEPHCORE_FALL_DETECTOR)
+#if (DT_NODE_EXISTS(DT_ALIAS(accel_power)) || DT_HAS_COMPAT_STATUS_OKAY(silan_sc7a20)) && \
+    !defined(ZEPHCORE_FALL_DETECTOR)
 #define ZEPHCORE_FALL_DETECTOR 1
 #endif
 #define COMPANION_HAS_LEDS (DT_NODE_HAS_PROP(DT_ALIAS(led0), gpios) || \

@@ -1197,7 +1197,7 @@ not grow.
 - TX LED bracketing for LoRa transmissions (gated by the LED master switch below)
 - Bootloader version detection via flash memory scan
 - Battery reading cached 10 s for every caller (UI, telemetry, stats, alerts), under a mutex
-- `powerOff()` (CLI `poweroff`/`shutdown`, UI power-off, low-battery shutdown all end in `zephcore_power_off()`, `board/zephyr_poweroff.c`): UI hook (heartbeat, display), GPS/sensor/buzzer rails off, LoRa held in reset, sw0 SENSE armed (nRF) and SENSE cleared on no-wake keys, then the board's `zephcore,poweroff-gpios` driven inactive (a soft-power latch, or a GPIO-enabled rail the latch would keep on: RAK4631 P1.05 + WB_IO2, RAK3401 1W FEM enable + WB_IO2), System OFF
+- `powerOff()` (CLI `poweroff`/`shutdown`, UI power-off, low-battery shutdown all end in `zephcore_power_off()`, `board/zephyr_poweroff.c`): UI hook (heartbeat, display), GPS/sensor/buzzer rails off, LoRa held in reset, sw0 SENSE armed (nRF) and SENSE cleared on no-wake keys, then the board's `zephcore,poweroff-gpios` driven inactive (a soft-power latch, or a GPIO-enabled rail the latch would keep on: RAK4631 P1.05 + WB_IO2, RAK3401 1W FEM enable + WB_IO2), System OFF. With `CONFIG_ZEPHCORE_POWER_ON_HOLD_MS` (ThinkNode M8: 1000, its sw0 is button E and its `wake-key2` the encoder push) a wake by sw0 (`RESET_LOW_POWER_WAKE`) boots only if sw0 and `wake-key2` (where the board has it) are held together that long, with 0.5 s to bring both down; otherwise (three 10 ms samples apart in a row), `power_on_hold_check()` (POST_KERNEL 41, before the display, radio and sensor drivers) runs the hardware half of the power-off again (`power_off_hw()`: LoRa reset, wake key armed, power latch, System OFF). A USB plug-in is `RESET_POR` and boots as before
 - Upstream's pwrmgt getters: reset cause from `boot_info`, the last fatal error from `fatal_reboot.c`'s `__noinit` record (reason, pc, lr, thread; resolve pc with `addr2line` on the same build), shutdown reason from the `/lfs/shutdn` marker, battery voltage at boot
 
 **Telemetry** (`REQ_TYPE_GET_TELEMETRY_DATA`, every role, upstream's shape): battery on channel 1, then `sensors.querySensors()` (`adapters/sensors/ZephyrSensorManager.cpp`): GPS position on channel 1 while the GPS is on and has a fix, each environment sensor and power-monitor channel found at boot on its own channel from 2 up (probe order), board-local analog sensors (T1000-E) on channel 1; then the MCU temperature on channel 1 (the SoC's die sensor: the `die-temp0` alias, which is `coretemp` on ESP32-S3/C3/C6, else the Nordic nodelabel `temp`; omitted where there is none: classic ESP32, STM32WL, MG24). Power monitors are suspended after probe and resumed only around each read. Of the INA drivers only the INA219 has PM, and its suspend is power-down (`patches/zephyr/0020`); a monitor that fails to wake is left out of that reply. Servers give guests battery + MCU temperature only and honour the requester's inverse permission mask, as upstream. Encoded by `helpers/compat/CayenneLPP.h`: upstream's library API and wire format, but values round to the nearest step where the library truncates.
@@ -1311,16 +1311,34 @@ Bluetooth, WiFi (WiFi companion builds only), Advert, GPS, Tracking, SOS,
 Buzzer (if buzzer present), Backlight (e-paper frontlight boards),
 LEDs (boards with an LED), Sensors, Offgrid, DFU (nRF52: reboot to the
 BLE DFU bootloader; ESP32 BLE OTA builds: open the BLE OTA window; absent
-elsewhere), Shutdown. Manual shutdown renders `Power OFF` before entering the
+elsewhere), Shutdown. With the clock face (below) there is no Messages page: the face shows what it did, and
+the first page is Public (the splash hands off there). Manual shutdown renders `Power OFF` before entering the
 shared power-off path; e-paper retains the final frame.
 
 With `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8) a **clock face** covers the page after `clock.timeout`
 seconds without a press (`clock_timeout_s`, default 30, `0` = never; applied at boot on every role): local `HH:MM`
-in the 6x8 font magnified to the panel (`mc_display_text_scaled()`), the date `DD.MM.YYYY` centered on the bottom
-row, the battery percentage top right, no top bar or page dots. It is not a page: navigation is unchanged. On
+in the 6x8 font magnified to the panel (`mc_display_text_scaled()`), the count of messages waiting for the app
+(`MSG: N`, companion only) under it, the date `DD.MM.YYYY` centered on the bottom row, the uptime top left and the
+battery percentage top right, preceded on a companion by the BLE state (no icon when BLE is off, the rune while
+advertising, the rune inverted while a BLE client is connected) and, on a board with GNSS, a location pin and the
+satellites in view while the GPS is on (the count is drawn as last pushed, it never triggers a repaint: it moves
+with the minute or any other redraw); the uptime drops its minutes when that row runs short; no top bar or page dots. A new message count
+repaints the face silently with the display off, as it does the Messages page. It is not a page: navigation is unchanged. On
 the face a press with the display off only lights it and a press while it is lit takes the face down (both
 consumed like a wake); every other press restarts the wait. It does not come up while
-navigation is active. While it is up, `ui_set_clock()` schedules a render when the minute turns over, so it lags
+navigation is active.
+
+A rotary encoder (`gpio-qdec` node, `UI_HAS_WHEEL`, `INPUT_REL_WHEEL`: ThinkNode M8) steps once per detent and
+flips the pages, the Public page included. There a short ENTER enters the list (`feed_focus`, the first row,
+Public, highlighted; the hint reads "Push to select" / "Push: open E: back"); then the encoder, reversed (the
+turn that pages forward walks up), walks the conversation list, the open conversation's pages
+(`ui_chat_page_before()` towards the newest) and the quick-reply picker, and ENTER goes one level down as the
+hold does elsewhere (`feed_enter()`: conversation, quick replies, the reply sent). The light key steps back up
+(`feed_back()`: picker, conversation, out of the list) while the display is lit. It wakes the display and takes the
+clock face down as a press does. A **light key** (`INPUT_KEY_L`, ThinkNode M8 button E) only lights the display
+and backlight for the auto-off interval (`mc_display_on()`), the clock face included, which stays up; held 1 s (the M3
+and T1000-E long press) on external power (`ui_external_power_present()`) it reboots into the update bootloader as `start dfu` does
+(`light_hold_handler()`, `CONFIG_ZEPHCORE_CLI_DFU`). While it is up, `ui_set_clock()` schedules a render when the minute turns over, so it lags
 the minute by up to one clock push (companion housekeeping, 5 s; repeater and room server, the maintenance wake,
 up to 60 s). E-paper renders with the display off, so the face stays current after the auto-off with the
 backlight off; other panels render only while on.
@@ -1342,7 +1360,13 @@ instance of its own: channels of one instance share the period, which the buzzer
 it `backlight_set()` keeps the backlight dark, blinks included, while the display works. It wraps midnight when
 the end is earlier, start equal to end is all day, and a clock that is not set leaves it open. The window is
 checked against each clock push (`mc_display_backlight_clock()`, next to `ui_set_clock()` on both role loops),
-so it switches up to one push late. In the remote help the backlight lines are `help ui.bl`, reached from the
+so it switches up to one push late. With `CONFIG_ZEPHCORE_UI_CHARGE_BREATH` (ThinkNode M8, which has no charge LED),
+while charging (`ui_battery_charging()`: external power and the cell
+below the board curve's 100 %, the full-charge rule of the M3 and T1000-E charge LEDs, latched until the power
+goes so the post-charge sag does not restart it; polled next to the clock push) a PWM backlight **breathes** with the display off (`mc_display_backlight_breathe()`): a squared
+ramp 0 -> `bl.brightness` -> 0 in 40 ms steps (3.2 s), then 1 s dark. Not while the backlight is switched off or outside
+the window; the display coming on takes it over (`breath_lock`), the auto-off hands it back, and
+`mc_display_off()` (power-off) ends it dark. In the remote help the backlight lines are `help ui.bl`, reached from the
 last line of `ui` on the server roles (their group list is full) and listed among the groups on the companion.
 
 The **Messages** page is the status it has always been — message count,
@@ -1495,7 +1519,7 @@ On the first page the action key of the two-button boards runs the SOS pair: a s
 without a tone, and the hold inside it starts the SOS (a bare hold arms one too). A running manual SOS owns the
 short press as its cancel; the button takes the pending flag as it queues the cancel, so the next press arms the
 pair again instead of counting as a second cancel, and the action batch runs a cancel before a request queued
-behind it.
+behind it. A board with the clock face has no first (Messages) page, so no SOS pair: its SOS is the SOS page.
 
 ### 8.4 Buzzer and vibration
 
@@ -1608,7 +1632,7 @@ Build strings: `docs/supported_boards.md`. Flash methods: `docs/BUILDING.md`. Ad
 | ThinkNode M3 | nRF52840 | **LR1110** | Yes | - | Buzzer, 2 buttons, RGB LEDs, AHT10 (`aosong,aht10`) |
 | ThinkNode M3-MAMA | nRF52840 | **LR1110** | Yes | - | M3 profile; 1 tap Tracking, 1 tap + hold SOS, 2 taps Advert |
 | ThinkNode M6 | nRF52840 | SX1262 | L76K | - | QSPI, RGB LEDs |
-| ThinkNode M8 | nRF52840 | SX1262 | AG3352Q | EPD 200x200 (SSD1681) | Watch: clock page, frontlight, buzzer, 2 buttons, PCF8563 RTC, QSPI 2MB; source-only |
+| ThinkNode M8 | nRF52840 | SX1262 | AG3352Q | EPD 200x200 (SSD1681) | Watch: clock face, frontlight, buzzer, encoder + button, SC7A20 (fall), PCF8563 RTC, QSPI 2MB; source-only |
 | Wio Tracker L1 | nRF52840 | SX1262 | L76K | OLED 128x64 (SH1106) | 5-way joystick UI, buzzer, QSPI 2MB |
 | LilyGo T-Echo | nRF52840 | SX1262 (TCXO 1.8V) | L76K | EPD 1.54" (SSD1681) | BME280, QSPI, touch-button backlight |
 | Heltec T114 | nRF52840 | SX1262 | - | TFT 240x135 (ST7789V) | Screenless build via `no_display.conf` |

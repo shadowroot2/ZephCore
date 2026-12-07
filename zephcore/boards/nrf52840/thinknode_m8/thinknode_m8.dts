@@ -10,8 +10,7 @@
  * GPS is the Airoha AG3352Q of current units (115200 baud). Early units with
  * the ATGM336H (9600 baud) are not covered.
  *
- * Not used: rotary encoder A/B (P0.08, P1.09), GPS PPS (P0.14),
- * SC7A20 accelerometer (I2C 0x19).
+ * Not used: GPS PPS (P0.14).
  */
 
 /dts-v1/;
@@ -37,7 +36,11 @@
 
 	aliases {
 		lora0 = &lora;
-		sw0 = &user_button;
+		/* Power-on after a power-off: button E (the wake source) and
+		 * the encoder push held together
+		 * (CONFIG_ZEPHCORE_POWER_ON_HOLD_MS) */
+		sw0 = &page_button;
+		wake-key2 = &user_button;
 		buzzer = &buzzer;
 		gps-enable = &gps_enable_pin;
 		gps-reset = &gps_reset_pin;
@@ -53,20 +56,23 @@
 			label = "Encoder Button";
 		};
 
-		/* Button E — raw KEY_0, consumed by the multi-tap below */
+		/* Button E: the light key (KEY_L); the encoder pages */
 		page_button: button_1 {
 			gpios = <&gpio0 12 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
-			zephyr,code = <INPUT_KEY_0>;
+			zephyr,code = <INPUT_KEY_L>;
 			label = "Button E";
 		};
 	};
 
-	/* Button E: 1 tap → next page, 2 taps → previous page */
-	page_btn_multitap {
-		compatible = "zephcore,input-multi-tap";
-		input-codes = <INPUT_KEY_0>;
-		tap-codes = <INPUT_KEY_1 INPUT_KEY_LEFT>;
-		tap-delay-ms = <500>;
+	/* Encoder rotation: one detent is one INPUT_REL_WHEEL step. */
+	encoder: encoder {
+		compatible = "gpio-qdec";
+		gpios = <&gpio0 8 (GPIO_PULL_UP | GPIO_ACTIVE_HIGH)>,
+			<&gpio1 9 (GPIO_PULL_UP | GPIO_ACTIVE_HIGH)>;
+		steps-per-period = <4>;
+		zephyr,axis = <INPUT_REL_WHEEL>;
+		sample-time-us = <2000>;
+		idle-timeout-ms = <200>;
 	};
 
 	/* GPS_EN gates the AG3352Q 0.8 V core; its 1.8 V rail is always on. */
@@ -248,6 +254,12 @@
 	#include "../../common/sensors-i2c.dtsi"
 	/* PCF8563 at 0x51 */
 	#include "../../common/rtc-i2c.dtsi"
+
+	/* SC7A20 on the I2C_EN rail, used by the fall detector */
+	accel: sc7a20@19 {
+		compatible = "silan,sc7a20";
+		reg = <0x19>;
+	};
 };
 
 &spi2 {

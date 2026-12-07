@@ -426,6 +426,17 @@ config ZEPHCORE_REMOTE_POINT_SAVE_CLI
 	  Let a remote CLI contact run the point saves (wp save).
 	  They stay local-only everywhere else; the M3-MAMA profile opts in.
 
+config ZEPHCORE_POWER_ON_HOLD_MS
+	int "Hold the wake key this long to power on (ms)"
+	default 0
+	range 0 5000
+	help
+	  nRF: after a power-off, a press of the wake key (sw0) powers the
+	  node on only if it is held this long, together with the key the
+	  wake-key2 alias names where the board has one (0.5 s to bring
+	  both down); anything less puts it straight back off. 0 = any press
+	  of sw0 powers on. Plugging in USB powers on either way.
+
 config ZEPHCORE_POWER_ANNOUNCE
 	bool "Announce power on and power off on the tracking group"
 	default n
@@ -1686,6 +1697,16 @@ config ZEPHCORE_UI_CLOCK_FACE
 	  off too, without the backlight. A press with the display off only
 	  lights it; the next one, while lit, takes the face down.
 	  Meant for watch-style boards.
+
+config ZEPHCORE_UI_CHARGE_BREATH
+	bool "Breathing PWM backlight while charging"
+	depends on ZEPHCORE_UI_DISPLAY && $(dt_nodelabel_enabled,disp_backlight_pwm)
+	help
+	  While on external power and the cell is not yet full, the PWM
+	  backlight fades in and out with the display off. Not when the
+	  backlight is switched off or outside the bl.start_time ..
+	  bl.end_time window. The board's own charge indicator, for boards
+	  with no charge LED.
 
 config ZEPHCORE_UI_DESIGN_JOYSTICK
 	bool "Full companion UI (joystick or keyboard driven)"
