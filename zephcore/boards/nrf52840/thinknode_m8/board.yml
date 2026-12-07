@@ -1,0 +1,9 @@
+# Copyright (c) 2026 ZephCore
+# SPDX-License-Identifier: MIT
+
+board:
+  name: thinknode_m8
+  full_name: Elecrow ThinkNode M8 (nRF52840 + SX1262 + SSD1681 EPD)
+  vendor: elecrow
+  socs:
+    - name: nrf52840

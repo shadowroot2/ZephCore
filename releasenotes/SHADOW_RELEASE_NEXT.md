@@ -146,6 +146,15 @@ battery features are there too: `autoshutdown [on|off]` with `autoshutdown.thres
 repeater and the room server) and, on the repeater, `chargewait`. The battery is read on GP26 through a 3.1:1
 divider, as in MeshCore. The Pico W cannot tell USB from battery, so auto-shutdown also acts on USB power.
 
+## Elecrow ThinkNode M8 (source-only)
+
+New board `thinknode_m8`: the nRF52840 + SX1262 watch with a 1.54" e-paper, AG3352Q GNSS, PCF8563 RTC,
+buzzer and QSPI flash. After `clock.timeout` seconds without a press (default 30, `0` = off) the screen shows
+a clock face: the time (HH:MM) in large digits, the date (07.12.2026) and the battery charge, redrawn every
+minute even after the screen times out, without lighting the frontlight. The first press takes it down.
+The encoder push is Enter, button E pages (one tap next, two taps back); turning the encoder does nothing yet.
+Not tested on hardware and not in releases yet.
+
 ## ThinkNode M1 and T-ECHO stay off after Power OFF
 
 After a power-off (`shutdown y`, auto-shutdown or the button) a button press no longer wakes the M1, as on the

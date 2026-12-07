@@ -31,7 +31,7 @@ base_conf=""
 base_variant=""
 
 case $profile in
-	thinknode_m1|thinknode_m3|thinknode_m6|t1000_e|heltec_t114|rak4631|xiao_nrf52840|wio_tracker_l1)
+	thinknode_m1|thinknode_m3|thinknode_m6|thinknode_m8|t1000_e|heltec_t114|rak4631|xiao_nrf52840|wio_tracker_l1)
 		target=$profile
 		stem=$profile
 		;;
