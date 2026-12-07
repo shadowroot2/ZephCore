@@ -3,9 +3,13 @@
  * SPDX-License-Identifier: MIT
  */
 
+#undef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L /* gmtime_r */
+
 #include "ui_timezone.h"
 
 #include <stdio.h>
+#include <time.h>
 
 static int16_t s_timezone_offset_minutes = CONFIG_ZEPHCORE_UI_TIMEZONE_OFFSET_MINUTES;
 
@@ -63,4 +67,22 @@ void ui_timezone_format_label(char *out, size_t out_size)
 	} else {
 		snprintf(out, out_size, "GMT%c%02d%02d", sign, hours, minutes);
 	}
+}
+
+void ui_format_local_clock(uint32_t utc_epoch, char *hhmm, size_t hhmm_size,
+			   char *date, size_t date_size)
+{
+	time_t t = (time_t)ui_local_epoch(utc_epoch);
+	struct tm tm;
+
+	if (gmtime_r(&t, &tm) == NULL) {
+		snprintf(hhmm, hhmm_size, "--:--");
+		if (date_size > 0) {
+			date[0] = '\0';
+		}
+		return;
+	}
+	snprintf(hhmm, hhmm_size, "%02d:%02d", tm.tm_hour, tm.tm_min);
+	snprintf(date, date_size, "%02d.%02d.%04d", tm.tm_mday, tm.tm_mon + 1,
+		 tm.tm_year + 1900);
 }

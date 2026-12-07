@@ -1307,6 +1307,16 @@ BLE DFU bootloader; ESP32 BLE OTA builds: open the BLE OTA window; absent
 elsewhere), Shutdown. Manual shutdown renders `Power OFF` before entering the
 shared power-off path; e-paper retains the final frame.
 
+With `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8) a **clock face** covers the page after `clock.timeout`
+seconds without a press (`clock_timeout_s`, default 30, `0` = never; applied at boot on every role): local `HH:MM`
+in the 6x8 font magnified to the panel (`mc_display_text_scaled()`), the date `DD.MM.YYYY` centered on the bottom
+row, the battery percentage top right, no top bar or page dots. It is not a page: navigation is unchanged, the
+first press only takes it down (consumed like a wake) and every press restarts the wait. It does not come up while
+navigation is active. While it is up, `ui_set_clock()` schedules a render when the minute turns over, so it lags
+the minute by up to one clock push (companion housekeeping, 5 s; repeater and room server, the maintenance wake,
+up to 60 s). E-paper renders with the display off, so the face stays current after the auto-off with the
+backlight off; other panels render only while on.
+
 The **Backlight** page and the `bl [on|off]` command are one switch
 (`setBacklightEnabled()` in `helpers/NodePrefs.h`): off moves `bl_timeout_ms` into
 `bl_window_ms` and stores `0`, on brings the window back (the board default when

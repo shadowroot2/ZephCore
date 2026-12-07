@@ -34,6 +34,12 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #define CLI_BL_SWITCH_HELP ""
 #endif
 
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+#define CLI_CLOCK_FACE_HELP "get/set clock.timeout (s)\r\n"
+#else
+#define CLI_CLOCK_FACE_HELP ""
+#endif
+
 static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line)
 {
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
@@ -104,6 +110,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 		"get/set ble.name\r\n"
 		"get/set cad.ceiling (5-59 s)\r\n"
+		CLI_CLOCK_FACE_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		"get/set display.rotate\r\n"
 #endif
@@ -303,6 +310,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if ZC_HAS_CHARGE_WAIT
 		"get/set chargewait.threshold <mV>\r\n"
 #endif
+		CLI_CLOCK_FACE_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		"get/set display.rotate\r\n"
 #endif
@@ -446,6 +454,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set bat.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
 		CLI_BACKLIGHT_HELP
 		"get/set cad.ceiling (5-59 s)\r\n"
+		CLI_CLOCK_FACE_HELP
 		"get/set display.rotate\r\nget/set dutycycle\r\nget/set extra.sf\r\n"
 		"get/set flood.advert.interval\r\nget/set flood.max\r\n"
 		"get/set flood.max.advert\r\nget/set flood.max.unscoped\r\n"

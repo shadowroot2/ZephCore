@@ -1353,6 +1353,10 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		snprintf(reply, CLI_REPLY_SIZE, "> %u s",
 			 mc_display_get_auto_off_ms() / 1000);
 #endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	} else if (memcmp(config, "clock.timeout", 13) == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %u s", (unsigned)_prefs->clock_timeout_s);
+#endif
 	} else if (memcmp(config, "display.rotate", 14) == 0) {
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_ROTATE_SUPPORTED
 		// Report the live panel state, not the stored byte: they only
@@ -1990,6 +1994,21 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			mc_display_reset_auto_off();
 			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.timeout=%u",
 				 (unsigned)v);
+		}
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	} else if (memcmp(config, "clock.timeout ", 14) == 0) {
+		/* Seconds without a press before the clock face; 0 = never. */
+		char *end;
+		unsigned long v = strtoul(&config[14], &end, 10);
+
+		if (end == &config[14] || (*end != '\0' && *end != ' ') || v > 3600) {
+			strcpy(reply, "Error: clock.timeout <s> 0..3600 (0 = off)");
+		} else {
+			_prefs->clock_timeout_s = (uint16_t)v;
+			savePrefs();
+			ui_set_clock_face_timeout_s(_prefs->clock_timeout_s);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - clock.timeout=%u", (unsigned)v);
 		}
 #endif
 	} else if (memcmp(config, "display.rotate ", 15) == 0) {

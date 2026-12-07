@@ -83,10 +83,10 @@ static int large_font_idx;
 static int active_font_idx;
 static bool     is_epd;       /* true for e-paper displays */
 
+const uint8_t *zephcore_font_6x8_glyph(uint8_t c);
+
 #if MC_DISPLAY_COLOR_PANEL
 static bool     has_color;    /* true when a raw RGB565 TFT is available */
-
-const uint8_t *zephcore_font_6x8_glyph(uint8_t c);
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_DISPLAY_LARGE_FONT)
 #define COLOR_FONT_SCALE_NUM 3
@@ -1054,6 +1054,36 @@ void mc_display_xbm(int x, int y, const uint8_t *data, int w, int h)
 					.y = (int16_t)(y + row + DISP_INSET)
 				};
 				cfb_draw_point(disp_dev, &pos);
+			}
+		}
+	}
+}
+
+void mc_display_text_scaled(int x, int y, const char *text, int scale)
+{
+	if (!disp_initialized || !text || scale < 1) {
+		return;
+	}
+
+	for (const char *p = text; *p; p++, x += 6 * scale) {
+		const uint8_t *glyph = zephcore_font_6x8_glyph((uint8_t)*p);
+
+		for (int col = 0; col < 6; col++) {
+			int row = 0;
+
+			/* One rectangle per vertical run of set pixels. */
+			while (row < 8) {
+				if (!((glyph[col] >> row) & 0x01)) {
+					row++;
+					continue;
+				}
+				int start = row;
+
+				while (row < 8 && ((glyph[col] >> row) & 0x01)) {
+					row++;
+				}
+				mc_display_fill_rect(x + col * scale, y + start * scale,
+						     scale, (row - start) * scale);
 			}
 		}
 	}

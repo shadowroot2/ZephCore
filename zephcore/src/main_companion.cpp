@@ -5268,6 +5268,9 @@ int main(void)
 	/* 0 is a real policy: the backlight never lights. */
 	mc_display_set_auto_off_ms(companion_mesh.prefs.bl_timeout_ms);
 #endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	ui_set_clock_face_timeout_s(companion_mesh.prefs.clock_timeout_s);
+#endif
 
 	ui_set_node_name(companion_mesh.prefs.node_name);
 	ui_push_radio_state(lora_radio);

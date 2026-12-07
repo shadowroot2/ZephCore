@@ -274,6 +274,9 @@ static inline const char *companion_app_cli_help(const char *line)
 #if MC_DISPLAY_HAS_BACKLIGHT
 		       "bl [on|off]\nget/set bl.timeout\n"
 #endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+		       "get/set clock.timeout\n"
+#endif
 		       "get/set display.rotate\nget/set input.rotate\n"
 #endif
 		       "get/set leds.hb\n"
@@ -376,6 +379,9 @@ static inline const char *companion_remote_cli_help(const char *line)
 #if MC_DISPLAY_HAS_BACKLIGHT
 		       "get/set bl.timeout\n"
 #endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+		       "get/set clock.timeout\n"
+#endif
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		       "get buzzer\n"
@@ -465,6 +471,9 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 		"get bl.timeout",
 #endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+		"get clock.timeout",
+#endif
 	};
 	static const char *const prefix[] = {
 		"set af ", "set dutycycle ", "set int.thresh ", "set cad ",
@@ -483,6 +492,9 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"set leds.radio ",
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 		"set bl.timeout ",
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+		"set clock.timeout ",
 #endif
 	};
 	for (const char *e : exact) {

@@ -548,6 +548,62 @@ static void render_work_handler(struct k_work *work)
 #endif
 }
 
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+/* Clock face: covers the page after clock_face_timeout_ms without a press
+ * (0 = never). Navigation keeps its page. */
+static struct k_work_delayable clock_face_work;
+static uint32_t clock_face_timeout_ms = 30000U;
+
+static void clock_face_arm(void)
+{
+	if (clock_face_timeout_ms == 0) {
+		k_work_cancel_delayable(&clock_face_work);
+		return;
+	}
+	k_work_reschedule(&clock_face_work, K_MSEC(clock_face_timeout_ms));
+}
+
+static void clock_face_work_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	struct ui_state *s = get_state();
+
+	if (splash_active) {
+		return;
+	}
+#if defined(CONFIG_ZEPHCORE_EASTER_EGG_DOOM) && !defined(ZEPHCORE_UI_SERVER)
+	if (doom_game_is_running()) {
+		return;
+	}
+#endif
+	if (s->nav_active) {
+		clock_face_arm();
+		return;
+	}
+	s->clock_face = true;
+	k_work_reschedule(&render_work, K_NO_WAIT);
+}
+
+/* Takes the face down and restarts the wait. True if it was up. */
+static bool clock_face_leave(void)
+{
+	struct ui_state *s = get_state();
+	bool was_up = s->clock_face;
+
+	s->clock_face = false;
+	clock_face_arm();
+	return was_up;
+}
+
+void ui_set_clock_face_timeout_s(uint16_t seconds)
+{
+	clock_face_timeout_ms = (uint32_t)seconds * 1000U;
+	if (ui_initialized && clock_face_leave()) {
+		schedule_render();
+	}
+}
+#endif
+
 static void splash_work_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -568,6 +624,9 @@ static void splash_work_handler(struct k_work *work)
 	ui_pages_set(UI_PAGE_STATUS);
 #else
 	ui_pages_set(UI_PAGE_MESSAGES);
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	clock_face_arm();
 #endif
 	k_work_reschedule(&render_work, K_NO_WAIT);
 #endif
@@ -1333,6 +1392,21 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		return;
 	}
 
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	/* Every press restarts the clock face wait; the press that takes the
+	 * face down is consumed like a wake. */
+	if (clock_face_leave()) {
+		if (mc_display_is_on()) {
+			mc_display_reset_auto_off();
+		} else {
+			mc_display_on();
+		}
+		display_woken_pending = !is_ui_action_code(code);
+		schedule_render();
+		return;
+	}
+#endif
+
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* Display off: wake it and consume the event. Arm display_woken_pending only
 	 * if the consumed code is a raw one, whose action code arrives later. */
@@ -1358,6 +1432,9 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		ui_pages_set(UI_PAGE_STATUS);
 #else
 		ui_pages_set(UI_PAGE_MESSAGES);
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+		clock_face_arm();
 #endif
 #endif
 		schedule_render();
@@ -1595,6 +1672,9 @@ int ui_init(void)
 #endif /* !ZEPHCORE_UI_SERVER */
 #ifndef ZEPHCORE_UI_SERVER
 	k_work_init_delayable(&nav_refresh_work, nav_refresh_work_handler);
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	k_work_init_delayable(&clock_face_work, clock_face_work_handler);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 #ifndef ZEPHCORE_UI_SERVER
@@ -2047,6 +2127,18 @@ void ui_set_clock(uint32_t epoch)
 	if (now_valid && (!was_valid || source_changed)) {
 		schedule_render();
 	}
+
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	/* The face shows minutes: redraw it when one turns over. An e-paper
+	 * panel is redrawn with the display off, backlight untouched. */
+	static uint32_t last_minute;
+	uint32_t minute = epoch / 60U;
+
+	if (now_valid && minute != last_minute && s->clock_face) {
+		last_minute = minute;
+		schedule_render();
+	}
+#endif
 }
 
 void ui_set_tz(int16_t minutes)

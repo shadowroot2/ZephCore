@@ -304,6 +304,12 @@ void mc_display_invert_rect(int x, int y, int w, int h);
 void mc_display_xbm(int x, int y, const uint8_t *data, int w, int h);
 
 /**
+ * Draw text in the built-in 6x8 font magnified `scale` times: each glyph
+ * cell is 6*scale x 8*scale pixels. Independent of the active CFB font.
+ */
+void mc_display_text_scaled(int x, int y, const char *text, int scale);
+
+/**
  * ZephCore logo bitmap (128 × 13 px, MSB-first, row-major).
  * Shared by both UI variants' splash screens. Defined in ui_common.c.
  */

@@ -1657,6 +1657,17 @@ config ZEPHCORE_UI_DESIGN_BUTTON
 	  design is not active. Disable to supply a custom ui_task.h
 	  implementation without touching this Kconfig.
 
+config ZEPHCORE_UI_CLOCK_FACE
+	bool "Clock face screensaver"
+	depends on ZEPHCORE_UI_DISPLAY && ZEPHCORE_UI_DESIGN_BUTTON
+	help
+	  After `clock.timeout` seconds without a button press (prefs, default
+	  30, 0 = never) the display shows the local time (HH:MM) in large
+	  digits, the date (DD.MM.YYYY) and the battery charge. It is redrawn
+	  when the minute changes; an e-paper panel is redrawn with the display
+	  off too, without the backlight. The first press only leaves it.
+	  Meant for watch-style boards.
+
 config ZEPHCORE_UI_DESIGN_JOYSTICK
 	bool "Full companion UI (joystick or keyboard driven)"
 	default y if ZEPHCORE_ROLE_COMPANION && ZEPHCORE_UI_DISPLAY && ZEPHCORE_UI_BUTTONS && (ZEPHCORE_UI_JOYSTICK || ZEPHCORE_UI_KEYBOARD)

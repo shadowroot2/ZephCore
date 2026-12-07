@@ -236,6 +236,7 @@ help
 │  ├─ get/set leds.radio (при radio LED)
 │  ├─ get/set display.rotate (при поддержке поворота панели)
 │  ├─ get/set bl.timeout (сек, e-paper frontlight; 0 = off)
+│  ├─ get/set clock.timeout (сек, при часах-заставке; 0 = off)
 │  ├─ get/set input.rotate (при дисплее)
 │  └─ get/set tz.offset (при дисплее)
 ├─ power
@@ -314,7 +315,8 @@ help
 - SX127x не показывает `cad`, `radio.rxgain`, `rxduty` и `dc.restarts`.
 - LED-команды — при соответствующих светодиодах; `ui` скрыта без LED и дисплея.
   `display.rotate` требует поддержки поворота панели; `bl [on|off]` и
-  `bl.timeout` — отдельной подсветки (`disp_pwr_enable` в devicetree).
+  `bl.timeout` — отдельной подсветки (`disp_pwr_enable` в devicetree);
+  `clock.timeout` — часов-заставки (`CONFIG_ZEPHCORE_UI_CLOCK_FACE`, ThinkNode M8).
 - DFU и запросы источника питания/напряжения при загрузке — по
   Kconfig-возможностям платформы. `shutdown y` — при `CONFIG_POWEROFF`.
 - `powersaving` и `get pm` — при ESP32 light sleep; на nRF и остальных
@@ -362,7 +364,7 @@ get/set input.rotate
 get/set tz.offset
 ```
 
-Ответ занимает 153 байта с NUL при пределе 158.
+Ответ занимает 153 байта с NUL при пределе 158. `get/set clock.timeout` (22 байта) сюда не входит: часы-заставка сейчас только на ThinkNode M8, где нет светодиодов и поворота панели. Плата, у которой окажется и то и другое, не соберётся (`static_assert`), и группу придётся делить.
 
 ### help rf и help rf.adv — максимальная конфигурация
 

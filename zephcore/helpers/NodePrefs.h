@@ -232,6 +232,10 @@ struct NodePrefs {
 	uint32_t bl_timeout_ms;
 	uint32_t bl_window_ms;
 
+	/* Seconds without a press before the clock face covers the page
+	 * ("clock.timeout", CONFIG_ZEPHCORE_UI_CLOCK_FACE); 0 = never. */
+	uint16_t clock_timeout_s;
+
 	/* Hours from UTC, -12..+14 in quarter hours (float, as upstream), applied
 	 * only when formatting a clock for the local display. It must never reach
 	 * RTCClock or any timestamp that leaves this node. See tz_offset.h. */
@@ -587,6 +591,7 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->fall_enabled        = saneBool<uint8_t>(p->fall_enabled, 0);
 	p->bl_timeout_ms       = clampPref<uint32_t>(p->bl_timeout_ms, 0, 3600000);
 	p->bl_window_ms        = clampPref<uint32_t>(p->bl_window_ms, 0, 3600000);
+	p->clock_timeout_s     = clampPref<uint16_t>(p->clock_timeout_s, 0, 3600);
 	/* Defaults that are on, not off. */
 	p->rx_boost            = saneBool<uint8_t>(p->rx_boost, 1);
 	p->fem_rxgain          = saneBool<uint8_t>(p->fem_rxgain, 1);
@@ -758,6 +763,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->bl_timeout_ms = 10000;     // 10 s, the board's usual window
 	prefs->bl_window_ms = 10000;
 #endif
+	prefs->clock_timeout_s = 30;      // clock face after 30 s without a press
 	prefs->v_contact_enabled = 1;     // Default ON — v-contact loopback admin chat (companion)
 	prefs->v_battery_alert_mv = 0xFFFF; // Sentinel: derive from board auto-shutdown threshold
 	prefs->wifi_enabled = 1;          // as upstream: WiFi still stays off until an SSID is set

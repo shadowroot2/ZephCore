@@ -152,6 +152,14 @@ void ui_set_battery(uint16_t mv, uint8_t pct);
  */
 void ui_set_clock(uint32_t epoch);
 
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+/**
+ * Seconds without a button press before the clock face covers the page
+ * ("clock.timeout"); 0 = never. Takes a face that is up down.
+ */
+void ui_set_clock_face_timeout_s(uint16_t seconds);
+#endif
+
 /**
  * Set the offset from UTC used when formatting the on-device clock.  Display
  * only: the epoch handed to ui_set_clock() stays UTC, and nothing here may

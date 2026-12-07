@@ -29,3 +29,24 @@ TEST(ui_timezone_display, "UNIT-UI-002", "Display timezone labels fit E-Paper ro
     CHECK(untouched == 'x');
     ui_set_timezone_offset_minutes(300);
 }
+
+TEST(ui_clock_face, "UNIT-UI-003", "Watch face time and date are local, across midnight and a leap day") {
+    struct Case { int16_t tz; uint32_t utc; const char *hhmm; const char *date; };
+    const Case cases[] = {
+        {0, 1796688000U, "00:00", "08.12.2026"},
+        {300, 1796688000U, "05:00", "08.12.2026"},
+        {300, 1796669999U, "23:59", "07.12.2026"},
+        {300, 1796670000U, "00:00", "08.12.2026"},
+        {-210, 1767225600U, "20:30", "31.12.2025"},
+        {330, 1709164800U, "05:30", "29.02.2024"},
+    };
+    for (const auto &c : cases) {
+        ui_set_timezone_offset_minutes(c.tz);
+        char hhmm[6];
+        char date[11];
+        ui_format_local_clock(c.utc, hhmm, sizeof(hhmm), date, sizeof(date));
+        CHECK(std::strcmp(hhmm, c.hhmm) == 0);
+        CHECK(std::strcmp(date, c.date) == 0);
+    }
+    ui_set_timezone_offset_minutes(300);
+}

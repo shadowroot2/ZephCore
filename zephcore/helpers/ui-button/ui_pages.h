@@ -171,6 +171,9 @@ struct ui_state {
 	/* Current page */
 	enum ui_page current_page;
 
+	/* The clock face covers the page (CONFIG_ZEPHCORE_UI_CLOCK_FACE). */
+	bool     clock_face;
+
 	/* Offgrid mode (client repeat) */
 	bool     offgrid_enabled;    /* true = forwarding packets */
 

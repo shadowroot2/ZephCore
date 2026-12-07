@@ -1083,6 +1083,9 @@ int server_main(const ServerRole &role)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 	mc_display_set_auto_off_ms(role.prefs->bl_timeout_ms);
 #endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	ui_set_clock_face_timeout_s(role.prefs->clock_timeout_s);
+#endif
 	ui_set_timezone_offset_minutes(tz_offset_minutes(role.prefs->tz_offset));
 	lora_radio.setPrefs(role.prefs);
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_FORWARDER)

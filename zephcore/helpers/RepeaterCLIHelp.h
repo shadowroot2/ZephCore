@@ -174,6 +174,9 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #if MC_DISPLAY_HAS_BACKLIGHT
 		"\nget/set bl.timeout"
 #endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+		"\nget/set clock.timeout"
+#endif
 		"\nget/set input.rotate\nget/set tz.offset"
 #endif
 		);

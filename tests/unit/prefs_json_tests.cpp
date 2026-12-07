@@ -383,3 +383,27 @@ TEST(pjson_quick_reply, "UNIT-PJSON-015",
     sanitizeNodePrefs(&q);
     CHECK(q.quick_reply[2][sizeof(q.quick_reply[2]) - 1] == '\0');
 }
+
+TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to 30 s, survives prefs.json, is capped at 3600") {
+	NodePrefs p = defaults();
+	CHECK(p.clock_timeout_s == 30);
+
+	p.clock_timeout_s = 0;
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.clock_timeout_s == 0 && repeater.clock_timeout_s == 0);
+
+	MemStream missing("{zc:{}}");
+	NodePrefs m = defaults();
+	CHECK(companionPrefsFromJson(m, missing));
+	CHECK(m.clock_timeout_s == 30);
+
+	MemStream big("{zc:{clock_to:9999}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, big));
+	CHECK(b.clock_timeout_s == 3600);
+}

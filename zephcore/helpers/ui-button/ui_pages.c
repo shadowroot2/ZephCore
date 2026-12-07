@@ -2344,6 +2344,40 @@ static void render_shutdown(void)
 	render_shutdown_mono();
 }
 
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+/* Watch face: battery top right, local HH:MM as large as the panel allows
+ * between it and the date centered on the bottom row. The 6x8 cell has a
+ * blank last column and row. */
+static void render_clock(void)
+{
+	char hhmm[6] = "--:--";
+	char date[11] = "";
+
+	if (state.rtc_epoch > 1735689600) {
+		ui_format_local_clock(state.rtc_epoch, hhmm, sizeof(hhmm),
+				      date, sizeof(date));
+	}
+
+	if (state.battery_mv > 0) {
+		char batt[5];
+
+		snprintf(batt, sizeof(batt), "%u%%", state.battery_pct);
+		mc_display_text(DISP_W - (int)strlen(batt) * FONT_W, TOP_BAR_Y, batt, false);
+	}
+
+	int top = TOP_BAR_Y + FONT_H;
+	int date_y = DISP_H - FONT_H - 2;
+	int scale = MAX(1, MIN(DISP_W / 30, (date_y - top) / 8));
+	int x = (DISP_W - (30 * scale - scale)) / 2;
+	int y = top + (date_y - top - 7 * scale) / 2;
+
+	mc_display_text_scaled(MAX(0, x), MAX(0, y), hhmm, scale);
+	if (date[0]) {
+		draw_centered(date_y, date);
+	}
+}
+#endif
+
 static void render_status(void)
 {
 	char buf[28];
@@ -2520,6 +2554,15 @@ void ui_pages_render(void)
 		mc_display_finalize();
 		return;
 	}
+
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	/* The clock face owns the whole panel. */
+	if (state.clock_face) {
+		render_clock();
+		mc_display_finalize();
+		return;
+	}
+#endif
 
 	render_top_bar();
 	render_page_indicator();
