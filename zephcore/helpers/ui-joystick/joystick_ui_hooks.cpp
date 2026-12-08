@@ -290,6 +290,32 @@ extern "C" void ui_set_ble_enabled(bool enabled)
 	}
 }
 
+#if ZEPHCORE_HAS_GPS
+/* The geofence: pushed by the mesh thread, read by GeoScreen's render
+ * (which repaints itself each second while shown). A torn read can only
+ * misdraw one frame. */
+static JoystickGeo s_geo = { .zone = UI_GEO_ZONE_NOFIX };
+
+const JoystickGeo &joystick_geo_state() { return s_geo; }
+
+extern "C" void ui_set_geofence(bool enabled, uint16_t radius_m, int32_t lat_e7,
+				int32_t lon_e7, int8_t zone, int32_t dist_m)
+{
+	s_geo.enabled = enabled;
+	s_geo.radius_m = radius_m;
+	s_geo.lat_e7 = lat_e7;
+	s_geo.lon_e7 = lon_e7;
+	s_geo.zone = zone;
+	s_geo.dist_m = dist_m;
+}
+
+extern "C" void ui_set_geo_save(int8_t status)
+{
+	s_geo.save = status;
+	s_geo.save_at = k_uptime_get_32();
+}
+#endif
+
 /* ===== Pull-model no-ops =====
  * The joystick UI reads all hardware state on demand at render time, so these
  * push-model hooks from the old button UI have no work to do. */
@@ -308,6 +334,8 @@ extern "C" void ui_set_gps_enabled(bool) {}
 extern "C" void ui_set_gps_state(uint8_t, uint32_t, uint32_t) {}
 extern "C" void ui_set_buzzer_mode(uint8_t) {}
 extern "C" void ui_set_offgrid_mode(bool) {}
+/* The DFU item checks USB itself when pressed. */
+extern "C" void ui_set_external_power(bool) {}
 /* Kept for the WiFi screen (System > Info > WiFi); WiFi companion builds only.
  * Both arrive on the main thread, where the UI runs. */
 #ifdef CONFIG_ZEPHCORE_COMPANION_WIFI

@@ -183,8 +183,8 @@ struct ui_state {
 	bool     gps_switch_on;
 	bool     gps_has_fix;
 	uint8_t  gps_satellites;
-	int32_t  gps_lat_mdeg;    /* latitude in milli-degrees */
-	int32_t  gps_lon_mdeg;    /* longitude in milli-degrees */
+	int32_t  gps_lat_e7;      /* latitude, 1e-7 degrees */
+	int32_t  gps_lon_e7;      /* longitude, 1e-7 degrees */
 	int32_t  gps_alt_mm;      /* altitude in millimeters */
 	uint8_t  gps_state;       /* 0=OFF, 1=STANDBY, 2=ACQUIRING */
 	uint32_t gps_last_fix_age_s;  /* seconds since last fix (UINT32_MAX=never) */
@@ -193,6 +193,8 @@ struct ui_state {
 	/* Tracking page */
 	bool     tracking_enabled;
 	uint16_t tracking_interval_minutes;
+	char     tracking_group[32];	/* UTF-8, as prefs.tracking_group_name */
+	bool     tracking_private;
 	bool     geo_enabled;	/* geofence armed (geo on) */
 	/* The GEO page: the zone and where the node stands in it. */
 	uint16_t geo_radius_m;
@@ -210,8 +212,8 @@ struct ui_state {
 	bool     leds_disabled;    /* true = LEDs off */
 	bool     bridge_enabled;   /* true = repeater bridge backhaul active */
 	bool     bridge_connected; /* true = bridge transport link is ready */
-	char     bridge_local_mac[18];
-	char     bridge_peer_mac[18];
+	char     bridge_local_mac[24];	/* a MAC, or "недоступен" (UTF-8) */
+	char     bridge_peer_mac[24];
 	char     bridge_status[10];
 	uint8_t  bridge_priority;
 	uint32_t bridge_forwarded;
@@ -245,6 +247,7 @@ struct ui_state {
 	bool     sos_send_failed;    /* last SOS queue attempt failed */
 	uint32_t offgrid_confirm_time; /* uptime ms when offgrid toggle confirm started (0=idle) */
 	uint32_t dfu_confirm_time;   /* uptime ms when DFU confirm started (0=idle) */
+	bool     ext_power;          /* last ui_set_external_power() */
 	uint32_t shutdown_confirm_time; /* uptime ms when shutdown confirm started (0=idle) */
 	int home_status;             /* HOME_STATUS_* */
 	uint32_t home_status_until;  /* HOME_STATUS_SAVED expiry (0 = none) */
@@ -265,19 +268,10 @@ void ui_pages_sos_waiting(void);
 void ui_pages_sos_sent(bool success);
 void ui_pages_sos_clear(void);
 void ui_pages_set_tracking(bool enabled, uint16_t interval_minutes);
-#define UI_GEO_SAVE_IDLE    0
-#define UI_GEO_SAVE_WAITING 1	/* for a fix */
-#define UI_GEO_SAVE_SAVED   2
-#define UI_GEO_SAVE_NOFIX   3	/* none in time */
-#define UI_GEO_SAVE_BUSY    4	/* refused: navigation, tracking or a save */
-void ui_pages_set_geo_save(int8_t status);
-#define UI_GEO_ZONE_NOFIX   (-1)
-#define UI_GEO_ZONE_INSIDE  0
-#define UI_GEO_ZONE_OUTSIDE 1
-/* The geofence for the clock face icon and the GEO page. A changed state
- * repaints; a distance alone repaints only the GEO page on screen. */
-void ui_pages_set_geofence(bool enabled, uint16_t radius_m, int32_t lat_e7,
-			   int32_t lon_e7, int8_t zone, int32_t dist_m);
+/* The tracking group as the TRACKING page names it: "#tracks (pub)". */
+void ui_pages_set_tracking_group(const char *name, bool is_private);
+/* ui_set_geofence() and ui_set_geo_save() (ui_task.h) land in this page
+ * state: a changed state repaints, a distance alone only the GEO page. */
 /* How many text rows the PUBLIC feed shows per page (the N/M counter takes
  * the last row).  Used to step the feed cursor by one page. */
 int ui_pages_feed_page_rows(void);
@@ -287,7 +281,18 @@ int ui_pages_feed_page_rows(void);
 #define HOME_STATUS_WAITING 1
 #define HOME_STATUS_SAVED   2
 #define HOME_STATUS_NOFIX   3
+/* GO! refused (shown 3 s in the hint row): the point was never saved, the
+ * GPS is unavailable, or a point save is running. */
+#define HOME_STATUS_NOT_SAVED 4
+#define HOME_STATUS_NO_GPS    5
+#define HOME_STATUS_BUSY      6
 void ui_pages_set_home_status(int status);
+/* The DFU page waits for USB: the bootloader is reached over it, and the
+ * board can tell (ui_external_power_known()). */
+bool ui_pages_dfu_needs_usb(void);
+/* The receiver answered or went missing: repaint, which leaves a page it
+ * hid (page_shown) and redraws the page dots. */
+void ui_pages_gps_available_changed(void);
 void ui_pages_set_nav_active(bool active);
 void ui_pages_set_home_wrong_way(bool active);
 

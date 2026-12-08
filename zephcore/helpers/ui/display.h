@@ -336,9 +336,13 @@ void mc_display_invert_rect(int x, int y, int w, int h);
  */
 void mc_display_xbm(int x, int y, const uint8_t *data, int w, int h);
 
+/** Columns a UTF-8 string takes on the panel: one per character. */
+int mc_display_text_cols(const char *text);
+
 /**
- * Draw text in the built-in 6x8 font magnified `scale` times: each glyph
- * cell is 6*scale x 8*scale pixels. Independent of the active CFB font.
+ * Draw UTF-8 text in the built-in 6x8 font magnified `scale` times: each
+ * glyph cell is 6*scale x 8*scale pixels, one per character. Independent of
+ * the active CFB font.
  */
 void mc_display_text_scaled(int x, int y, const char *text, int scale);
 

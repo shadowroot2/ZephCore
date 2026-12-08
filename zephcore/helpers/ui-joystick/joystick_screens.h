@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <zephyr/kernel.h>
 #include "CompanionMesh.h"
+#include <adapters/gps/ZephyrGPSManager.h>
 
 class JoystickUITask;
 
@@ -329,6 +330,32 @@ public:
 	bool handleInput(char c) override;
 	void onExit() override;
 };
+
+#if ZEPHCORE_HAS_GPS
+/* ===== GeoScreen =====
+ * The geofence: the toggle, the centre, the radius and the zone, as the
+ * companion last pushed them (ui_set_geofence / ui_set_geo_save). ENTER
+ * toggles geo, a long ENTER saves the centre from the next fix. */
+struct JoystickGeo {
+	bool enabled;
+	uint16_t radius_m;
+	int32_t lat_e7;
+	int32_t lon_e7;
+	int8_t zone;		/* UI_GEO_ZONE_* */
+	int32_t dist_m;
+	int8_t save;		/* UI_GEO_SAVE_* */
+	uint32_t save_at;	/* uptime ms of the last save state */
+};
+const JoystickGeo &joystick_geo_state();
+
+class GeoScreen : public UIScreen {
+	JoystickUITask *_task;
+public:
+	GeoScreen(JoystickUITask *task);
+	int render(JoystickDisplay &display) override;
+	bool handleInput(char c) override;
+};
+#endif
 
 /* ===== SnakeScreen ===== */
 class SnakeScreen : public UIScreen {

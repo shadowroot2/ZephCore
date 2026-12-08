@@ -37,7 +37,7 @@ void ui_show_dfu_mode(void)
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && defined(CONFIG_SOC_FAMILY_NORDIC_NRF)
 	mc_display_on();
 	mc_display_clear();
-	const char *text = "DFU Mode";
+	const char *text = "DFU MODE";
 	int x = ((int)mc_display_width() - (int)strlen(text) * mc_display_font_width()) / 2;
 	int y = ((int)mc_display_height() - mc_display_font_height()) / 2;
 	mc_display_text(x < 0 ? 0 : x, y < 0 ? 0 : y, text, false);
@@ -1092,6 +1092,12 @@ bool ui_external_power_present(void)
 #endif
 }
 
+bool ui_external_power_known(void)
+{
+	return DT_NODE_HAS_PROP(DT_ALIAS(charge_usb_detect), gpios) ||
+	       s_power_source_provider != NULL;
+}
+
 void ui_refresh_battery(void)
 {
 	if (!s_batt_provider) {
@@ -1154,7 +1160,7 @@ static void show_power_off_screen(const char *title, const char *line2, bool hol
 	mc_display_on();
 	mc_display_clear();
 
-	char l1[24];
+	char l1[40];
 	const char *l2 = line2;
 	uint16_t w  = mc_display_width();
 	uint8_t  fw = mc_display_font_width();
@@ -1166,13 +1172,13 @@ static void show_power_off_screen(const char *title, const char *line2, bool hol
 	if (mv != 0) {
 		unsigned dv = ((unsigned)mv + 50U) / 100U;
 
-		snprintf(l1, sizeof(l1), "%s %u.%uv", title, dv / 10U, dv % 10U);
-		if (fw && w && (int)strlen(l1) * fw > (int)w) {
+		snprintf(l1, sizeof(l1), "%s %u.%uВ", title, dv / 10U, dv % 10U);
+		if (fw && w && mc_display_text_cols(l1) * fw > (int)w) {
 			snprintf(l1, sizeof(l1), "%s", title);
 		}
 	}
-	int x1 = (fw && w) ? ((int)w - (int)strlen(l1) * fw) / 2 : 0;
-	int x2 = (fw && w) ? ((int)w - (int)strlen(l2) * fw) / 2 : 0;
+	int x1 = (fw && w) ? ((int)w - mc_display_text_cols(l1) * fw) / 2 : 0;
+	int x2 = (fw && w) ? ((int)w - mc_display_text_cols(l2) * fw) / 2 : 0;
 	if (x1 < 0) x1 = 0;
 	if (x2 < 0) x2 = 0;
 	int y1 = (int)mc_display_height() / 2 - (int)fh;
@@ -1183,16 +1189,16 @@ static void show_power_off_screen(const char *title, const char *line2, bool hol
 
 	/* Uptime at the bottom centre; e-paper keeps it after power-off. */
 	uint32_t up_min = (uint32_t)(k_uptime_get() / 60000);
-	char up[24];
+	char up[40];
 
-	snprintf(up, sizeof(up), "Uptime %ud %02uh %02um",
+	snprintf(up, sizeof(up), "Работа %uд %02uч %02uм",
 		 (unsigned)(up_min / 1440), (unsigned)(up_min / 60 % 24), (unsigned)(up_min % 60));
 	const char *up_text = up;
 
-	if (fw && w && (int)strlen(up) * fw > (int)w) {
-		up_text = up + 7;  /* without "Uptime " */
+	if (fw && w && mc_display_text_cols(up) * fw > (int)w) {
+		up_text = up + strlen("Работа ");
 	}
-	int x3 = (fw && w) ? ((int)w - (int)strlen(up_text) * fw) / 2 : 0;
+	int x3 = (fw && w) ? ((int)w - mc_display_text_cols(up_text) * fw) / 2 : 0;
 	int y3 = (int)mc_display_height() - (int)fh - 2;
 
 	if (x3 < 0) x3 = 0;
@@ -1218,14 +1224,14 @@ static void show_power_off_screen(const char *title, const char *line2, bool hol
 
 void ui_show_low_battery(bool hold)
 {
-	show_power_off_screen("Low Battery", "Shutting Down", hold);
+	show_power_off_screen("Батарея", "Выключение", hold);
 }
 
 /* E-paper only: it keeps the frame after power-off; an OLED goes dark. */
 void ui_show_cli_shutdown(void)
 {
 	if (mc_display_is_epd()) {
-		show_power_off_screen("Battery", "Remote Shut Down", false);
+		show_power_off_screen("Батарея", "Удалённое выкл.", false);
 	}
 }
 #else

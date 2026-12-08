@@ -18,6 +18,7 @@
 #include "ui_task.h"
 #include "ui_mesh_actions.h"
 #include "display.h"
+#include <helpers/backlight_steps.h>
 #include <helpers/buzzer_gate.h>
 #include <helpers/led_gate.h>
 #include <helpers/ui/ui_timezone.h> /* ZEPHCORE: minute-resolution timezone */
@@ -134,6 +135,32 @@ static inline int centered_row(int idx, int total)
 	return CONTENT_Y + top + idx * LINE_H;
 }
 
+/* The press hint's row ("Press to ...", or the result that stands in for
+ * it): the bottom of the panel, centred. */
+#define HINT_Y ((int)DISP_H - LINE_H)
+
+/* full where it fits the panel width in font_w columns, else brief. */
+static const char *fit_text(const char *full, const char *brief, int font_w)
+{
+	int n = 0;
+
+	for (const char *p = full; *p != '\0'; p++) {
+		n += ((unsigned char)*p & 0xC0) != 0x80;
+	}
+	return n * font_w <= (int)DISP_W ? full : brief;
+}
+
+/* Row idx of total rows centred in the space above the hint row. */
+static inline int centered_row_above_hint(int idx, int total)
+{
+	int top = (HINT_Y - CONTENT_Y - total * LINE_H) / 2;
+
+	if (top < 0) {
+		top = 0;
+	}
+	return CONTENT_Y + top + idx * LINE_H;
+}
+
 /* ========== Global State ========== */
 static struct ui_state state;
 
@@ -226,6 +253,22 @@ static const enum ui_page active_pages[] = {
 #endif
 
 #define ACTIVE_PAGE_COUNT ((int)(sizeof(active_pages) / sizeof(active_pages[0])))
+
+/* Whether a listed page is shown: TRACKING, NAV and GEO are left out while
+ * the receiver in the devicetree has not answered (state.gps_available), as
+ * a board without one does not list them. */
+static bool page_shown(enum ui_page p)
+{
+#if ZEPHCORE_HAS_GPS && !defined(ZEPHCORE_UI_SERVER)
+	if (!state.gps_available &&
+	    (p == UI_PAGE_TRACKING || p == UI_PAGE_GPS_HOME || p == UI_PAGE_GEO)) {
+		return false;
+	}
+#else
+	ARG_UNUSED(p);
+#endif
+	return true;
+}
 
 /* Current index into active_pages[] */
 static int current_page_idx;
@@ -352,13 +395,20 @@ static void render_page_indicator(void)
 	 * Each dot spaced 10px apart, centered on screen.
 	 * Current page = filled 3x3 block, others = single pixel. */
 	bool color = mc_display_has_color();
-	int total = ACTIVE_PAGE_COUNT;
+	int total = 0;
 	int dot_spacing = 10;
+
+	for (int i = 0; i < ACTIVE_PAGE_COUNT; i++) {
+		total += page_shown(active_pages[i]);
+	}
 	int total_width = (total - 1) * dot_spacing;
 	int start_x = (DISP_W - total_width) / 2;
 
-	for (int i = 0; i < total; i++) {
-		int x = start_x + i * dot_spacing;
+	for (int i = 0, dot = 0; i < ACTIVE_PAGE_COUNT; i++) {
+		if (!page_shown(active_pages[i])) {
+			continue;
+		}
+		int x = start_x + dot++ * dot_spacing;
 
 		if (i == current_page_idx) {
 			/* Current page: filled 3x3 block */
@@ -499,7 +549,7 @@ static const char *radio_state_label(void)
 {
 	return state.lora_tx_active ? "TX" :
 	       state.lora_in_rx ? "RX" :
-	       state.lora_radio_ready ? "RDY" : "WAIT";
+	       state.lora_radio_ready ? "ГОТОВ" : "ЖДЁТ";
 }
 
 /* The transport the app is connected on (BLE first when several are), for the
@@ -645,12 +695,12 @@ static const char *tiny_page_title(enum ui_page p)
 {
 	switch (p) {
 #ifndef ZEPHCORE_UI_SERVER
-	case UI_PAGE_MESSAGES:  return "MESSAGES";
-	case UI_PAGE_PUBLIC:    return "PUBLIC";
-	case UI_PAGE_RECENT:    return "RECENT";
+	case UI_PAGE_MESSAGES:  return "СООБЩЕНИЯ";
+	case UI_PAGE_PUBLIC:    return "ЧАТЫ";
+	case UI_PAGE_RECENT:    return "НЕДАВНИЕ";
 #endif /* !ZEPHCORE_UI_SERVER */
-	case UI_PAGE_RADIO:     return "RADIO";
-	case UI_PAGE_TRAFFIC:   return "TRAFFIC";
+	case UI_PAGE_RADIO:     return "РАДИО";
+	case UI_PAGE_TRAFFIC:   return "ТРАФИК";
 #ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_BLUETOOTH: return "BLUETOOTH";
 	case UI_PAGE_WIFI:      return "WIFI";
@@ -659,34 +709,34 @@ static const char *tiny_page_title(enum ui_page p)
 #if ZEPHCORE_HAS_GPS
 	case UI_PAGE_GPS:       return "GPS";
 #ifndef ZEPHCORE_UI_SERVER
-	case UI_PAGE_TRACKING:  return "TRACKING";
+	case UI_PAGE_TRACKING:  return "ТРЕКИНГ";
 #endif
 #endif
 #ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_SOS:       return "SOS";
 #if ZEPHCORE_HAS_GPS
-	case UI_PAGE_GPS_HOME:  return "NAV";
-	case UI_PAGE_GEO:       return "GEO";
+	case UI_PAGE_GPS_HOME:  return "НАВИГАЦИЯ";
+	case UI_PAGE_GEO:       return "ГЕОЗОНА";
 #endif
 #endif
 #ifndef ZEPHCORE_UI_SERVER
-	case UI_PAGE_BUZZER:    return "BUZZER";
+	case UI_PAGE_BUZZER:    return "ЗВУК";
 #endif /* !ZEPHCORE_UI_SERVER */
-	case UI_PAGE_BACKLIGHT: return "BACKLIGHT";
+	case UI_PAGE_BACKLIGHT: return "ПОДСВЕТКА";
 	case UI_PAGE_LEDS:      return "LEDS";
-	case UI_PAGE_SENSORS:   return "SENSORS";
+	case UI_PAGE_SENSORS:   return "ДАТЧИКИ";
 #ifndef ZEPHCORE_UI_SERVER
 	case UI_PAGE_OFFGRID:   return "OFFGRID";
 #endif /* !ZEPHCORE_UI_SERVER */
 	case UI_PAGE_DFU:       return "DFU";
 #if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
-	case UI_PAGE_BRIDGE:    return "BRIDGE";
-	case UI_PAGE_BRIDGE_INFO:return "BRG INFO";
+	case UI_PAGE_BRIDGE:    return "МОСТ";
+	case UI_PAGE_BRIDGE_INFO:return "МОСТ ИНФО";
 #endif /* CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE */
-	case UI_PAGE_SHUTDOWN:  return "SHUTDOWN";
-	case UI_PAGE_STATUS:    return "STATUS";
+	case UI_PAGE_SHUTDOWN:  return "ВЫКЛЮЧЕНИЕ";
+	case UI_PAGE_STATUS:    return "СТАТУС";
 #if UI_WATCH
-	case UI_PAGE_CLOCK:     return "CLOCK";
+	case UI_PAGE_CLOCK:     return "ЧАСЫ";
 #endif
 	default:                return "";
 	}
@@ -716,44 +766,44 @@ static void render_tiny_title(void)
 #ifndef ZEPHCORE_UI_SERVER
 static void render_messages_mono(void)
 {
-	/* 3 centered rows: msg count, link status, offgrid status */
-	char buf[24];
+	/* Centered rows: messages, link, offgrid, uptime. */
+	char buf[48];	/* UTF-8 */
 
 	if (ui_tiny()) {
-		snprintf(buf, sizeof(buf), "MSG:%u", state.msg_count);
+		snprintf(buf, sizeof(buf), "Сообщ:%u", state.msg_count);
 		draw_centered(centered_row(0, 3), buf);
 		if (state.app_connected) {
-			snprintf(buf, sizeof(buf), "%s:conn", link_label());
+			snprintf(buf, sizeof(buf), "%s:подкл", link_label());
 		} else {
 			snprintf(buf, sizeof(buf), "BLE:%s",
-				 state.ble_enabled ? "adv" : "off");
+				 state.ble_enabled ? "ожид" : "ВЫКЛ");
 		}
 		draw_centered(centered_row(1, 3), buf);
 
 		uint32_t up_s = (uint32_t)(k_uptime_get() / 1000);
 
-		snprintf(buf, sizeof(buf), "%uh%02um",
+		snprintf(buf, sizeof(buf), "%uч%02uм",
 			 (up_s % 86400) / 3600, (up_s % 3600) / 60);
 		draw_centered(centered_row(2, 3), buf);
 		return;
 	}
 
-	snprintf(buf, sizeof(buf), "MSG: %u", state.msg_count);
+	snprintf(buf, sizeof(buf), "Сообщения: %u", state.msg_count);
 	draw_centered(centered_row(0, 4), buf);
 
 	if (state.app_connected) {
-		snprintf(buf, sizeof(buf), "< Connected: %s >", link_label());
+		snprintf(buf, sizeof(buf), "< Подключено: %s >", link_label());
 		draw_centered(centered_row(1, 4), buf);
 	} else {
-		draw_centered(centered_row(1, 4), "Waiting for app...");
+		draw_centered(centered_row(1, 4), "Ожидание приложения");
 	}
 
-	snprintf(buf, sizeof(buf), "Offgrid: %s",
-		 state.offgrid_enabled ? "ON" : "OFF");
+	snprintf(buf, sizeof(buf), "OFFGRID: %s",
+		 state.offgrid_enabled ? "ВКЛ" : "ВЫКЛ");
 	draw_centered(centered_row(2, 4), buf);
 
 	uint32_t up_s = (uint32_t)(k_uptime_get() / 1000);
-	snprintf(buf, sizeof(buf), "Up: %ud %uh %um",
+	snprintf(buf, sizeof(buf), "Работа: %uд %uч %uм",
 		 up_s / 86400, (up_s % 86400) / 3600, (up_s % 3600) / 60);
 	draw_centered(centered_row(3, 4), buf);
 }
@@ -761,27 +811,27 @@ static void render_messages_mono(void)
 #if MC_DISPLAY_COLOR_PANEL
 static void render_messages_color(void)
 {
-	char buf[24];
+	char buf[48];	/* UTF-8 */
 
-	snprintf(buf, sizeof(buf), "MSG %u", state.msg_count);
+	snprintf(buf, sizeof(buf), "Сообщения %u", state.msg_count);
 	draw_centered_color(centered_row(0, 4), buf,
 			    state.msg_count ? UI_COLOR_WARN : UI_COLOR_VALUE);
 
 	if (state.app_connected) {
-		snprintf(buf, sizeof(buf), "< Connected: %s >", link_label());
+		snprintf(buf, sizeof(buf), "< Подключено: %s >", link_label());
 		draw_centered_color(centered_row(1, 4), buf, UI_COLOR_OK);
 	} else {
-		draw_centered_color(centered_row(1, 4), "Waiting for app...",
+		draw_centered_color(centered_row(1, 4), "Ожидание приложения",
 				    UI_COLOR_DISABLED);
 	}
 
-	snprintf(buf, sizeof(buf), "Offgrid: %s",
-		 state.offgrid_enabled ? "ON" : "OFF");
+	snprintf(buf, sizeof(buf), "OFFGRID: %s",
+		 state.offgrid_enabled ? "ВКЛ" : "ВЫКЛ");
 	draw_centered_color(centered_row(2, 4), buf,
 			    state.offgrid_enabled ? UI_COLOR_OK : UI_COLOR_VALUE);
 
 	uint32_t up_s = (uint32_t)(k_uptime_get() / 1000);
-	snprintf(buf, sizeof(buf), "Up: %ud %uh %um",
+	snprintf(buf, sizeof(buf), "Работа: %uд %uч %uм",
 		 up_s / 86400, (up_s % 86400) / 3600, (up_s % 3600) / 60);
 	draw_centered_color(centered_row(3, 4), buf, UI_COLOR_VALUE);
 }
@@ -812,10 +862,10 @@ static void render_chat_list(int rows, bool color, uint16_t sel_color,
 
 	if (n == 0) {
 		if (color) {
-			draw_centered_color(centered_row(0, 1), "(no chats)",
+			draw_centered_color(centered_row(0, 1), "(нет чатов)",
 					    UI_COLOR_DISABLED);
 		} else {
-			draw_centered(centered_row(0, 1), "(no chats)");
+			draw_centered(centered_row(0, 1), "(нет чатов)");
 		}
 	} else {
 		/* Keep the selection on screen: page the window around it. */
@@ -868,8 +918,8 @@ static void render_chat_list(int rows, bool color, uint16_t sel_color,
 	}
 	if (rows > 1) {
 		int bottom_y = (int)DISP_H - LINE_H;
-		const char *hint = !UI_HAS_WHEEL ? "Long press ENTER" :
-				   state.feed_focus ? "Push: open E: back" : "Push to select";
+		const char *hint = !UI_HAS_WHEEL ? "Держи - открыть" :
+				   state.feed_focus ? "Открыть / E - назад" : "Нажми для выбора";
 
 		if (bottom_y < CONTENT_Y) {
 			bottom_y = CONTENT_Y;
@@ -986,10 +1036,10 @@ static void render_public_rows(int cols, bool color, uint16_t title_color)
 	c = ui_chat_nth(&state.chats, s->chat_sel);
 	if (c == NULL || c->count == 0) {
 		if (color) {
-			draw_centered_color(centered_row(0, 1), "(no messages)",
+			draw_centered_color(centered_row(0, 1), "(нет сообщений)",
 					    UI_COLOR_DISABLED);
 		} else {
-			draw_centered(centered_row(0, 1), "(no messages)");
+			draw_centered(centered_row(0, 1), "(нет сообщений)");
 		}
 		return;
 	}
@@ -1043,10 +1093,10 @@ static void render_recent(void)
 {
 	if (state.recent_count == 0) {
 		if (mc_display_has_color()) {
-			draw_centered_color(centered_row(0, 1), "no contacts heard",
+			draw_centered_color(centered_row(0, 1), "никого не слышно",
 					    UI_COLOR_DISABLED);
 		} else {
-			draw_centered(centered_row(0, 1), "(no contacts heard)");
+			draw_centered(centered_row(0, 1), "(никого не слышно)");
 		}
 		return;
 	}
@@ -1059,20 +1109,20 @@ static void render_recent(void)
 		uint32_t age_s = state.recent[i].age_s;
 
 		/* Format elapsed time */
-		char time_str[8];
+		char time_str[16];
 
 		if (age_s < 60) {
-			snprintf(time_str, sizeof(time_str), "%us", age_s);
+			snprintf(time_str, sizeof(time_str), "%uс", age_s);
 		} else if (age_s < 3600) {
-			snprintf(time_str, sizeof(time_str), "%um", age_s / 60);
+			snprintf(time_str, sizeof(time_str), "%uм", age_s / 60);
 		} else if (age_s < 86400) {
-			snprintf(time_str, sizeof(time_str), "%uh", age_s / 3600);
+			snprintf(time_str, sizeof(time_str), "%uч", age_s / 3600);
 		} else {
-			snprintf(time_str, sizeof(time_str), "%ud", age_s / 86400);
+			snprintf(time_str, sizeof(time_str), "%uд", age_s / 86400);
 		}
 
 		/* Name left-aligned, time right-aligned */
-		char buf[24];
+		char buf[40];
 
 		snprintf(buf, sizeof(buf), "%-13s %s",
 			 state.recent[i].name, time_str);
@@ -1176,6 +1226,13 @@ static void render_radio_color(void)
 		draw_badge(badge_x, y, rx_mode,
 			   state.lora_rx_duty_cycle ? UI_COLOR_WARN : UI_COLOR_ACTIVE);
 		badge_x -= color_text_width(packet_state) + 8;
+		/* "ГОТОВ"/"ЖДЁТ" where the title leaves room, else RDY/WAIT. */
+		if (badge_x < 2 + color_text_width("RADIO") + 4 && !state.lora_tx_active &&
+		    !state.lora_in_rx) {
+			badge_x += color_text_width(packet_state);
+			packet_state = state.lora_radio_ready ? "RDY" : "WAIT";
+			badge_x -= color_text_width(packet_state);
+		}
 		draw_badge(badge_x, y, packet_state, state_color);
 		y += LINE_H;
 
@@ -1241,7 +1298,7 @@ static void render_traffic_mono(void)
 	fmt_compact_count(tx_count, sizeof(tx_count), state.lora_packets_tx);
 	fmt_compact_count(err_count, sizeof(err_count), state.lora_packets_err);
 
-	draw_centered(y, "Traffic");
+	draw_centered(y, "Трафик");
 	y += LINE_H;
 
 	snprintf(buf, sizeof(buf), "RX:%s TX:%s", rx_count, tx_count);
@@ -1249,7 +1306,7 @@ static void render_traffic_mono(void)
 	y += LINE_H;
 
 	if (state.lora_packets_err > 0) {
-		snprintf(buf, sizeof(buf), "ERR:%s", err_count);
+		snprintf(buf, sizeof(buf), "ОШИБ:%s", err_count);
 		mc_display_text(0, y, buf, false);
 	}
 }
@@ -1272,7 +1329,7 @@ static void render_traffic_color(void)
 
 	mc_display_color_fill_rect(0, y - 1, DISP_W, COLOR_FONT_H + 2,
 				   UI_COLOR_HEADER_BG);
-	mc_display_color_text(2, y, "TRAFFIC", UI_COLOR_TITLE);
+	mc_display_color_text(2, y, "ТРАФИК", UI_COLOR_TITLE);
 	if (state.lora_packets_err > 0) {
 		snprintf(buf, sizeof(buf), "E %s", err_count);
 		mc_display_color_text(DISP_W - color_text_width(buf), y, buf,
@@ -1312,19 +1369,10 @@ static void render_traffic(void)
 #ifndef ZEPHCORE_UI_SERVER
 static void render_bluetooth_mono(void)
 {
-	if (!state.ble_enabled) {
-		draw_centered(centered_row(0, 2), "BLE: OFF");
-		draw_centered(centered_row(1, 2), "Press to Enable");
-		return;
-	}
-
-	if (ble_link_up()) {
-		draw_centered(centered_row(0, 2), "BLE: Connected");
-		draw_centered(centered_row(1, 2), "Press to Disable");
-	} else {
-		draw_centered(centered_row(0, 2), "BLE: Advertising");
-		draw_centered(centered_row(1, 2), "Press to Disable");
-	}
+	draw_centered(centered_row_above_hint(0, 1),
+		      !state.ble_enabled ? "BLE: ВЫКЛ" :
+		      ble_link_up() ? "BLE: подключен" : "BLE: ожидание");
+	draw_centered(HINT_Y, state.ble_enabled ? "Выключить Bluetooth" : "Включить Bluetooth");
 }
 
 #if MC_DISPLAY_COLOR_PANEL
@@ -1336,13 +1384,12 @@ static void render_bluetooth_color(void)
 
 	draw_badge(0, y, "BLE", color);
 	mc_display_color_text(32, y,
-			      !state.ble_enabled ? "disabled" :
-			      ble_link_up() ? "connected" : "advertising",
+			      !state.ble_enabled ? "ВЫКЛ" :
+			      ble_link_up() ? "подключен" : "ожидание",
 			      color);
-	y += LINE_H + (FONT_H / 4);
-	draw_centered_color(y,
-			    state.ble_enabled ? "Press to disable"
-					      : "Press to enable",
+	draw_centered_color(HINT_Y,
+			    state.ble_enabled ? "Выключить Bluetooth"
+					      : "Включить Bluetooth",
 			    UI_COLOR_VALUE);
 }
 #endif /* MC_DISPLAY_COLOR_PANEL */
@@ -1365,30 +1412,28 @@ static void render_wifi_mono(void)
 	char buf[24];
 
 	if (!state.wifi_enabled) {
-		draw_centered(centered_row(0, 2), "WiFi: OFF");
-		draw_centered(centered_row(1, 2), "Press to enable");
+		draw_centered(centered_row_above_hint(0, 1), "WiFi: ВЫКЛ");
+		draw_centered(HINT_Y, "Включить WiFi");
 		return;
 	}
+	draw_centered(HINT_Y, "Выключить WiFi");
 	if (state.wifi_state == UI_WIFI_OFF) {
-		draw_centered(centered_row(0, 3), "WiFi: ON");
-		draw_centered(centered_row(1, 3), "No network set");
-		draw_centered(centered_row(2, 3), "Press to disable");
+		draw_centered(centered_row_above_hint(0, 2), "WiFi: ВКЛ");
+		draw_centered(centered_row_above_hint(1, 2), "Сеть не задана");
 		return;
 	}
 	if (state.wifi_state == UI_WIFI_JOINING) {
-		draw_centered(centered_row(0, 3), "WiFi: Joining");
-		draw_centered(centered_row(1, 3), state.wifi_ssid);
-		draw_centered(centered_row(2, 3), "Press to disable");
+		draw_centered(centered_row_above_hint(0, 2), "WiFi: подключение");
+		draw_centered(centered_row_above_hint(1, 2), state.wifi_ssid);
 		return;
 	}
 
-	draw_centered(centered_row(0, 4), state.wifi_ssid);
+	draw_centered(centered_row_above_hint(0, 3), state.wifi_ssid);
 	snprintf(buf, sizeof(buf), "%s:%u", state.wifi_ip, state.wifi_port);
-	draw_centered(centered_row(1, 4), buf);
-	draw_centered(centered_row(2, 4),
-		      (state.link_transports & UI_LINK_TCP) ? "App connected"
-							    : "No app");
-	draw_centered(centered_row(3, 4), "Press to disable");
+	draw_centered(centered_row_above_hint(1, 3), buf);
+	draw_centered(centered_row_above_hint(2, 3),
+		      (state.link_transports & UI_LINK_TCP) ? "Приложение: есть"
+							    : "Приложение: нет");
 }
 
 #if MC_DISPLAY_COLOR_PANEL
@@ -1403,37 +1448,33 @@ static void render_wifi_color(void)
 
 	draw_badge(0, y, "WiFi", color);
 	mc_display_color_text(color_text_width("WiFi") + 8, y,
-			      !state.wifi_enabled ? "off" :
-			      state.wifi_state == UI_WIFI_UP ? "connected" :
-			      state.wifi_state == UI_WIFI_JOINING ? "joining" : "off",
+			      !state.wifi_enabled ? "ВЫКЛ" :
+			      state.wifi_state == UI_WIFI_UP ? "подключен" :
+			      state.wifi_state == UI_WIFI_JOINING ? "подключение" : "ВЫКЛ",
 			      color);
 	y += LINE_H + (FONT_H / 4);
 
 	if (!state.wifi_enabled) {
-		draw_centered_color(y, "Press to enable", UI_COLOR_VALUE);
+		draw_centered_color(HINT_Y, "Включить WiFi", UI_COLOR_VALUE);
 		return;
 	}
+	draw_centered_color(HINT_Y, "Выключить WiFi", UI_COLOR_VALUE);
 	if (state.wifi_state == UI_WIFI_OFF) {
-		draw_centered_color(y, "No network set", UI_COLOR_LABEL);
-		y += LINE_H;
-		draw_centered_color(y, "Press to disable", UI_COLOR_VALUE);
+		draw_centered_color(y, "Сеть не задана", UI_COLOR_LABEL);
 		return;
 	}
 	draw_color_segments(y, "SSID ", state.wifi_ssid, UI_COLOR_VALUE);
 	y += LINE_H;
 	if (state.wifi_state == UI_WIFI_JOINING) {
-		draw_centered_color(y, "Press to disable", UI_COLOR_VALUE);
 		return;
 	}
 	snprintf(buf, sizeof(buf), "%s:%u", state.wifi_ip, state.wifi_port);
 	draw_color_segments(y, "IP   ", buf, UI_COLOR_VALUE);
 	y += LINE_H;
-	draw_color_segments(y, "App  ",
-			    (state.link_transports & UI_LINK_TCP) ? "connected" : "none",
+	draw_color_segments(y, "Прил ",
+			    (state.link_transports & UI_LINK_TCP) ? "есть" : "нет",
 			    (state.link_transports & UI_LINK_TCP) ? UI_COLOR_OK
 								  : UI_COLOR_DISABLED);
-	y += LINE_H;
-	draw_centered_color(y, "Press to disable", UI_COLOR_VALUE);
 }
 #endif /* MC_DISPLAY_COLOR_PANEL */
 
@@ -1457,19 +1498,16 @@ static void render_advert_mono(void)
 	bool just_sent = (state.advert_sent_time > 0 &&
 			  (now - state.advert_sent_time) < 2000);
 
-	draw_centered(centered_row(0, 3), "Send Zero-Hop Advert");
+	draw_centered(centered_row_above_hint(0, 2), "Advert соседям");
+	draw_centered(centered_row_above_hint(1, 2), "(2 нажатия: Flood)");
 
 	if (just_sent) {
-		if (state.advert_was_flood) {
-			draw_centered(centered_row(1, 3), ">> Flood Sent! <<");
-		} else {
-			draw_centered(centered_row(1, 3), ">>> Sent! <<<");
-		}
+		draw_centered(HINT_Y, state.advert_was_flood ?
+			      fit_text("> Flood отправлен! <", "Flood отправлен!", FONT_W) :
+			      fit_text(">>> Отправлен! <<<", "Отправлен!", FONT_W));
 	} else {
-		draw_centered(centered_row(1, 3), "Press to Send");
+		draw_centered(HINT_Y, "Нажми для отправки");
 	}
-
-	draw_centered(centered_row(2, 3), "(2x Press: Flood)");
 }
 
 #if MC_DISPLAY_COLOR_PANEL
@@ -1481,18 +1519,17 @@ static void render_advert_color(void)
 	int y = CONTENT_Y;
 
 	draw_badge(0, y, "ADV", just_sent ? UI_COLOR_OK : UI_COLOR_ACTIVE);
-	mc_display_color_text(32, y, "Zero-hop advert", UI_COLOR_VALUE);
+	mc_display_color_text(32, y, "Advert соседям", UI_COLOR_VALUE);
 	y += LINE_H + (FONT_H / 2);
+	draw_centered_color(y, "2 нажатия: Flood", UI_COLOR_LABEL);
 
 	if (just_sent) {
-		draw_centered_color(y,
-				    state.advert_was_flood ? "Flood sent" : "Sent",
+		draw_centered_color(HINT_Y,
+				    state.advert_was_flood ? "Flood отправлен!" : "Отправлен!",
 				    UI_COLOR_OK);
 	} else {
-		draw_centered_color(y, "Press to send", UI_COLOR_VALUE);
+		draw_centered_color(HINT_Y, "Нажми для отправки", UI_COLOR_VALUE);
 	}
-	y += LINE_H;
-	draw_centered_color(y, "2x press: flood", UI_COLOR_LABEL);
 }
 #endif /* MC_DISPLAY_COLOR_PANEL */
 
@@ -1515,14 +1552,15 @@ static void render_sos_mono(void)
 	bool recent = state.sos_sent_time > 0 &&
 		(now - state.sos_sent_time) < 2000;
 
-	draw_centered(centered_row(0, 2), state.sos_waiting_fix ? "Cancel SOS" : "Send SOS");
+	draw_centered(centered_row_above_hint(0, 1),
+		      state.sos_waiting_fix ? "Отменить SOS" : "Отправить SOS");
 	if (state.sos_waiting_fix) {
-		draw_centered(centered_row(1, 2), "Press to Cancel");
+		draw_centered(HINT_Y, "Нажми для отмены");
 	} else if (recent) {
-		draw_centered(centered_row(1, 2),
-			      state.sos_send_failed ? "SOS failed" : ">>> SOS Sent! <<<");
+		draw_centered(HINT_Y, state.sos_send_failed ? "SOS ОШИБКА!" :
+			      fit_text("> SOS ОТПРАВЛЕН! <", "SOS ОТПРАВЛЕН!", FONT_W));
 	} else {
-		draw_centered(centered_row(1, 2), "Press to Send");
+		draw_centered(HINT_Y, "Нажми для отправки");
 	}
 }
 
@@ -1535,15 +1573,14 @@ static void render_sos_color(void)
 	int y = CONTENT_Y;
 
 	draw_badge(0, y, "SOS", state.sos_waiting_fix ? UI_COLOR_WARN : UI_COLOR_ERROR);
-	mc_display_color_text(32, y, "Emergency message", UI_COLOR_VALUE);
-	y += LINE_H + 2;
+	mc_display_color_text(32, y, "Сигнал бедствия", UI_COLOR_VALUE);
 	if (state.sos_waiting_fix) {
-		draw_centered_color(y, "Press to cancel", UI_COLOR_WARN);
+		draw_centered_color(HINT_Y, "Нажми для отмены", UI_COLOR_WARN);
 	} else if (recent) {
-		draw_centered_color(y, state.sos_send_failed ? "SOS failed" : "SOS sent",
+		draw_centered_color(HINT_Y, state.sos_send_failed ? "SOS ОШИБКА!" : "SOS ОТПРАВЛЕН!",
 				    state.sos_send_failed ? UI_COLOR_ERROR : UI_COLOR_OK);
 	} else {
-		draw_centered_color(y, "Press to send", UI_COLOR_VALUE);
+		draw_centered_color(HINT_Y, "Нажми для отправки", UI_COLOR_VALUE);
 	}
 }
 #endif
@@ -1561,58 +1598,8 @@ static void render_sos(void)
 
 #endif /* !ZEPHCORE_UI_SERVER */
 #if ZEPHCORE_HAS_GPS
-#ifndef ZEPHCORE_UI_SERVER
-static void render_tracking_mono(void)
-{
-	char buf[32];
-	int y = CONTENT_Y;
-
-	if (!state.gps_available) {
-		draw_centered(centered_row(0, 2), "Tracking unavailable");
-		draw_centered(centered_row(1, 2), "No GPS");
-		return;
-	}
-
-	snprintf(buf, sizeof(buf), "Tracking: %s",
-		 state.tracking_enabled ? "on" : "off");
-	mc_display_text(0, y, buf, false);
-	y += LINE_H;
-	snprintf(buf, sizeof(buf), "Interval: %um",
-		 state.tracking_interval_minutes);
-	mc_display_text(0, y, buf, false);
-	y += LINE_H;
-	draw_centered(y + 8, state.tracking_enabled ?
-		      "Press to Disable" : "Press to Enable");
-}
-
-#if MC_DISPLAY_COLOR_PANEL
-static void render_tracking_color(void)
-{
-	char buf[32];
-	int y = CONTENT_Y;
-
-	if (!state.gps_available) {
-		draw_centered_color(y, "No GPS", UI_COLOR_WARN);
-		return;
-	}
-	snprintf(buf, sizeof(buf), "Tracking: %s",
-		 state.tracking_enabled ? "on" : "off");
-	mc_display_color_text(0, y, buf,
-		state.tracking_enabled ? UI_COLOR_OK : UI_COLOR_LABEL);
-	y += LINE_H;
-	snprintf(buf, sizeof(buf), "Interval: %um",
-		 state.tracking_interval_minutes);
-	mc_display_color_text(0, y, buf, UI_COLOR_LABEL);
-	y += LINE_H;
-	draw_centered_color(y + 8,
-			    state.tracking_enabled ? "Press to Disable" : "Press to Enable",
-			    UI_COLOR_VALUE);
-}
-#endif
-
-#if ZEPHCORE_HAS_GPS
-/* The GEO page: the toggle and the zone (centre, radius, where we are). */
-static int geo_coord_str(char *buf, size_t len, int32_t e7)
+/* A coordinate in 1e-7 degrees as "-43.24112" (5 decimals, ~1 m). */
+static int coord_e7_str(char *buf, size_t len, int32_t e7)
 {
 	uint32_t a = e7 < 0 ? (uint32_t)-(int64_t)e7 : (uint32_t)e7;
 
@@ -1620,12 +1607,136 @@ static int geo_coord_str(char *buf, size_t len, int32_t e7)
 			(unsigned)(a % 10000000U / 100U));
 }
 
+#ifndef ZEPHCORE_UI_SERVER
+/* The page's rows: "Трекинг:", the group (cut to the panel width with
+ * "...", never wrapped), its privacy and the interval. */
+#define TRACKING_ROWS 4
+
+/* A blank row after "Трекинг:" where it fits with the rows above the hint. */
+static int tracking_gap(void)
+{
+	return CONTENT_Y + (TRACKING_ROWS + 1) * LINE_H <= HINT_Y ? LINE_H : 0;
+}
+
+/* The press hint, where the rows leave the bottom row free. */
+static bool tracking_hint_fits(int y)
+{
+	return y <= HINT_Y;
+}
+
+/* "Группа: <name>" in cols columns: a long name is cut with "...". */
+static void tracking_group_line(char *buf, size_t len, int cols)
+{
+	const char *name = state.tracking_group;
+	int avail = cols - text_cols("Группа: ");
+	char cut[sizeof(state.tracking_group)];
+
+	if (text_cols(name) > avail && avail > 3) {
+		int n = 0;
+		size_t i = 0;
+
+		for (; name[i] != '\0'; i++) {
+			if (((unsigned char)name[i] & 0xC0) != 0x80 && n++ == avail - 3) {
+				break;
+			}
+		}
+		if (i > sizeof(cut) - 4) {
+			i = sizeof(cut) - 4;
+		}
+		memcpy(cut, name, i);
+		strcpy(cut + i, "...");
+		name = cut;
+	}
+	snprintf(buf, len, "Группа: %s", name);
+}
+
+/* "Интервал: 5 мин", "1 час", "2 часа", "5 часов", "1 ч 30 мин". */
+static void tracking_interval_line(char *buf, size_t len)
+{
+	unsigned int m = state.tracking_interval_minutes;
+	unsigned int h = m / 60U;
+
+	if (m < 60U) {
+		snprintf(buf, len, "Интервал: %u мин", m);
+	} else if (m % 60U != 0) {
+		snprintf(buf, len, "Интервал: %u ч %u мин", h, m % 60U);
+	} else {
+		unsigned int d = h % 10U;
+		bool teen = h % 100U >= 11U && h % 100U <= 14U;
+
+		snprintf(buf, len, "Интервал: %u %s", h,
+			 !teen && d == 1U ? "час" :
+			 !teen && d >= 2U && d <= 4U ? "часа" : "часов");
+	}
+}
+
+static void render_tracking_mono(void)
+{
+	char buf[56];
+	int y = CONTENT_Y;
+
+	snprintf(buf, sizeof(buf), "Трекинг: %s",
+		 state.tracking_enabled ? "ВКЛ" : "ВЫКЛ");
+	mc_display_text(0, y, buf, false);
+	y += LINE_H;
+	y += tracking_gap();
+	tracking_group_line(buf, sizeof(buf), MAX_CHARS);
+	mc_display_text(0, y, buf, false);
+	y += LINE_H;
+	snprintf(buf, sizeof(buf), "Тип: %s",
+		 state.tracking_private ? "приватная" : "публичная");
+	mc_display_text(0, y, buf, false);
+	y += LINE_H;
+	tracking_interval_line(buf, sizeof(buf));
+	mc_display_text(0, y, buf, false);
+	y += LINE_H;
+	if (tracking_hint_fits(y)) {
+		draw_centered(HINT_Y, state.tracking_enabled ?
+			      "Выключить трекинг" : "Включить трекинг");
+	}
+}
+
+#if MC_DISPLAY_COLOR_PANEL
+static void render_tracking_color(void)
+{
+	char buf[56];
+	int y = CONTENT_Y;
+
+	snprintf(buf, sizeof(buf), "Трекинг: %s",
+		 state.tracking_enabled ? "ВКЛ" : "ВЫКЛ");
+	mc_display_color_text(0, y, buf,
+		state.tracking_enabled ? UI_COLOR_OK : UI_COLOR_LABEL);
+	y += LINE_H;
+	y += tracking_gap();
+	tracking_group_line(buf, sizeof(buf), DISP_W / COLOR_FONT_W);
+	mc_display_color_text(0, y, buf, UI_COLOR_LABEL);
+	y += LINE_H;
+	snprintf(buf, sizeof(buf), "Тип: %s",
+		 state.tracking_private ? "приватная" : "публичная");
+	mc_display_color_text(0, y, buf, UI_COLOR_LABEL);
+	y += LINE_H;
+	tracking_interval_line(buf, sizeof(buf));
+	mc_display_color_text(0, y, buf, UI_COLOR_LABEL);
+	y += LINE_H;
+	if (tracking_hint_fits(y)) {
+		draw_centered_color(HINT_Y,
+				    state.tracking_enabled ? "Выключить трекинг" : "Включить трекинг",
+				    UI_COLOR_VALUE);
+	}
+}
+#endif
+
+#if ZEPHCORE_HAS_GPS
+/* The GEO page: the toggle and the zone (centre, radius, where we are). */
+/* A distance as the GEO page writes it: "420 м", "3.4 км", "30 км". */
 static void geo_meters_str(char *buf, size_t len, int32_t m)
 {
 	if (m < 1000) {
-		snprintf(buf, len, "%d m", (int)m);
+		snprintf(buf, len, "%d м", (int)m);
+	} else if (m < 10000) {
+		snprintf(buf, len, "%d.%d км", (int)(m / 1000), (int)((m % 1000) / 100));
 	} else {
-		snprintf(buf, len, "%d.%d km", (int)(m / 1000), (int)((m % 1000) / 100));
+		snprintf(buf, len, "%d км", (int)(m / 1000));
 	}
 }
 
@@ -1636,50 +1747,71 @@ static void render_geo(void)
 	int n = 0;
 	bool color = mc_display_has_color();
 
-	if (!state.gps_available) {
-		draw_centered(centered_row(0, 1), "No GPS");
-		return;
-	}
-	snprintf(lines[n++], sizeof(lines[0]), "Geo: %s", state.geo_enabled ? "ON" : "OFF");
-	geo_meters_str(d, sizeof(d), state.geo_radius_m);
-	snprintf(lines[n++], sizeof(lines[0]), "Radius: %s", d);
-	int at = geo_coord_str(lines[n], sizeof(lines[0]), state.geo_lat_e7);
-
-	lines[n][at++] = ',';
-	geo_coord_str(lines[n] + at, sizeof(lines[0]) - at, state.geo_lon_e7);
-	n++;
-	if (state.geo_zone == UI_GEO_ZONE_NOFIX) {
-		snprintf(lines[n++], sizeof(lines[0]), "Zone: NO FIX");
-	} else {
-		geo_meters_str(d, sizeof(d), state.geo_dist_m);
-		snprintf(lines[n++], sizeof(lines[0]), "%s %s",
-			 state.geo_zone == UI_GEO_ZONE_OUTSIDE ? "OUTSIDE" : "INSIDE", d);
-	}
-
-	/* Two hint rows: the press, and the hold or the save's progress (a
-	 * result stays 5 s). */
-	static const char *const save_text[] = {
-		"Hold to SAVE center", "Waiting for GPS...", "Center SAVED!",
-		"No GPS fix", "Can't save now",
-	};
-	int y = CONTENT_Y;
-	int hint_y = (int)DISP_H - LINE_H;
-	int press_y = hint_y - LINE_H;
-	const char *hint = state.geo_enabled ? "Press to Disable" : "Press to Enable";
+	/* The centre save's progress; a result stays 5 s. */
 	int8_t sv = state.geo_save;
 
 	if (sv > UI_GEO_SAVE_WAITING && k_uptime_get_32() - state.geo_save_at >= 5000U) {
 		sv = UI_GEO_SAVE_IDLE;
 	}
-	if (sv < 0 || sv >= (int8_t)ARRAY_SIZE(save_text)) {
+	if (sv < UI_GEO_SAVE_IDLE || sv > UI_GEO_SAVE_BUSY) {
 		sv = UI_GEO_SAVE_IDLE;
 	}
+	snprintf(lines[n++], sizeof(lines[0]), "Геозона: %s", state.geo_enabled ? "ВКЛ" : "ВЫКЛ");
+	if (sv == UI_GEO_SAVE_WAITING) {
+		/* While a fix is awaited it stands where the centre will. */
+		snprintf(lines[n], sizeof(lines[0]), "Ожидание GPS...");
+	} else {
+		int at = coord_e7_str(lines[n], sizeof(lines[0]), state.geo_lat_e7);
+
+		lines[n][at++] = ',';
+		coord_e7_str(lines[n] + at, sizeof(lines[0]) - at, state.geo_lon_e7);
+	}
+	n++;
+	geo_meters_str(d, sizeof(d), state.geo_radius_m);
+	snprintf(lines[n++], sizeof(lines[0]), "Радиус: %s", d);
+	if (state.geo_zone == UI_GEO_ZONE_NOFIX) {
+		snprintf(lines[n++], sizeof(lines[0]), "Зона: нет фикса");
+	} else {
+		/* Outside: the way in, to the zone's edge. Inside: to its
+		 * centre. */
+		bool out = state.geo_zone == UI_GEO_ZONE_OUTSIDE;
+		int32_t edge = out ? state.geo_dist_m - (int32_t)state.geo_radius_m :
+				     state.geo_dist_m;
+
+		if (edge < 0) {
+			edge = 0;
+		}
+		geo_meters_str(d, sizeof(d), edge);
+		snprintf(lines[n++], sizeof(lines[0]), "%s: %s", out ? "Снаружи" : "Внутри", d);
+	}
+
+	/* Two hint rows: the press, and the hold or the save's result. Both
+	 * blank while a fix is awaited (it shows in the centre's row). */
+	static const char *const save_text[] = {
+		"Держи - сохранить", "", "Центр сохранён!", "Нет фикса GPS", "Сейчас нельзя!",
+	};
+	int y = CONTENT_Y;
+	int hint_y = (int)DISP_H - LINE_H;
+	int press_y = hint_y - LINE_H;
+	const char *hint = sv == UI_GEO_SAVE_WAITING ? "" :
+			   state.geo_enabled ? "Выключить геозону" : "Включить геозону";
 	for (int i = 0; i < n && y + LINE_H <= press_y; i++, y += LINE_H) {
-		if (color) {
+		/* The centre's coordinates (row 1) stand centred. */
+		if (color && i == 1) {
+			draw_centered_color(y, lines[i], UI_COLOR_LABEL);
+		} else if (color) {
 			mc_display_color_text(0, y, lines[i], i == 0 && state.geo_enabled ?
 					      UI_COLOR_OK : UI_COLOR_LABEL);
+		} else if (i == 1) {
+			draw_centered(y, lines[i]);
 		} else {
 			mc_display_text(0, y, lines[i], false);
+		}
+		/* Blank rows after the toggle and after the centre, each only
+		 * where all the rows still fit with it. */
+		if ((i == 0 && CONTENT_Y + (n + 1) * LINE_H <= press_y) ||
+		    (i == 1 && CONTENT_Y + (n + 2) * LINE_H <= press_y)) {
+			y += LINE_H;
 		}
 	}
 	if (color) {
@@ -1707,15 +1839,15 @@ static void render_tracking(void)
 #endif /* !ZEPHCORE_UI_SERVER */
 
 
-/* Format seconds into compact time string: "3m20s", "1h05m", "12s" */
+/* Seconds as the GPS page writes them: "3м 20с", "1ч 05м", "12с". */
 static void fmt_duration(char *buf, size_t len, uint32_t secs)
 {
 	if (secs >= 3600) {
-		snprintf(buf, len, "%uh%02um", secs / 3600, (secs % 3600) / 60);
+		snprintf(buf, len, "%uч %02uм", secs / 3600, (secs % 3600) / 60);
 	} else if (secs >= 60) {
-		snprintf(buf, len, "%um%02us", secs / 60, secs % 60);
+		snprintf(buf, len, "%uм %02uс", secs / 60, secs % 60);
 	} else {
-		snprintf(buf, len, "%us", secs);
+		snprintf(buf, len, "%uс", secs);
 	}
 }
 
@@ -1727,27 +1859,25 @@ static void render_gps(void)
 
 	if (ui_tiny()) {
 		if (state.gps_switch_present && !state.gps_switch_on) {
-			draw_centered(centered_row(0, 2), "GPS switch");
-			draw_centered(centered_row(1, 2), "OFF");
+			draw_centered(centered_row(0, 2), "Тумблер");
+			draw_centered(centered_row(1, 2), "GPS ВЫКЛ");
 		} else if (!state.gps_available) {
-			draw_centered(centered_row(0, 1), "No GPS");
+			draw_centered(centered_row(0, 1), "Нет GPS");
 		} else if (!state.gps_enabled) {
-			draw_centered(centered_row(0, 1), "GPS off");
+			draw_centered(centered_row(0, 1), "GPS ВЫКЛ");
 		} else if (state.gps_state == 2) {
-			snprintf(buf, sizeof(buf), "Sats:%u", state.gps_satellites);
-			draw_centered(centered_row(0, 2), "Searching");
+			snprintf(buf, sizeof(buf), "Спутн: %u", state.gps_satellites);
+			draw_centered(centered_row(0, 2), "Поиск");
 			draw_centered(centered_row(1, 2), buf);
 		} else if (state.gps_state == 1) {
-			draw_centered(centered_row(0, 2), "Standby");
+			draw_centered(centered_row(0, 2), "Ожидание");
 			if (state.gps_last_fix_age_s != UINT32_MAX) {
-				char tb[12];
-
-				fmt_duration(tb, sizeof(tb), state.gps_last_fix_age_s);
-				snprintf(buf, sizeof(buf), "fix %s", tb);
+				/* The last fix's age alone: "фикс" does not fit. */
+				fmt_duration(buf, sizeof(buf), state.gps_last_fix_age_s);
 				draw_centered(centered_row(1, 2), buf);
 			}
 		} else {
-			draw_centered(centered_row(0, 1), "GPS off");
+			draw_centered(centered_row(0, 1), "GPS ВЫКЛ");
 		}
 		return;
 	}
@@ -1755,11 +1885,11 @@ static void render_gps(void)
 	if (state.gps_switch_present && !state.gps_switch_on) {
 		if (color) {
 			draw_badge(0, y, "GPS", UI_COLOR_DISABLED);
-			mc_display_color_text(32, y, "switch off", UI_COLOR_DISABLED);
+			mc_display_color_text(32, y, "тумблер ВЫКЛ", UI_COLOR_DISABLED);
 		} else {
-			mc_display_text(0, y, "GPS switch: off", false);
+			mc_display_text(0, y, "Тумблер GPS: ВЫКЛ", false);
 		}
-		draw_centered(y + LINE_H + 8, "Use GPS switch");
+		draw_centered(HINT_Y, "Включи тумблер GPS");
 		return;
 	}
 
@@ -1767,169 +1897,189 @@ static void render_gps(void)
 	if (!state.gps_available) {
 		if (color) {
 			draw_badge(0, y, "GPS", UI_COLOR_DISABLED);
-			mc_display_color_text(32, y, "not detected", UI_COLOR_DISABLED);
+			mc_display_color_text(32, y, "не подключен", UI_COLOR_DISABLED);
 		} else {
-			mc_display_text(0, y, "GPS: not detected", false);
+			mc_display_text(0, y, "GPS: не подключен", false);
 		}
 		return;
 	}
 
-	/* GPS enabled/disabled state */
-	snprintf(buf, sizeof(buf), "GPS: %s",
-		 state.gps_enabled ? "on" : "off");
+	/* The state, a blank row where there is room, what the receiver
+	 * knows, and the press at the bottom. */
+	char lines[4][48];	/* UTF-8: Cyrillic is two bytes a letter */
+	int n = 0;
+	char tbuf[24];
+	int hint_y = (int)DISP_H - LINE_H;
+	const char *hint = state.gps_enabled ? "Выключить GPS" : "Включить GPS";
+
 	if (color) {
-		draw_badge(0, y, "GPS", state.gps_enabled ? UI_COLOR_OK
-							    : UI_COLOR_DISABLED);
-		mc_display_color_text(32, y, state.gps_enabled ? "on" : "off",
-				      state.gps_enabled ? UI_COLOR_OK
-							: UI_COLOR_DISABLED);
+		draw_badge(0, y, "GPS", state.gps_enabled ? UI_COLOR_OK : UI_COLOR_DISABLED);
+		mc_display_color_text(32, y, state.gps_enabled ? "ВКЛ" : "ВЫКЛ",
+				      state.gps_enabled ? UI_COLOR_OK : UI_COLOR_DISABLED);
 	} else {
+		snprintf(buf, sizeof(buf), "GPS: %s", state.gps_enabled ? "ВКЛ" : "ВЫКЛ");
 		mc_display_text(0, y, buf, false);
 	}
 	y += LINE_H;
-
-	if (!state.gps_enabled) {
-		if (color) {
-			draw_centered_color(y + 8, "Press to enable", UI_COLOR_VALUE);
-		} else {
-			draw_centered(y + 8, "Press to Enable");
-		}
-		return;
+	if (CONTENT_Y + 5 * LINE_H <= hint_y) {
+		y += LINE_H;
 	}
 
-	/* State-dependent display */
-	if (state.gps_state == 2) {
-		/* ACQUIRING — actively searching for satellites */
-		snprintf(buf, sizeof(buf), "Searching... sat:%u",
-			 state.gps_satellites);
-		if (color) {
-			draw_color_segments(y, "SAT ", buf, UI_COLOR_WARN);
-		} else {
-			mc_display_text(0, y, buf, false);
-		}
-		y += LINE_H;
+	if (state.gps_enabled && state.gps_has_fix) {
+		int at;
 
-		/* Show last fix age if we have one */
+		at = coord_e7_str(lines[n], sizeof(lines[0]), state.gps_lat_e7);
+		lines[n][at++] = ',';
+		coord_e7_str(lines[n] + at, sizeof(lines[0]) - at, state.gps_lon_e7);
+		n++;
+		snprintf(lines[n++], sizeof(lines[0]), "Спутники: %u (FIX)", state.gps_satellites);
+		snprintf(lines[n++], sizeof(lines[0]), "Высота: %d м", (int)(state.gps_alt_mm / 1000));
+	} else if (state.gps_enabled && state.gps_state == 2) {
+		/* Acquiring */
+		snprintf(lines[n++], sizeof(lines[0]), "Поиск... спутн: %u", state.gps_satellites);
 		if (state.gps_last_fix_age_s != UINT32_MAX) {
-			char tbuf[12];
-
 			fmt_duration(tbuf, sizeof(tbuf), state.gps_last_fix_age_s);
-			snprintf(buf, sizeof(buf), "Last fix: %s ago", tbuf);
-			if (color) {
-				draw_color_segments(y, "FIX ", buf, UI_COLOR_VALUE);
-			} else {
-				mc_display_text(0, y, buf, false);
-			}
+			snprintf(lines[n++], sizeof(lines[0]), "Фикс: %s назад", tbuf);
 		} else {
-			if (color) {
-				mc_display_color_text(0, y, "No fix yet", UI_COLOR_WARN);
-			} else {
-				mc_display_text(0, y, "No fix yet", false);
-			}
+			snprintf(lines[n++], sizeof(lines[0]), "Фикса ещё не было");
 		}
-	} else if (state.gps_state == 1) {
-		/* STANDBY — sleeping between fix cycles */
+	} else if (state.gps_enabled && state.gps_state == 1) {
+		/* Standby between fix cycles */
 		if (state.gps_last_fix_age_s != UINT32_MAX) {
-			char tbuf[12];
-
 			fmt_duration(tbuf, sizeof(tbuf), state.gps_last_fix_age_s);
-			snprintf(buf, sizeof(buf), "Last fix: %s ago", tbuf);
-			if (color) {
-				draw_color_segments(y, "FIX ", buf, UI_COLOR_VALUE);
-			} else {
-				mc_display_text(0, y, buf, false);
-			}
-			y += LINE_H;
+			snprintf(lines[n++], sizeof(lines[0]), "Фикс: %s назад", tbuf);
 		} else {
-			if (color) {
-				mc_display_color_text(0, y, "No fix yet", UI_COLOR_WARN);
-			} else {
-				mc_display_text(0, y, "No fix yet", false);
-			}
-			y += LINE_H;
+			snprintf(lines[n++], sizeof(lines[0]), "Фикса ещё не было");
 		}
-
 		if (state.gps_next_search_s > 0) {
-			char tbuf[12];
-
 			fmt_duration(tbuf, sizeof(tbuf), state.gps_next_search_s);
-			snprintf(buf, sizeof(buf), "Next search: %s", tbuf);
-			if (color) {
-				draw_color_segments(y, "NEXT ", buf, UI_COLOR_LABEL);
-			} else {
-				mc_display_text(0, y, buf, false);
-			}
+			snprintf(lines[n++], sizeof(lines[0]), "Поиск через: %s", tbuf);
 		}
-	} else {
-		/* OFF — shouldn't reach here if gps_enabled is true */
-		if (color) {
-			mc_display_color_text(0, y, "GPS off", UI_COLOR_DISABLED);
+	}
+	/* The duty in effect, as `get gps duty`. */
+	if (state.gps_enabled) {
+		uint32_t duty = gps_get_poll_interval_sec();
+
+		if (duty == 0) {
+			snprintf(lines[n++], sizeof(lines[0]), "Опрос: постоянно");
 		} else {
-			mc_display_text(0, y, "GPS off", false);
+			fmt_duration(tbuf, sizeof(tbuf), duty);
+			snprintf(lines[n++], sizeof(lines[0]), "Опрос: раз в %s", tbuf);
 		}
+	}
+	for (int i = 0; i < n && y + LINE_H <= hint_y; i++, y += LINE_H) {
+		if (color) {
+			mc_display_color_text(0, y, lines[i],
+					      state.gps_has_fix ? UI_COLOR_VALUE : UI_COLOR_WARN);
+		} else {
+			mc_display_text(0, y, lines[i], false);
+		}
+	}
+	if (color) {
+		draw_centered_color(hint_y, hint, UI_COLOR_VALUE);
+	} else {
+		draw_centered(hint_y, hint);
 	}
 }
 
 #endif
 
 #ifndef ZEPHCORE_UI_SERVER
+/* A buzzer mode as the screen names it; the CLI keeps
+ * zephcore_buzzer_mode_name(). */
+static const char *buzzer_mode_ru(uint8_t mode)
+{
+	switch (mode) {
+	case ZEPHCORE_BUZZER_ON:      return "звук+вибро";
+	case ZEPHCORE_BUZZER_VIBRATE: return "вибро";
+	case ZEPHCORE_BUZZER_SOUND:   return "звук";
+	default:                      return "тихо";
+	}
+}
+
+/* Without a vibration motor it is sound on/off; with one, four modes. */
 static void render_buzzer(void)
 {
-	char buf[24];
-	int y = CONTENT_Y;
-
+	char buf[40];
 	uint8_t next = zephcore_buzzer_next_mode(state.buzzer_mode);
 
-	snprintf(buf, sizeof(buf), "Alert: %s",
-		 zephcore_buzzer_mode_name(state.buzzer_mode));
-	mc_display_text(0, y, buf, false);
-	y += LINE_H;
-
-	snprintf(buf, sizeof(buf), "Press for %s", zephcore_buzzer_mode_name(next));
-	draw_centered(y + 8, buf);
+	if (!zephcore_buzzer_has_vibrate()) {
+		snprintf(buf, sizeof(buf), "Звук: %s",
+			 state.buzzer_mode == ZEPHCORE_BUZZER_OFF ? "ВЫКЛ" : "ВКЛ");
+		mc_display_text(0, CONTENT_Y, buf, false);
+		draw_centered(HINT_Y, next == ZEPHCORE_BUZZER_OFF ? "Выключить звук" : "Включить звук");
+		return;
+	}
+	snprintf(buf, sizeof(buf), "Звук: %s", buzzer_mode_ru(state.buzzer_mode));
+	mc_display_text(0, CONTENT_Y, buf, false);
+	snprintf(buf, sizeof(buf), "Нажми для %s", buzzer_mode_ru(next));
+	draw_centered(HINT_Y, buf);
 }
 #endif /* !ZEPHCORE_UI_SERVER */
 
 #if MC_DISPLAY_HAS_BACKLIGHT
-/* The backlight window as the screens name it: "Backlight: 5s" or
- * "Backlight: off". */
+/* The backlight window as the screens name it: "Подсветка: 5с" or
+ * "Подсветка: ВЫКЛ"; a PWM one "Подсветка: 50%", its window on the row below
+ * (backlight_timeout_text). */
 static void backlight_state_text(char *buf, size_t n)
 {
 	uint32_t bl = mc_display_get_auto_off_ms();
 
 	if (bl == 0) {
-		snprintf(buf, n, "Backlight: off");
+		snprintf(buf, n, "Подсветка: ВЫКЛ");
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 	} else {
-		snprintf(buf, n, "Backlight: %u%% %us",
-			 (unsigned)mc_display_get_backlight_pct(), (unsigned)(uint16_t)(bl / 1000));
+		snprintf(buf, n, "Подсветка: %u%%", (unsigned)mc_display_get_backlight_pct());
 #else
 	} else if (bl % 1000 == 0) {
-		snprintf(buf, n, "Backlight: %us", (unsigned)(bl / 1000));
+		snprintf(buf, n, "Подсветка: %uс", (unsigned)(bl / 1000));
 	} else {
-		snprintf(buf, n, "Backlight: %ums", (unsigned)bl);
+		snprintf(buf, n, "Подсветка: %uмс", (unsigned)bl);
 #endif
 	}
 }
 
-/* What a press does: on a PWM backlight the next step of stepBacklightLevel(). */
+/* A PWM backlight's window, for its own row: "Таймаут: 10с" — off too,
+ * the window "bl on" brings back. False when there is no such row. */
+static bool backlight_timeout_text(char *buf, size_t n)
+{
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	snprintf(buf, n, "Таймаут: %uс",
+		 (unsigned)(uint16_t)(mc_display_get_auto_off_window_ms() / 1000));
+	return true;
+#else
+	ARG_UNUSED(buf);
+	ARG_UNUSED(n);
+#endif
+	return false;
+}
+
+/* What a press does: the next step of stepBacklightLevel() on a PWM
+ * backlight, of stepBacklightTimeout() without. */
 static const char *backlight_hint(bool color)
 {
 	bool off = mc_display_get_auto_off_ms() == 0;
+	static char hint[32];	/* UTF-8: "Нажми для 100%" is 22 bytes */
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
-	static char hint[16];
 	uint8_t pct = mc_display_get_backlight_pct();
 
 	if (off || pct < 100) {
-		snprintf(hint, sizeof(hint), "Press for %u%%",
+		snprintf(hint, sizeof(hint), "Нажми для %u%%",
 			 off ? 10U : (unsigned)(pct / 10 + 1) * 10U);
+		return hint;
+	}
+#else
+	uint16_t next_s = bl_window_next_s(off ? 0 : mc_display_get_auto_off_ms() / 1000U);
+
+	if (next_s != 0) {
+		snprintf(hint, sizeof(hint), "Нажми для %uс", (unsigned)next_s);
 		return hint;
 	}
 #endif
 	if (color) {
-		return off ? "Press to enable" : "Press to disable";
+		return off ? "Включить подсветку" : "Выключить подсветку";
 	}
-	return off ? "Press to Enable" : "Press to Disable";
+	return off ? "Включить подсветку" : "Выключить подсветку";
 }
 #endif
 
@@ -1938,13 +2088,11 @@ static void render_leds_mono(void)
 	char buf[24];
 	int y = CONTENT_Y;
 
-	snprintf(buf, sizeof(buf), "LEDs: %s",
-		 state.leds_disabled ? "off" : "on");
+	snprintf(buf, sizeof(buf), "LEDS: %s",
+		 state.leds_disabled ? "ВЫКЛ" : "ВКЛ");
 	mc_display_text(0, y, buf, false);
-	y += LINE_H;
-
-	draw_centered(y + 8,
-			  state.leds_disabled ? "Press to Enable" : "Press to Disable");
+	draw_centered(HINT_Y,
+		      state.leds_disabled ? "Включить LEDS" : "Выключить LEDS");
 }
 
 #if MC_DISPLAY_COLOR_PANEL
@@ -1955,13 +2103,12 @@ static void render_leds_color(void)
 	draw_badge(0, y, "LED", state.leds_disabled ? UI_COLOR_DISABLED
 						      : UI_COLOR_OK);
 	mc_display_color_text(32, y,
-			      state.leds_disabled ? "off" : "on",
+			      state.leds_disabled ? "ВЫКЛ" : "ВКЛ",
 			      state.leds_disabled ? UI_COLOR_DISABLED
 						  : UI_COLOR_OK);
-	y += LINE_H + 4;
-	draw_centered_color(y,
-			    state.leds_disabled ? "Press to enable"
-						: "Press to disable",
+	draw_centered_color(HINT_Y,
+			    state.leds_disabled ? "Включить LEDS"
+						: "Выключить LEDS",
 			    UI_COLOR_VALUE);
 }
 #endif /* MC_DISPLAY_COLOR_PANEL */
@@ -1969,28 +2116,36 @@ static void render_leds_color(void)
 #if MC_DISPLAY_HAS_BACKLIGHT
 static void render_backlight_mono(void)
 {
-	char buf[24];
+	char buf[40];	/* UTF-8 */
 	int y = CONTENT_Y;
 
 	backlight_state_text(buf, sizeof(buf));
 	mc_display_text(0, y, buf, false);
 	y += LINE_H;
+	if (backlight_timeout_text(buf, sizeof(buf))) {
+		mc_display_text(0, y, buf, false);
+		y += LINE_H;
+	}
 
-	draw_centered(y + 8, backlight_hint(false));
+	draw_centered(HINT_Y, backlight_hint(false));
 }
 
 #if MC_DISPLAY_COLOR_PANEL
 static void render_backlight_color(void)
 {
-	char buf[24];
+	char buf[40];	/* UTF-8 */
 	int y = CONTENT_Y;
 	bool off = mc_display_get_auto_off_ms() == 0;
 
 	backlight_state_text(buf, sizeof(buf));
 	mc_display_color_text(0, y, buf,
 			      off ? UI_COLOR_DISABLED : UI_COLOR_VALUE);
-	y += LINE_H + 4;
-	draw_centered_color(y, backlight_hint(true), UI_COLOR_VALUE);
+	y += LINE_H;
+	if (backlight_timeout_text(buf, sizeof(buf))) {
+		mc_display_color_text(0, y, buf, UI_COLOR_VALUE);
+		y += LINE_H;
+	}
+	draw_centered_color(HINT_Y, backlight_hint(true), UI_COLOR_VALUE);
 }
 #endif /* MC_DISPLAY_COLOR_PANEL */
 
@@ -2013,21 +2168,21 @@ static void render_backlight(void)
  * through. */
 static const char *clock_bl_value(int item, char *buf, size_t len)
 {
-	static const char *const charge[] = { "Fade", "On", "Off" };
+	static const char *const charge[] = { "Дыхание", "ВКЛ", "ВЫКЛ" };
 
 	switch (item) {
 	case UI_CLK_BRIGHTNESS:
 		if (mc_display_get_auto_off_ms() == 0) {
-			return "Off";
+			return "ВЫКЛ";
 		}
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		snprintf(buf, len, "%u%%", mc_display_get_backlight_pct());
 		return buf;
 #else
-		return "On";
+		return "ВКЛ";
 #endif
 	case UI_CLK_TIMEOUT:
-		snprintf(buf, len, "%us", (unsigned)(mc_display_get_auto_off_window_ms() / 1000U));
+		snprintf(buf, len, "%uс", (unsigned)(mc_display_get_auto_off_window_ms() / 1000U));
 		return buf;
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 	case UI_CLK_CHARGE:
@@ -2042,25 +2197,25 @@ static const char *clock_bl_value(int item, char *buf, size_t len)
 static void render_clock_settings(void)
 {
 	static const char *const sections[UI_CLK_SECTIONS] = {
-		"Watchface", "Backlight", "Format",
+		"Заставка", "Подсветка", "Формат",
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-		"Alerts",
+		"Оповещения",
 #endif
 	};
-	static const char *const face_items[UI_CLK_FACE_ITEMS] = { "Timeout" };
+	static const char *const face_items[UI_CLK_FACE_ITEMS] = { "Таймаут" };
 	static const char *const bl_items[UI_CLK_BL_ITEMS] = {
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
-		"Brightness",
+		"Яркость",
 #else
-		"Backlight",
+		"Подсветка",
 #endif
-		"Timeout",
+		"Таймаут",
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
-		"Charge",
+		"Зарядка",
 #endif
 	};
-	static const char *const format_items[UI_CLK_FORMAT_ITEMS] = { "Time", "Date" };
-	char buf[12];
+	static const char *const format_items[UI_CLK_FORMAT_ITEMS] = { "Время", "Дата" };
+	char buf[16];
 	int y = CONTENT_Y;
 	bool in_items = state.clk_level == 2;
 	bool face = state.clk_sec == UI_CLK_SEC_WATCHFACE;
@@ -2078,21 +2233,21 @@ static void render_clock_settings(void)
 			const char *v;
 
 			if (face) {
-				snprintf(buf, sizeof(buf), "%us", state.clock_face_timeout_s);
+				snprintf(buf, sizeof(buf), "%uс", state.clock_face_timeout_s);
 				v = buf;
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
 			} else if (alerts) {
-				v = zephcore_buzzer_mode_audible(state.buzzer_mode) ? "On" : "Off";
+				v = zephcore_buzzer_mode_audible(state.buzzer_mode) ? "ВКЛ" : "ВЫКЛ";
 #endif
 			} else if (bl) {
 				v = clock_bl_value(i, buf, sizeof(buf));
 			} else {
-				v = i == UI_CLK_TIME_FORMAT ? (state.clock_12h ? "12h" : "24h") :
-				    (state.date_iso ? "YYYY-mm-dd" : "dd.mm.YYYY");
+				v = i == UI_CLK_TIME_FORMAT ? (state.clock_12h ? "12ч" : "24ч") :
+				    (state.date_iso ? "гггг-мм-дд" : "дд.мм.гггг");
 			}
 			mc_display_text(0, y, face ? face_items[i] : bl ? bl_items[i] :
-					alerts ? "Buzzer" : format_items[i], false);
-			mc_display_text(DISP_W - (int)strlen(v) * FONT_W, y, v, false);
+					alerts ? "Звук" : format_items[i], false);
+			mc_display_text(DISP_W - text_cols(v) * FONT_W, y, v, false);
 		} else {
 			mc_display_text(0, y, sections[i], false);
 		}
@@ -2102,8 +2257,8 @@ static void render_clock_settings(void)
 		y += LINE_H;
 	}
 	draw_centered((int)DISP_H - LINE_H,
-		      state.clk_level == 0 ? "Push to select" :
-		      in_items ? "Push: change E: back" : "Push: open E: back");
+		      state.clk_level == 0 ? "Нажми для выбора" :
+		      in_items ? "Изменить / E - назад" : "Открыть / E - назад");
 }
 #endif
 
@@ -2125,62 +2280,60 @@ static const char *bridge_status_short(void)
 	const char *status = state.bridge_status[0] ? state.bridge_status :
 		(state.bridge_connected ? "connected" : "waiting");
 
-	if (strcmp(status, "connected") == 0) return "conn";
-	if (strcmp(status, "waiting") == 0) return "wait";
-	if (strcmp(status, "no peer") == 0) return "nopr";
-	if (strcmp(status, "timeout") == 0) return "tout";
-	if (strcmp(status, "error") == 0) return "err";
-	if (strcmp(status, "off") == 0) return "off";
+	if (strcmp(status, "connected") == 0) return "подкл";
+	if (strcmp(status, "waiting") == 0) return "ждёт";
+	if (strcmp(status, "no peer") == 0) return "нет пары";
+	if (strcmp(status, "timeout") == 0) return "таймаут";
+	if (strcmp(status, "error") == 0) return "ошибка";
+	if (strcmp(status, "off") == 0) return "ВЫКЛ";
 	return "?";
 }
 
 static void render_bridge_mono(void)
 {
-	char buf[28];
+	char buf[48];	/* UTF-8 */
 	int y = CONTENT_Y;
 
 	if (state.bridge_enabled) {
-		snprintf(buf, sizeof(buf), "Bridge: on (%s)", bridge_status_short());
+		snprintf(buf, sizeof(buf), "Мост: ВКЛ (%s)", bridge_status_short());
 	} else {
-		snprintf(buf, sizeof(buf), "Bridge: off");
+		snprintf(buf, sizeof(buf), "Мост: ВЫКЛ");
 	}
 	mc_display_text(0, y, buf, false);
 	y += LINE_H;
 	snprintf(buf, sizeof(buf), "MC: %s", state.bridge_local_mac[0] ?
-		 state.bridge_local_mac : "unavailable");
+		 state.bridge_local_mac : "недоступен");
 	mc_display_text(0, y, buf, false);
 	y += LINE_H;
 	snprintf(buf, sizeof(buf), "PR: %s", state.bridge_peer_mac[0] ?
-		 state.bridge_peer_mac : "not set");
+		 state.bridge_peer_mac : "не задан");
 	mc_display_text(0, y, buf, false);
-	y += LINE_H;
-	draw_centered(y + 2, state.bridge_enabled ? "Press to Disable" : "Press to Enable");
+	draw_centered(HINT_Y, state.bridge_enabled ? "Выключить мост" : "Включить мост");
 }
 
 #if MC_DISPLAY_COLOR_PANEL
 static void render_bridge_color(void)
 {
-	char buf[28];
+	char buf[48];	/* UTF-8 */
 	int y = CONTENT_Y;
 
 	draw_badge(0, y, "BRG", state.bridge_enabled ? UI_COLOR_OK : UI_COLOR_DISABLED);
 	if (state.bridge_enabled) {
-		snprintf(buf, sizeof(buf), "on (%s)", bridge_status_short());
+		snprintf(buf, sizeof(buf), "ВКЛ (%s)", bridge_status_short());
 	} else {
-		snprintf(buf, sizeof(buf), "off");
+		snprintf(buf, sizeof(buf), "ВЫКЛ");
 	}
 	mc_display_color_text(32, y, buf,
 			      state.bridge_enabled ? UI_COLOR_OK : UI_COLOR_DISABLED);
 	y += LINE_H;
 	snprintf(buf, sizeof(buf), "MC: %s", state.bridge_local_mac[0] ?
-		 state.bridge_local_mac : "unavailable");
+		 state.bridge_local_mac : "недоступен");
 	mc_display_color_text(0, y, buf, UI_COLOR_VALUE);
 	y += LINE_H;
 	snprintf(buf, sizeof(buf), "PR: %s", state.bridge_peer_mac[0] ?
-		 state.bridge_peer_mac : "not set");
+		 state.bridge_peer_mac : "не задан");
 	mc_display_color_text(0, y, buf, UI_COLOR_VALUE);
-	y += LINE_H + 2;
-	draw_centered_color(y, state.bridge_enabled ? "Press to disable" : "Press to enable",
+	draw_centered_color(HINT_Y, state.bridge_enabled ? "Выключить мост" : "Включить мост",
 			    UI_COLOR_VALUE);
 }
 #endif
@@ -2198,31 +2351,52 @@ static void render_bridge(void)
 
 static void render_bridge_info(void)
 {
-	char buf[28];
+	char buf[48];
 	int y = CONTENT_Y;
 	const uint32_t min_delay_s = (uint32_t)state.bridge_priority * 5U;
 	const uint32_t max_delay_s = (uint32_t)state.bridge_priority * 30U;
 
-	snprintf(buf, sizeof(buf), "Priority: %u", state.bridge_priority);
+	snprintf(buf, sizeof(buf), "Приоритет: %u", state.bridge_priority);
 	mc_display_text(0, y, buf, false);
 	y += LINE_H;
 	if (state.bridge_priority == 0) {
-		mc_display_text(0, y, "Delay: immediate", false);
+		mc_display_text(0, y, "Задержка: нет", false);
 	} else {
-		snprintf(buf, sizeof(buf), "Delay: %u-%us", min_delay_s, max_delay_s);
+		snprintf(buf, sizeof(buf), "Задержка: %u-%uс", min_delay_s, max_delay_s);
 		mc_display_text(0, y, buf, false);
 	}
 	y += LINE_H;
-	snprintf(buf, sizeof(buf), "Forwarded: %u", state.bridge_forwarded);
+	snprintf(buf, sizeof(buf), "Переслано: %u", state.bridge_forwarded);
 	mc_display_text(0, y, buf, false);
 	y += LINE_H;
-	snprintf(buf, sizeof(buf), "Skipped: %u", state.bridge_skipped);
+	snprintf(buf, sizeof(buf), "Пропущено: %u", state.bridge_skipped);
 	mc_display_text(0, y, buf, false);
 }
 #endif /* CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE */
 
 #ifndef ZEPHCORE_UI_SERVER
 #if ZEPHCORE_HAS_GPS
+/* The NAV page's small-font distance row in Russian: "2.34 км", "420 м",
+ * and the eight-point direction "С" .. "СЗ". The large readout keeps
+ * nav_distance_str()/nav_cardinal_en(): its font has no Cyrillic. */
+static void nav_distance_ru(char *buf, size_t len, double meters)
+{
+	char *unit;
+
+	nav_distance_str(buf, len, meters);
+	unit = strrchr(buf, ' ');
+	if (unit != NULL && (size_t)(unit - buf) + sizeof(" км") <= len) {
+		strcpy(unit, strcmp(unit, " km") == 0 ? " км" : " м");
+	}
+}
+
+static const char *nav_cardinal_ru(double bearing_deg)
+{
+	static const char *const names[] = { "С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ" };
+
+	return names[(unsigned)((bearing_deg + 22.5) / 45.0) % 8U];
+}
+
 static void render_gps_home(void)
 {
 	char buf[24];
@@ -2232,7 +2406,8 @@ static void render_gps_home(void)
 	const char *home_name = "";
 	int home_index = 0;
 
-	if (state.home_status == HOME_STATUS_SAVED &&
+	if ((state.home_status == HOME_STATUS_SAVED ||
+	     state.home_status >= HOME_STATUS_NOT_SAVED) &&
 	    (int32_t)(k_uptime_get_32() - state.home_status_until) >= 0) {
 		state.home_status = HOME_STATUS_IDLE;
 	}
@@ -2279,25 +2454,25 @@ static void render_gps_home(void)
 		/* While navigating the big center readout replaces this row. */
 		if (have_fix) {
 			int w;
-			nav_distance_str(buf, sizeof(buf), dist_m);
+			nav_distance_ru(buf, sizeof(buf), dist_m);
 			mc_display_text(0, y, buf, false);
 			w = 2 * (int)mc_display_font_width();
-			mc_display_text((int)DISP_W - w, y, nav_cardinal_en(bearing_deg), false);
+			mc_display_text((int)DISP_W - w, y, nav_cardinal_ru(bearing_deg), false);
 		} else {
-			mc_display_text(0, y, "?? km", false);
+			mc_display_text(0, y, "?? км", false);
 			mc_display_text(DISP_W - 10, y, "?", false);
 		}
 	}
 	if (state.home_status == HOME_STATUS_WAITING) {
-		draw_centered((int)DISP_H / 2 - LINE_H / 2, "Waiting GPS FIX...");
+		draw_centered((int)DISP_H / 2 - LINE_H / 2, "Ожидание GPS...");
 	} else if (state.home_status == HOME_STATUS_SAVED) {
 		/* Keep the backlight alive for the whole SAVED moment. */
 		mc_display_on();
-		draw_centered((int)DISP_H / 2 - LINE_H / 2, "SAVED!");
+		draw_centered((int)DISP_H / 2 - LINE_H / 2, "СОХРАНЕНО!");
 	} else if (state.home_wrong_way_until != 0 &&
 		   (int32_t)(k_uptime_get_32() - state.home_wrong_way_until) < 0) {
 		mc_display_on();
-		draw_centered((int)DISP_H / 2 - LINE_H / 2, "Wrong WAY!");
+		draw_centered((int)DISP_H / 2 - LINE_H / 2, "НЕ ТУДА!");
 	} else if (state.nav_active) {
 		/* Navigating: the center is the readout — distance over
 		 * direction, one font size up. The default font is restored
@@ -2317,30 +2492,62 @@ static void render_gps_home(void)
 		mc_display_font_large(false);
 	} else {
 		char buf2[24];
+		/* The point's coordinates, in the largest 6x8 magnification
+		 * whose two rows fit the width and the space between the
+		 * distance row and GO!; the page font where none does. */
+		int top = CONTENT_Y + 2 * LINE_H;
+		int bottom = (int)DISP_H - 2 * LINE_H;
+		int cols, scale = 0;
 
-		snprintf(buf, sizeof(buf), "%.4f", home_lat);
-		snprintf(buf2, sizeof(buf2), "%.4f", home_lon);
-		draw_centered((int)DISP_H / 2 - LINE_H, buf);
-		draw_centered((int)DISP_H / 2, buf2);
+		snprintf(buf, sizeof(buf), "%.5f", home_lat);
+		snprintf(buf2, sizeof(buf2), "%.5f", home_lon);
+		if (!saved) {
+			/* A slot never saved holds a placeholder, not a place:
+			 * GO! refuses it. */
+			strcpy(buf, "Точка");
+			strcpy(buf2, "не сохранена");
+		}
+		cols = MAX(text_cols(buf), text_cols(buf2));
+		for (int sc = 2; 6 * sc * cols <= (int)DISP_W &&
+				 2 * 8 * sc + sc <= bottom - top; sc++) {
+			scale = sc;
+		}
+		if (scale > 0) {
+			int y0 = top + (bottom - top - (2 * 8 * scale + scale)) / 2;
+
+			mc_display_text_scaled(((int)DISP_W - 6 * scale * text_cols(buf)) / 2,
+					       y0, buf, scale);
+			mc_display_text_scaled(((int)DISP_W - 6 * scale * text_cols(buf2)) / 2,
+					       y0 + 9 * scale, buf2, scale);
+		} else {
+			draw_centered((int)DISP_H / 2 - LINE_H, buf);
+			draw_centered((int)DISP_H / 2, buf2);
+		}
 	}
-	const char *hint = ENTER_FROM_HOLD ? "Hold 5+ sec SAVE" : "Hold to SAVE";
+	const char *hint = ENTER_FROM_HOLD ? "Держи 5с - сохранить" : "Держи - сохранить";
 	if (state.home_status == HOME_STATUS_SAVED) {
-		hint = "Saved";
+		hint = "Сохранено!";
 	} else if (state.home_status == HOME_STATUS_NOFIX) {
-		hint = "No FIX";
+		hint = "Нет фикса GPS";
+	} else if (state.home_status == HOME_STATUS_NOT_SAVED) {
+		hint = "Точка не сохранена";
+	} else if (state.home_status == HOME_STATUS_NO_GPS) {
+		hint = "GPS недоступен!";
+	} else if (state.home_status == HOME_STATUS_BUSY) {
+		hint = "Сохранение точки...";
 	} else if (state.home_save_confirm != 0) {
-		hint = "Confirm SAVE";
+		hint = "Подтвердить?";
 	}
 #if UI_HAS_WHEEL
 	/* An encoder board: the page is entered first (E leaves it). */
 	if (!state.nav_focus && state.home_status != HOME_STATUS_WAITING) {
-		draw_centered((int)DISP_H - LINE_H, "Push to select");
+		draw_centered((int)DISP_H - LINE_H, "Нажми для выбора");
 		return;
 	}
 #endif
 	if (state.home_status != HOME_STATUS_WAITING) {
 		draw_centered((int)DISP_H - 2 * LINE_H,
-			      state.nav_active ? "STOP" : "GO!");
+			      state.nav_active ? "СТОП" : "ПОЕХАЛИ!");
 		if (!state.nav_active) {
 			draw_centered((int)DISP_H - LINE_H, hint);
 		}
@@ -2417,48 +2624,47 @@ static void render_sensors(void)
 #ifndef ZEPHCORE_UI_SERVER
 static void render_offgrid_mono(void)
 {
-	char buf[24];
+	char buf[32];
 
-	draw_centered(centered_row(0, 3), "Offgrid Mode");
+	draw_centered(centered_row_above_hint(0, 2), "Режим OFFGRID");
 
-	snprintf(buf, sizeof(buf), "Status: %s",
-		 state.offgrid_enabled ? "ON" : "OFF");
-	draw_centered(centered_row(1, 3), buf);
+	snprintf(buf, sizeof(buf), "Статус: %s",
+		 state.offgrid_enabled ? "ВКЛ" : "ВЫКЛ");
+	draw_centered(centered_row_above_hint(1, 2), buf);
 
 	if (state.offgrid_confirm_time != 0) {
-		draw_centered(centered_row(2, 3), "Press to confirm");
+		draw_centered(HINT_Y, "Нажми подтвердить");
 	} else {
-		draw_centered(centered_row(2, 3),
-				  state.offgrid_enabled ? "Press to Disable" :
-				  mesh_offgrid_available() ? "Press to Enable"
-							   : "Not on this band");
+		draw_centered(HINT_Y,
+				  state.offgrid_enabled ? "Выключить" :
+				  mesh_offgrid_available() ? "Включить"
+							   : "Не на этой частоте");
 	}
 }
 
 #if MC_DISPLAY_COLOR_PANEL
 static void render_offgrid_color(void)
 {
-	char buf[24];
+	char buf[32];
 	int y = CONTENT_Y;
 
 	draw_badge(0, y, "GRID", state.offgrid_enabled ? UI_COLOR_ACTIVE
 							: UI_COLOR_DISABLED);
-	mc_display_color_text(38, y, "client repeat",
+	mc_display_color_text(38, y, "ретрансляция",
 			      state.offgrid_enabled ? UI_COLOR_ACTIVE
 						    : UI_COLOR_LABEL);
 	y += LINE_H + 4;
-	snprintf(buf, sizeof(buf), "Status %s",
-		 state.offgrid_enabled ? "on" : "off");
+	snprintf(buf, sizeof(buf), "Статус %s",
+		 state.offgrid_enabled ? "ВКЛ" : "ВЫКЛ");
 	draw_centered_color(y, buf,
 			    state.offgrid_enabled ? UI_COLOR_ACTIVE
 						  : UI_COLOR_DISABLED);
-	y += LINE_H;
-	draw_centered_color(y,
+	draw_centered_color(HINT_Y,
 			    state.offgrid_confirm_time != 0 ?
-				    "Press to confirm" :
-				    (state.offgrid_enabled ? "Press to disable" :
-				     mesh_offgrid_available() ? "Press to enable"
-							      : "Not on this band"),
+				    "Нажми подтвердить" :
+				    (state.offgrid_enabled ? "Выключить" :
+				     mesh_offgrid_available() ? "Включить"
+							      : "Не на этой частоте"),
 			    state.offgrid_confirm_time != 0 ? UI_COLOR_WARN
 							    : UI_COLOR_VALUE);
 }
@@ -2482,15 +2688,43 @@ static void render_offgrid(void)
 }
 #endif /* !ZEPHCORE_UI_SERVER */
 
+bool ui_pages_dfu_needs_usb(void)
+{
+	return UI_UPDATE_DFU && ui_external_power_known() && !ui_external_power_present();
+}
+
+void ui_set_external_power(bool present)
+{
+	if (present == state.ext_power) {
+		return;
+	}
+	state.ext_power = present;
+	if (state.current_page == UI_PAGE_DFU) {
+		ui_request_render();
+	}
+}
+
+/* The DFU page's line without USB, shortened where the panel is narrower. */
+static const char *dfu_usb_text(int font_w)
+{
+	return fit_text("Подключи USB-кабель", "Подключи USB", font_w);
+}
+
+/* Without USB: the line above under the title, no hint, presses ignored. */
 static void render_dfu_mono(void)
 {
-	draw_centered(centered_row(0, 2), UI_DFU_ACTION_LABEL);
+	if (ui_pages_dfu_needs_usb()) {
+		draw_centered(centered_row_above_hint(0, 2), UI_DFU_ACTION_LABEL);
+		draw_centered(centered_row_above_hint(1, 2), dfu_usb_text(FONT_W));
+		return;
+	}
+	draw_centered(centered_row_above_hint(0, 1), UI_DFU_ACTION_LABEL);
 	if (mesh_ble_ota_remaining_s() > 0) {
-		draw_centered(centered_row(1, 2), "Window open");
+		draw_centered(HINT_Y, "BLE OTA открыто");
 	} else if (state.dfu_confirm_time != 0) {
-		draw_centered(centered_row(1, 2), "Press to confirm");
+		draw_centered(HINT_Y, "Нажми подтвердить");
 	} else {
-		draw_centered(centered_row(1, 2), "Press to Run");
+		draw_centered(HINT_Y, "Войти в DFU");
 	}
 }
 
@@ -2502,14 +2736,17 @@ static void render_dfu_color(void)
 	draw_badge(0, y, "DFU", state.dfu_confirm_time != 0
 					? UI_COLOR_WARN : UI_COLOR_ACTIVE);
 	mc_display_color_text(32, y, UI_DFU_ACTION_LABEL, UI_COLOR_VALUE);
-	y += LINE_H + 4;
-	if (mesh_ble_ota_remaining_s() > 0) {
-		draw_centered_color(y, "Window open", UI_COLOR_ACTIVE);
+	if (ui_pages_dfu_needs_usb()) {
+		draw_centered_color(y + LINE_H + 4, dfu_usb_text(COLOR_FONT_W), UI_COLOR_WARN);
 		return;
 	}
-	draw_centered_color(y,
+	if (mesh_ble_ota_remaining_s() > 0) {
+		draw_centered_color(HINT_Y, "BLE OTA открыто", UI_COLOR_ACTIVE);
+		return;
+	}
+	draw_centered_color(HINT_Y,
 			    state.dfu_confirm_time != 0 ?
-				    "Press to confirm" : "Press to run",
+				    "Нажми подтвердить" : "Войти в DFU",
 			    state.dfu_confirm_time != 0 ? UI_COLOR_WARN
 							: UI_COLOR_VALUE);
 }
@@ -2520,6 +2757,10 @@ static void render_dfu(void)
 	/* Check if confirmation has expired */
 	if (state.dfu_confirm_time != 0 &&
 		(k_uptime_get_32() - state.dfu_confirm_time) > CONFIG_ZEPHCORE_UI_CONFIRM_WINDOW_MS) {
+		state.dfu_confirm_time = 0;
+	}
+	/* No USB: no confirm can be under way. */
+	if (ui_pages_dfu_needs_usb()) {
 		state.dfu_confirm_time = 0;
 	}
 
@@ -2534,12 +2775,9 @@ static void render_dfu(void)
 
 static void render_shutdown_mono(void)
 {
-	draw_centered(centered_row(0, 2), "Power Off");
-	if (state.shutdown_confirm_time != 0) {
-		draw_centered(centered_row(1, 2), "Press to confirm");
-	} else {
-		draw_centered(centered_row(1, 2), "Press to Run");
-	}
+	draw_centered(centered_row_above_hint(0, 1), "Выключение");
+	draw_centered(HINT_Y, state.shutdown_confirm_time != 0 ?
+		      "Нажми подтвердить" : "Нажми запуск");
 }
 
 #if MC_DISPLAY_COLOR_PANEL
@@ -2549,11 +2787,10 @@ static void render_shutdown_color(void)
 
 	draw_badge(0, y, "PWR", state.shutdown_confirm_time != 0
 					? UI_COLOR_WARN : UI_COLOR_ERROR);
-	mc_display_color_text(32, y, "power off", UI_COLOR_VALUE);
-	y += LINE_H + 4;
-	draw_centered_color(y,
+	mc_display_color_text(32, y, "выключение", UI_COLOR_VALUE);
+	draw_centered_color(HINT_Y,
 			    state.shutdown_confirm_time != 0 ?
-				    "Press to confirm" : "Press to run",
+				    "Нажми подтвердить" : "Нажми запуск",
 			    state.shutdown_confirm_time != 0 ? UI_COLOR_WARN
 							    : UI_COLOR_VALUE);
 }
@@ -2678,7 +2915,7 @@ static void render_clock(void)
 {
 	char hhmm[6] = "--:--";
 	char date[11] = "";
-	char buf[16];
+	char buf[32];	/* UTF-8 uptime "12д 3ч 15м" */
 	const char *ampm = NULL;
 	int x;
 
@@ -2786,10 +3023,10 @@ static void render_clock(void)
 	uint32_t up_s = (uint32_t)(k_uptime_get() / 1000);
 
 	if (up_s >= 86400U) {
-		snprintf(buf, sizeof(buf), "%ud %uh %um", up_s / 86400U,
+		snprintf(buf, sizeof(buf), "%uд %uч %uм", up_s / 86400U,
 			 (up_s % 86400U) / 3600U, (up_s % 3600U) / 60U);
 	} else {
-		snprintf(buf, sizeof(buf), "%uh %um", up_s / 3600U, (up_s % 3600U) / 60U);
+		snprintf(buf, sizeof(buf), "%uч %uм", up_s / 3600U, (up_s % 3600U) / 60U);
 	}
 	draw_centered(up_y, buf);
 
@@ -2804,14 +3041,14 @@ static void render_clock(void)
 
 static void render_status(void)
 {
-	char buf[28];
+	char buf[48];	/* UTF-8 */
 	int y = CONTENT_Y;
 	bool color = mc_display_has_color();
 
 	if (ui_tiny()) {
 		uint32_t up_s = (uint32_t)(k_uptime_get() / 1000);
 
-		snprintf(buf, sizeof(buf), "Up %ud%02uh",
+		snprintf(buf, sizeof(buf), "Раб %uд%02uч",
 			 up_s / 86400, (up_s % 86400) / 3600);
 		draw_centered(centered_row(0, 3), buf);
 
@@ -2822,25 +3059,30 @@ static void render_status(void)
 				 (unsigned)(ds / 3600), (unsigned)((ds % 3600) / 60),
 				 tz_label());
 		} else {
-			snprintf(buf, sizeof(buf), "no time");
+			snprintf(buf, sizeof(buf), "нет врем.");
 		}
 		draw_centered(centered_row(1, 3), buf);
 
 		if (state.battery_mv > 0) {
 			uint8_t pct = state.battery_pct;
 
-			snprintf(buf, sizeof(buf), "Batt %u%%", pct);
+			snprintf(buf, sizeof(buf), "Бат %u%%", pct);
 			draw_centered(centered_row(2, 3), buf);
 		}
 		return;
 	}
 
 	/* Role label */
+#if defined(CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
+	static const char role[] = "СЕРВЕР", role_lc[] = "сервер";
+#else
+	static const char role[] = "РЕПИТЕР", role_lc[] = "репитер";
+#endif
 	if (color) {
-		draw_badge(0, y, "MODE", UI_COLOR_ACTIVE);
-		mc_display_color_text(38, y, "repeater", UI_COLOR_VALUE);
+		draw_badge(0, y, "РЕЖИМ", UI_COLOR_ACTIVE);
+		mc_display_color_text(color_text_width("РЕЖИМ") + 8, y, role_lc, UI_COLOR_VALUE);
 	} else {
-		draw_centered(y, "REPEATER");
+		draw_centered(y, role);
 	}
 	y += LINE_H;
 
@@ -2850,10 +3092,11 @@ static void render_status(void)
 	uint32_t hours = (up_s % 86400) / 3600;
 	uint32_t mins = (up_s % 3600) / 60;
 
-	snprintf(buf, sizeof(buf), "Up: %ud %uh %um", days, hours, mins);
 	if (color) {
-		draw_color_segments(y, "UP ", buf, UI_COLOR_VALUE);
+		snprintf(buf, sizeof(buf), "%uд %uч %uм", days, hours, mins);
+		draw_color_segments(y, "Работа ", buf, UI_COLOR_VALUE);
 	} else {
+		snprintf(buf, sizeof(buf), "Работа: %uд %uч %uм", days, hours, mins);
 		mc_display_text(0, y, buf, false);
 	}
 	y += LINE_H;
@@ -2865,21 +3108,24 @@ static void render_status(void)
 		uint8_t mm = (day_sec % 3600) / 60;
 		uint8_t ss = day_sec % 60;
 
-		/* "T:" rather than "Time:" so an 8-character zone label still fits
-		 * the 20-column budget of the 200x200 e-paper boards, which pair
-		 * CONFIG_ZEPHCORE_DISPLAY_LARGE_FONT (10x16) with this page. */
-		snprintf(buf, sizeof(buf), "T: %02u:%02u:%02u %s", hh, mm, ss,
-			 tz_label());
 		if (color) {
-			draw_color_segments(y, "CLK ", buf, UI_COLOR_OK);
+			snprintf(buf, sizeof(buf), "%02u:%02u:%02u %s", hh, mm, ss, tz_label());
+			draw_color_segments(y, "Время ", buf, UI_COLOR_OK);
 		} else {
+			/* "Время:", or "T:" where a long zone label would not fit. */
+			snprintf(buf, sizeof(buf), "Время: %02u:%02u:%02u %s", hh, mm, ss,
+				 tz_label());
+			if (text_cols(buf) * FONT_W > (int)DISP_W) {
+				snprintf(buf, sizeof(buf), "T: %02u:%02u:%02u %s", hh, mm, ss,
+					 tz_label());
+			}
 			mc_display_text(0, y, buf, false);
 		}
 	} else {
 		if (color) {
-			draw_color_segments(y, "CLK ", "not synced", UI_COLOR_WARN);
+			draw_color_segments(y, "Время ", "не задано", UI_COLOR_WARN);
 		} else {
-			mc_display_text(0, y, "T: not synced", false);
+			mc_display_text(0, y, "Время не задано", false);
 		}
 	}
 	y += LINE_H;
@@ -2888,13 +3134,17 @@ static void render_status(void)
 	if (state.battery_mv > 0) {
 		uint8_t pct = state.battery_pct;
 
-		snprintf(buf, sizeof(buf), "Batt: %u%% (%umV)", pct, state.battery_mv);
+		/* "Батарея:", or "Бат:" where the line would not fit. */
+		snprintf(buf, sizeof(buf), "Батарея: %u%% (%uмВ)", pct, state.battery_mv);
+		if (text_cols(buf) * FONT_W > (int)DISP_W) {
+			snprintf(buf, sizeof(buf), "Бат: %u%% (%uмВ)", pct, state.battery_mv);
+		}
 		if (color) {
 			uint16_t batt_color = (pct <= 15) ? UI_COLOR_ERROR :
 					      (pct <= 30) ? UI_COLOR_WARN : UI_COLOR_OK;
 
-			snprintf(buf, sizeof(buf), "%u%% %umV", pct, state.battery_mv);
-			draw_color_segments(y, "BAT ", buf, batt_color);
+			snprintf(buf, sizeof(buf), "%u%% %uмВ", pct, state.battery_mv);
+			draw_color_segments(y, "Бат ", buf, batt_color);
 			draw_metric_bar(DISP_W - 44, y + 2, 42, 5, pct, 100,
 					batt_color);
 		} else {
@@ -2994,6 +3244,11 @@ void ui_pages_render(void)
 	}
 #endif
 
+	/* A page hidden while it was up (the receiver went missing) gives way
+	 * to the next one shown. */
+	if (!page_shown(active_pages[current_page_idx])) {
+		ui_pages_next();
+	}
 	render_top_bar();
 	render_page_indicator();
 
@@ -3058,10 +3313,12 @@ void ui_pages_next(void)
 {
 	state.shutdown_confirm_time = 0;  /* Reset confirmation on navigate */
 	tiny_flash_kick();
-	current_page_idx++;
-	if (current_page_idx >= ACTIVE_PAGE_COUNT) {
-		current_page_idx = 0;
-	}
+	do {
+		current_page_idx++;
+		if (current_page_idx >= ACTIVE_PAGE_COUNT) {
+			current_page_idx = 0;
+		}
+	} while (!page_shown(active_pages[current_page_idx]));
 	state.current_page = active_pages[current_page_idx];
 #ifndef ZEPHCORE_UI_SERVER
 	if (state.current_page != UI_PAGE_GPS_HOME) {
@@ -3075,10 +3332,12 @@ void ui_pages_prev(void)
 {
 	state.shutdown_confirm_time = 0;  /* Reset confirmation on navigate */
 	tiny_flash_kick();
-	current_page_idx--;
-	if (current_page_idx < 0) {
-		current_page_idx = ACTIVE_PAGE_COUNT - 1;
-	}
+	do {
+		current_page_idx--;
+		if (current_page_idx < 0) {
+			current_page_idx = ACTIVE_PAGE_COUNT - 1;
+		}
+	} while (!page_shown(active_pages[current_page_idx]));
 	state.current_page = active_pages[current_page_idx];
 #ifndef ZEPHCORE_UI_SERVER
 	if (state.current_page != UI_PAGE_GPS_HOME) {
@@ -3093,7 +3352,7 @@ void ui_pages_set(enum ui_page page)
 	tiny_flash_kick();
 	/* Find page in active list, fall back to first active page */
 	for (int i = 0; i < ACTIVE_PAGE_COUNT; i++) {
-		if (active_pages[i] == page) {
+		if (active_pages[i] == page && page_shown(page)) {
 			current_page_idx = i;
 			state.current_page = page;
 #ifndef ZEPHCORE_UI_SERVER
@@ -3108,6 +3367,11 @@ void ui_pages_set(enum ui_page page)
 	/* Page not in active list — go to first active page */
 	current_page_idx = 0;
 	state.current_page = active_pages[0];
+}
+
+void ui_pages_gps_available_changed(void)
+{
+	ui_request_render();
 }
 
 enum ui_page ui_pages_current(void)
@@ -3158,21 +3422,29 @@ int ui_pages_feed_page_rows(void)
 	return rows > 1 ? rows - 1 : (rows > 0 ? rows : 1);
 }
 
+void ui_pages_set_tracking_group(const char *name, bool is_private)
+{
+	strncpy(state.tracking_group, name ? name : "", sizeof(state.tracking_group) - 1);
+	state.tracking_group[sizeof(state.tracking_group) - 1] = '\0';
+	state.tracking_private = is_private;
+	ui_request_render();
+}
+
 void ui_pages_set_tracking(bool enabled, uint16_t interval_minutes)
 {
 	state.tracking_enabled = enabled;
 	state.tracking_interval_minutes = interval_minutes;
 }
 
-void ui_pages_set_geo_save(int8_t status)
+void ui_set_geo_save(int8_t status)
 {
 	state.geo_save = status;
 	state.geo_save_at = k_uptime_get_32();
 	ui_request_render();
 }
 
-void ui_pages_set_geofence(bool enabled, uint16_t radius_m, int32_t lat_e7,
-			   int32_t lon_e7, int8_t zone, int32_t dist_m)
+void ui_set_geofence(bool enabled, uint16_t radius_m, int32_t lat_e7, int32_t lon_e7,
+		     int8_t zone, int32_t dist_m)
 {
 	bool changed = state.geo_enabled != enabled || state.geo_radius_m != radius_m ||
 		       state.geo_lat_e7 != lat_e7 || state.geo_lon_e7 != lon_e7 ||
@@ -3193,9 +3465,10 @@ void ui_pages_set_geofence(bool enabled, uint16_t radius_m, int32_t lat_e7,
 void ui_pages_set_home_status(int status)
 {
 	state.home_status = status;
-	/* SAVED! shows for five seconds, then the coordinates return. */
-	state.home_status_until = status == HOME_STATUS_SAVED ?
-		k_uptime_get_32() + 5000U : 0;
+	/* SAVED! shows for five seconds, a refused GO! three, then the
+	 * coordinates and the hint return. */
+	state.home_status_until = status == HOME_STATUS_SAVED ? k_uptime_get_32() + 5000U :
+				  status >= HOME_STATUS_NOT_SAVED ? k_uptime_get_32() + 3000U : 0;
 	ui_request_render();
 }
 

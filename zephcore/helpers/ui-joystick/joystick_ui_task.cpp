@@ -619,6 +619,9 @@ void JoystickUITask::begin(BaseChatMesh *mesh, mesh::ZephyrRTCClock *rtc, NodePr
 	_stopwatch = new StopwatchScreen(this);
 	_countdown = new CountdownScreen(this);
 	_snake = new SnakeScreen(this);
+#if ZEPHCORE_HAS_GPS
+	_geo = new GeoScreen(this);
+#endif
 #ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
 	_doom = new DoomScreen(this);
 #endif
@@ -685,6 +688,9 @@ void JoystickUITask::setWifi(uint8_t state, const char *ssid, const char *ip, ui
 void JoystickUITask::gotoStopwatchScreen()    { setCurrScreen(_stopwatch); }
 void JoystickUITask::gotoCountdownScreen()    { setCurrScreen(_countdown); }
 void JoystickUITask::gotoSnakeScreen()        { setCurrScreen(_snake); }
+#if ZEPHCORE_HAS_GPS
+void JoystickUITask::gotoGeoScreen()          { setCurrScreen(_geo); }
+#endif
 #ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
 void JoystickUITask::gotoDoomScreen()         { setCurrScreen(_doom); }
 #endif

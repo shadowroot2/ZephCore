@@ -24,6 +24,9 @@
 /* GEO_RADIUS_M_* bounds and the geofence defaults (ADR 0011). */
 #include "GeoFence.h"
 
+/* bl_window_next_s(): the lit window's presets. */
+#include "backlight_steps.h"
+
 /* Mesh time sync is on by default where no GPS sets the clock: GPS switched
  * off for the build, or no GNSS receiver in the devicetree (the capability
  * ZEPHCORE_HAS_GPS tests). Host tests build no devicetree: off. */
@@ -421,21 +424,33 @@ static inline uint32_t setBacklightEnabled(NodePrefs& prefs, bool enabled)
  * ms. */
 static inline uint32_t stepBacklightWindow(NodePrefs& prefs)
 {
-	static const uint16_t steps_s[] = { 3, 5, 10, 15, 20, 30, 60 };
-	uint32_t cur_s = backlightWindowMs(prefs) / 1000U;
-	uint32_t next_s = steps_s[0];
+	uint32_t next_s = bl_window_next_s(backlightWindowMs(prefs) / 1000U);
 
-	for (uint16_t s : steps_s) {
-		if (s > cur_s) {
-			next_s = s;
-			break;
-		}
+	if (next_s == 0) {
+		next_s = bl_window_next_s(0);
 	}
 	prefs.bl_window_ms = next_s * 1000U;
 	if (prefs.bl_timeout_ms != 0) {
 		prefs.bl_timeout_ms = prefs.bl_window_ms;
 	}
 	return prefs.bl_window_ms;
+}
+
+/* The BACKLIGHT page without PWM: off -> 3, 5, 10, 15, 20, 30, 60 s -> off,
+ * the presets of stepBacklightWindow(). From a window set by "bl.timeout" it
+ * goes to the next preset above it. Returns the lit window, 0 when it
+ * switched the backlight off. */
+static inline uint32_t stepBacklightTimeout(NodePrefs& prefs)
+{
+	if (prefs.bl_timeout_ms == 0) {
+		prefs.bl_timeout_ms = bl_window_next_s(0) * 1000U;
+		prefs.bl_window_ms = prefs.bl_timeout_ms;
+		return prefs.bl_timeout_ms;
+	}
+	if (bl_window_next_s(prefs.bl_timeout_ms / 1000U) == 0) {
+		return setBacklightEnabled(prefs, false);
+	}
+	return stepBacklightWindow(prefs);
 }
 
 /* The CLOCK page's Watchface -> Timeout: the clock face delay steps 5, 10,

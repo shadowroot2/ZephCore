@@ -322,10 +322,10 @@ TEST(pjson_shadow_tz_migration, "UNIT-PJSON-010", "ShadoW minute timezones migra
 
 TEST(pjson_geo_radius_guard, "UNIT-PJSON-011", "geo.radius 0 on flash means unset and out-of-range clamps") {
     NodePrefs p = defaults();
-    CHECK(p.geo_radius_m == 3000);
+    CHECK(p.geo_radius_m == 1000);
     p.geo_radius_m = 0;
     sanitizeNodePrefs(&p);
-    CHECK(p.geo_radius_m == 3000);
+    CHECK(p.geo_radius_m == 1000);
     p.geo_radius_m = 10;
     sanitizeNodePrefs(&p);
     CHECK(p.geo_radius_m == 50);
@@ -348,7 +348,7 @@ TEST(pjson_geo_defaults, "UNIT-PJSON-012", "initNodePrefs puts the Almaty defaul
     NodePrefs p = defaults();
     CHECK(p.home_lat[0] == 43.241117 && p.home_lon[0] == 76.927301);
     CHECK(p.geo_lat_e7 == 432411170 && p.geo_lon_e7 == 769273010);
-    CHECK(p.geo_saved == 0 && p.geo_radius_m == 3000 && p.geo_on == 0);
+    CHECK(p.geo_saved == 0 && p.geo_radius_m == 1000 && p.geo_on == 0);
     CHECK(p.geo_last_in_utc == 0 && p.geo_last_out_utc == 0);
 }
 
@@ -465,6 +465,25 @@ TEST(pjson_backlight_window_step, "UNIT-PJSON-021", "Backlight Timeout steps 3, 
 	CHECK(stepBacklightWindow(p) == 30000U);
 	p.bl_timeout_ms = 120000;
 	CHECK(stepBacklightWindow(p) == 3000U);
+}
+
+TEST(pjson_backlight_timeout_step, "UNIT-PJSON-026", "The BACKLIGHT page without PWM steps off, 3, 5 ... 60 s, off") {
+	NodePrefs p = defaults();
+	setBacklightEnabled(p, false);
+
+	static const uint32_t expect[] = { 3, 5, 10, 15, 20, 30, 60 };
+	for (uint32_t s : expect) {
+		CHECK(stepBacklightTimeout(p) == s * 1000U);
+		CHECK(p.bl_timeout_ms == s * 1000U && p.bl_window_ms == s * 1000U);
+	}
+	// Past the last preset: off, the 60 s window kept for "bl on".
+	CHECK(stepBacklightTimeout(p) == 0 && p.bl_timeout_ms == 0 && p.bl_window_ms == 60000U);
+	CHECK(stepBacklightTimeout(p) == 3000U);
+	// A window set by "bl.timeout" between presets goes to the next one above.
+	p.bl_timeout_ms = 25000;
+	CHECK(stepBacklightTimeout(p) == 30000U);
+	p.bl_timeout_ms = 120000;
+	CHECK(stepBacklightTimeout(p) == 0 && p.bl_timeout_ms == 0);
 }
 
 TEST(pjson_clock_face_step, "UNIT-PJSON-025", "Watchface Timeout steps 5, 10, 15, 20, 30, 45, 60, 120, 300 s and round") {

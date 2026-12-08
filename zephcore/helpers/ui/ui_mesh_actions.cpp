@@ -612,7 +612,7 @@ extern "C" void mesh_handle_ui_actions(void)
 
 		mc_display_set_backlight_pct(s_mesh->prefs.bl_brightness);
 #else
-		uint32_t ms = setBacklightEnabled(s_mesh->prefs, s_mesh->prefs.bl_timeout_ms == 0);
+		uint32_t ms = stepBacklightTimeout(s_mesh->prefs);
 #endif
 		mc_display_set_auto_off_ms(ms);
 		if (ms > 0) {
@@ -732,6 +732,7 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH)
 	mc_display_backlight_breathe(ui_external_power_present());
 #endif
+	ui_set_external_power(ui_external_power_present());
 
 	ui_push_radio_state(*s_lora_radio);
 	/* The app and the CLI change it too. */

@@ -123,8 +123,8 @@ already saved in `prefs.json` are not changed.
 
 ## Voltage and uptime on the auto-shutdown screen
 
-The auto-shutdown screen shows the battery voltage in its title (`Low Battery 3.2v`) and the uptime at the bottom
-centre (`Uptime 6d 04h 10m`). On e-paper
+The auto-shutdown screen shows the battery voltage in its title (`Батарея 3.2В` over `Выключение`) and the uptime
+at the bottom centre (`Работа 6д 04ч 10м`). On e-paper
 (ThinkNode M1, T-ECHO) it stays on the screen after the power-off, so you can see how long the node ran.
 
 ## `tracking join` and `shutdown y` over LoRa
@@ -145,6 +145,86 @@ The Pico W can now power off: `shutdown y` and auto-shutdown put the RP2040 into
 battery features are there too: `autoshutdown [on|off]` with `autoshutdown.threshold` (off by default on the
 repeater and the room server) and, on the repeater, `chargewait`. The battery is read on GP26 through a 3.1:1
 divider, as in MeshCore. The Pico W cannot tell USB from battery, so auto-shutdown also acts on USB power.
+
+## BACKLIGHT page presets without PWM
+
+The page is in Russian: `Подсветка: 5с` / `Подсветка: ВЫКЛ`, with PWM `Подсветка: 50%` and `Таймаут: 10с`; the
+LEDS page reads `LEDS: ВКЛ` / `LEDS: ВЫКЛ`; the ADVERT page `Advert соседям` (the zero-hop advert) and
+`(2 нажатия: Flood)`; RECENT gives ages as `12с` / `3м` / `2ч` / `1д` and `(никого не слышно)` when empty; the radio state reads
+`ГОТОВ` / `ЖДЁТ` for `RDY` / `WAIT` (the rest of RADIO keeps the LoRa abbreviations); TRAFFIC is titled `Трафик`
+and counts `ОШИБ:N`; BLE reads `BLE: ВЫКЛ` / `BLE: подключен` / `BLE: ожидание`; WiFi
+`WiFi: ВЫКЛ`, `Сеть не задана`, `WiFi: подключение` and `Приложение: есть` / `нет`; OFFGRID `Режим OFFGRID`,
+`Статус: ВКЛ`, `Включить` / `Выключить` and `Не на этой частоте`.
+
+On a backlight without PWM (ThinkNode M1 and others) a press on the BACKLIGHT page no longer only switches between
+off and the last window: it steps off, 3, 5, 10, 15, 20, 30, 60 s, off, the presets of the M8's Timeout, and
+the hint names the next one (`Нажми для 10с`). A window set with `bl.timeout` goes to the next preset above it.
+
+## GO! on the NAV page says why it did not start
+
+A GO! that could not start the navigation used to do nothing at all. The NAV page now marks a slot that was
+never saved (`Точка / не сохранена` where the coordinates stand), and a refused GO! shows the reason in the hint
+row for three seconds: `Точка не сохранена`, `GPS недоступен!` or `Сохранение точки...`; the log gets it too.
+
+The SOS page is in Russian: `Отправить SOS` / `Отменить SOS`, `Нажми для отправки`, `> SOS ОТПРАВЛЕН! <`,
+`SOS ОШИБКА!` (`Сигнал бедствия` beside the badge on colour panels).
+
+The NAV page is in Russian: `ПОЕХАЛИ!` / `СТОП`, `Держи - сохранить`, `Подтвердить?`, `Сохранено!`, `Нет фикса
+GPS`, `Ожидание GPS...`, `СОХРАНЕНО!`, `НЕ ТУДА!`, and the distance row `2.34 км  СВ`. The large readout while
+navigating stays `2.34 km` / `NE`: its 20x32 font has no Cyrillic.
+
+## Larger coordinates on the NAV page
+
+With navigation off, the NAV page draws the point's coordinates in the largest magnification of the 6x8 font
+that fits both rows across the screen and between the distance row and `ПОЕХАЛИ!`; a 128x64 OLED has no room for it
+and keeps the page font.
+
+## Repeater and room server screens in Russian
+
+The STATUS page reads `РЕПИТЕР` on a repeater and now `СЕРВЕР` on a room server (it said REPEATER on both),
+`Работа: 2д 3ч 15м`, `Время: 14:05:33 UTC+5` / `Время не задано` and `Батарея: 85% (4012мВ)`; the bridge pages read
+`Мост: ВКЛ (подкл)`, `Приоритет`, `Задержка`, `Переслано`, `Пропущено`.
+
+## Page titles in Russian
+
+The page name a 64x32 panel flashes on a page change is in Russian (СООБЩЕНИЯ, ЧАТЫ, ТРЕКИНГ, НАВИГАЦИЯ,
+ГЕОЗОНА, ЗВУК, ПОДСВЕТКА, РАДИО, ВЫКЛЮЧЕНИЕ ...); SOS, GPS, LEDS, ADVERT, BLUETOOTH, WIFI, OFFGRID and DFU stay.
+
+## The M8 CLOCK page in Russian
+
+The CLOCK page reads Заставка, Подсветка, Формат, Оповещения, with Таймаут `10с`, Яркость `50%`, Зарядка
+`Дыхание`/`ВКЛ`/`ВЫКЛ`, Время `24ч`/`12ч`, Дата `дд.мм.гггг`/`гггг-мм-дд` and Звук `ВКЛ`/`ВЫКЛ`; the hints are
+`Нажми для выбора`, `Открыть / E - назад`, `Изменить / E - назад`. The clock face's uptime reads `2д 3ч 15м`.
+
+## Power off in Russian
+
+The first page (MESSAGES) reads `Сообщения: 3`, `< Подключено: BLE >` / `Ожидание приложения`, `OFFGRID: ВКЛ` and
+`Работа: 2д 3ч 15м`; PUBLIC shows `(нет чатов)` / `(нет сообщений)` and the hint `Держи - открыть`
+(`Нажми для выбора` on the M8).
+
+The Power Off page reads `Выключение`; the frame a manual power-off leaves is `ВЫКЛЮЧЕНО`, the auto-shutdown one
+`Батарея 3.2В` / `Выключение`, the CLI one `Батарея 3.9В` / `Удалённое выкл.`, all with `Работа 2д 03ч 15м` at the
+bottom. These frames are now centred by character, not by byte.
+
+## Press hints at the bottom of the screen
+
+Every page's press hint (`Включить трекинг`, `Выключить GPS`, `Включить LEDS` ..., `Нажми для отправки`, `Нажми запуск`, `Нажми для 50%` ...) now sits on the
+bottom row, centred, as on the GPS page; the result that replaces it shows there too, in Russian (`>>> Отправлен! <<<`, `> Flood отправлен! <`, `SOS ОШИБКА!`; the arrows go
+where the line would not fit). The BUZZER page is in Russian: without a vibration motor `Звук: ВКЛ`/`ВЫКЛ` and `Включить звук` /
+`Выключить звук`; with one `Звук: звук+вибро` and `Нажми для вибро` (`вибро`, `тихо`, `звук`; the `buzzer` CLI keeps
+its English names). The rest of a centred page is centred in the space above it.
+
+## The DFU page asks for USB
+
+Without USB the DFU page no longer offers a bootloader nobody can reach: it shows `Подключи USB-кабель` under
+`DFU MODE` (the page's new title, also the joystick menu item and the frame left on screen in the bootloader), no press hint, and ignores presses; plugging the cable in brings back `Войти в DFU` within
+about five seconds. The joystick UI's DFU item says `Please connect USB` when confirmed without it. Boards that
+cannot tell USB from battery (no VBUS detect, no detect pin) enter DFU as before.
+
+## ThinkNode M1: DFU by holding the page button on USB
+
+On USB, holding the page button for a second enters the UF2 bootloader, as `start dfu` (the M3 and
+T1000-E hold their key the same second). On battery the hold does nothing new.
 
 ## Elecrow ThinkNode M8 (source-only)
 
@@ -196,17 +276,45 @@ as usual and the charge light resumes when it times out.
 
 ## ThinkNode M8: NAV page entered with the encoder
 
-On a board with an encoder (the M8) a press enters the NAV page (it reads `Push to select` until then); inside, the encoder walks the
+On a board with an encoder (the M8) a press enters the NAV page (it reads `Нажми для выбора` until then); inside, the encoder walks the
 points round both ways, a press runs GO!/STOP (or confirms a save), the hold saves the point as before, and
 button E leaves. Boards without an encoder keep their NAV keys.
 
+## GPS page shows the fix
+
+The GPS page is in Russian. With a fix it shows the position (`43.24112,76.92730`, five decimals),
+`Спутники: N (FIX)` and `Высота: N м`; searching, `Поиск... спутн: N` and `Фикс: 3м 20с назад`; between searches,
+`Поиск через: 5м 00с`; with the GPS on, a last row gives the duty in effect (`Опрос: раз в 5м 00с`,
+`Опрос: постоянно`, as `get gps duty`); a blank row follows `GPS: ВКЛ/ВЫКЛ` where there is room, and `Выключить GPS` /
+`Включить GPS` is always at the bottom. The UI now gets the position in 1e-7 degrees (it was milli-degrees).
+
+## TRACKING page shows the group
+
+A board whose GPS receiver is in the devicetree but did not answer at boot (not fitted) now skips the TRACKING,
+NAV and GEO pages, as a board without one never had them; the GPS page stays and says the GPS was not found.
+
+The TRACKING page is in Russian and names the tracking group before the interval: `Трекинг: ВКЛ`/`ВЫКЛ`,
+`Группа: #tracks` (as `get tracking.group`, a long name cut to the panel width with `...`, never wrapped), its
+kind on a row of its own, `Тип: публичная` or `Тип: приватная`, and `Интервал: 5 мин` (`1 час`, `2 часа`,
+`1 ч 30 мин`); it follows `set tracking.group`, `tracking.private` and `tracking join`. A panel without room
+for the four rows and the press hint (128x64) drops the hint.
+
 ## GEO page
 
-On every companion with a screen and GPS, a **GEO** page follows NAV: `Geo: ON`/`OFF`, the radius, the centre
-(`lat,lon`) and where the node is — `INSIDE`/`OUTSIDE` with the distance to the centre, or `Zone: NO FIX`. A press
-turns geo on or off, as `geo on|off` does; a hold (as the NAV point save) saves the current position as the
-centre, as `set geo.center`: it waits for a fresh fix and shows `Waiting for GPS...`, then `Center SAVED!` or
-`No GPS fix` (`Can't save now` while navigating or tracking). It refreshes on every fix and on a new centre or
+The default geofence radius is now 1 km (was 3 km); a node that saved a radius keeps it.
+
+The joystick UI (Wio Tracker L1, L1 1W, GAT562-30S) has it too: Tools → Geofence shows the same rows, OK
+toggles geo, a long OK saves the centre, Back returns. The `geo` CLI was already on every companion with GPS.
+
+`geo on` and `geo off` now beep six times before the rising or falling tail, as tracking (2), LEDs (4) and
+GPS (5) do, from the button and from the CLI (silent remote commands stay silent, as for tracking).
+
+On every companion with a screen and GPS, a **GEO** page follows NAV, in Russian: `Геозона: ВКЛ`/`ВЫКЛ`, the centre
+(`lat,lon`), `Радиус: 1.0 км` and where the node is — `Внутри: 420 м` / `Снаружи: 30 км` — outside, the distance to
+the zone's edge (the way in); inside, to its centre, or `Зона: нет фикса`. A press turns geo on or off, as
+`geo on|off` does; a hold (`Держи - сохранить`, as the NAV point save) saves the current position as the centre,
+as `set geo.center`: it waits for a fresh fix with `Ожидание GPS...` in place of the centre (the press hint
+hidden), then shows `Центр сохранён!` or `Нет фикса GPS` (`Сейчас нельзя!` while navigating or tracking). It refreshes on every fix and on a new centre or
 radius.
 
 ## ThinkNode M8: CLOCK settings page and the `clock` CLI group
@@ -265,7 +373,7 @@ T-ECHO; RESET or plugging in USB powers it on. On the T-ECHO the backlight touch
 ## Shutdown screen on e-paper
 
 `shutdown y` (or `poweroff`) from any CLI — USB, the app, or LoRa on a repeater or room server — now leaves the
-same kind of screen on an e-paper display: `Battery 3.9v` / `Remote Shut Down` and the uptime at the bottom. It
+same kind of screen on an e-paper display: `Батарея 3.9В` / `Удалённое выкл.` and the uptime at the bottom. It
 stays visible after the power-off.
 
 ## ThinkNode M1 battery ADC as MeshCore

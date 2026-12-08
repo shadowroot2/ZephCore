@@ -102,6 +102,14 @@
 		tap-delay-ms = <500>;
 	};
 
+	/* Page button held 1 s → KEY_U: DFU while on USB, nothing on battery. */
+	page_btn_longpress {
+		compatible = "zephyr,input-longpress";
+		input-codes = <INPUT_KEY_0>;
+		long-codes = <INPUT_KEY_U>;
+		long-delay-ms = <1000>;
+	};
+
 	/* ---- Power control ---- */
 
 	/* Board power enable — must be HIGH for peripherals to function */

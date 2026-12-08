@@ -30,7 +30,7 @@ coordinates are the home-slot defaults 43.241117 / 76.927301). `get geo.center` 
 writes the point manually and is the only coordinate-edit path available over remote CLI; the help text shows
 an example (`set geo.center 43.241117,76.927301`).
 
-**Radius.** One global `set geo.radius <m>` — the help text states meters. Guard 50..50000, default 3000.
+**Radius.** One global `set geo.radius <m>` — the help text states meters. Guard 50..50000, default 1000 (3000 until 2026-12-08).
 Radius is the zone size; the toggle below is the on/off switch.
 
 **GPS duty ownership (2026-11-06).** The GPS has four users — tracking, nav, geo and sos. Each on
@@ -99,7 +99,7 @@ local/app only.
 
 **Prefs (prefs.json/zc only; the legacy PrefsCodec is frozen).** `geo_lat_e7`, `geo_lon_e7` (degrees x 1e7),
 `geo_saved`, `geo_on`, `geo_radius_m` — default point 43.241117 / 76.927301 with `geo_saved = 0`, toggle off,
-default radius 3000 m,
+default radius 1000 m (3000 m until 2026-12-08),
 range guards 50..50000. The fields sit in existing NodePrefs padding holes on purpose: NodePrefs rides in the
 static mesh object and companion DRAM (Heltec V3) has single-digit bytes free, so the struct must not grow.
 

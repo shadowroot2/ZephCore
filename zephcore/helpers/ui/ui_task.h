@@ -39,12 +39,12 @@ extern "C" {
 #if defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
     defined(CONFIG_SOC_FAMILY_NORDIC_NRF) && defined(CONFIG_ZEPHCORE_CLI_DFU)
 #define UI_UPDATE_DFU 1
-#define UI_DFU_ACTION_LABEL "Enter DFU Mode"
+#define UI_DFU_ACTION_LABEL "DFU MODE"
 #define UI_UPDATE_AVAILABLE 1
 #elif defined(ZEPHCORE_UI_SERVER) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
     (defined(CONFIG_SOC_SERIES_NRF52) || defined(CONFIG_SOC_SERIES_ESP32S3))
 #define UI_UPDATE_DFU 1
-#define UI_DFU_ACTION_LABEL "Enter DFU Mode"
+#define UI_DFU_ACTION_LABEL "DFU MODE"
 #define UI_UPDATE_AVAILABLE 1
 #elif defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
     defined(CONFIG_ZEPHCORE_BLE_OTA)
@@ -145,10 +145,30 @@ void ui_set_radio_stats(uint32_t packets_rx, uint32_t packets_tx,
 			uint32_t packets_err);
 
 /**
+ * The geofence for the GEO screen (and the clock face icon): the toggle, the
+ * zone, and where the last fresh fix puts the node — UI_GEO_ZONE_*, the
+ * distance to the centre valid with a fix. Pushed by the companion on every
+ * fix and change; both UIs implement it, a headless build ignores it.
+ */
+#define UI_GEO_ZONE_NOFIX   (-1)
+#define UI_GEO_ZONE_INSIDE  0
+#define UI_GEO_ZONE_OUTSIDE 1
+void ui_set_geofence(bool enabled, uint16_t radius_m, int32_t lat_e7, int32_t lon_e7,
+		     int8_t zone, int32_t dist_m);
+
+/** The centre save's progress on the GEO screen (UI_GEO_SAVE_*). */
+#define UI_GEO_SAVE_IDLE    0
+#define UI_GEO_SAVE_WAITING 1	/* for a fix */
+#define UI_GEO_SAVE_SAVED   2
+#define UI_GEO_SAVE_NOFIX   3	/* none in time */
+#define UI_GEO_SAVE_BUSY    4	/* refused: navigation, tracking or a save */
+void ui_set_geo_save(int8_t status);
+
+/**
  * Update GPS data for display.
  */
 void ui_set_gps_data(bool has_fix, uint8_t sats,
-		     int32_t lat_mdeg, int32_t lon_mdeg, int32_t alt_mm);
+		     int32_t lat_e7, int32_t lon_e7, int32_t alt_mm);
 
 /**
  * Update battery data for display.
@@ -321,6 +341,14 @@ void ui_set_power_source_provider(bool (*provider)(void));
  */
 bool ui_external_power_present(void);
 
+/** The board can tell USB/charger power from battery (a detect GPIO or a
+ *  registered provider); without it ui_external_power_present() is false. */
+bool ui_external_power_known(void);
+
+/** USB/charger power as the main loop last saw it (housekeeping): a change
+ *  repaints the pages that depend on it (the DFU page). */
+void ui_set_external_power(bool present);
+
 /**
  * Lazy battery refresh: re-read the ADC only if cached value is stale.
  * Called from the page render path so the ADC fires at most once per
@@ -337,7 +365,7 @@ void ui_refresh_battery(void);
 void ui_show_low_battery(bool hold);
 
 /** The same screen for a `shutdown y` / `poweroff` from any CLI (USB, app,
- *  remote): "Battery 3.9v" / "Remote Shut Down" and the uptime. E-paper only. */
+ *  remote): "Батарея 3.9В" / "Удалённое выкл." and the uptime. E-paper only. */
 void ui_show_cli_shutdown(void);
 
 /** A power-off screen is up: the UI must not draw over it. */

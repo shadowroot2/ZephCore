@@ -219,7 +219,12 @@ bool SystemScreen::handleInput(char c)
 					mesh_ble_ota_open();
 					_task->showAlert("BLE OTA opening...", 2000);
 #elif UI_UPDATE_DFU
-					_task->rebootToDFU();
+					/* The bootloader is reached over USB. */
+					if (ui_external_power_known() && !ui_external_power_present()) {
+						_task->showAlert("Please connect USB", 2500);
+					} else {
+						_task->rebootToDFU();
+					}
 #else
 					_task->showAlert("No OTA in this build", 2000);
 #endif

@@ -1298,13 +1298,27 @@ void mc_display_xbm(int x, int y, const uint8_t *data, int w, int h)
 	}
 }
 
+int mc_display_text_cols(const char *text)
+{
+	int n = 0;
+
+	for (const char *p = text; p && *p; p++) {
+		n += ((unsigned char)*p & 0xC0) != 0x80;
+	}
+	return n;
+}
+
 void mc_display_text_scaled(int x, int y, const char *text, int scale)
 {
+	char slots[64];
+
 	if (!disp_initialized || !text || scale < 1) {
 		return;
 	}
+	/* UTF-8 to the 8-bit slots the 6x8 master carries (Cyrillic too). */
+	utf8_to_display(slots, text, sizeof(slots));
 
-	for (const char *p = text; *p; p++, x += 6 * scale) {
+	for (const char *p = slots; *p; p++, x += 6 * scale) {
 		const uint8_t *glyph = zephcore_font_6x8_glyph((uint8_t)*p);
 
 		for (int col = 0; col < 6; col++) {

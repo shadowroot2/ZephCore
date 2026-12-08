@@ -67,11 +67,20 @@ WEAK void ui_set_radio_stats(uint32_t packets_rx, uint32_t packets_tx,
 	ARG_UNUSED(packets_rx); ARG_UNUSED(packets_tx); ARG_UNUSED(packets_err);
 }
 
+WEAK void ui_set_geofence(bool enabled, uint16_t radius_m, int32_t lat_e7, int32_t lon_e7,
+			  int8_t zone, int32_t dist_m)
+{
+	ARG_UNUSED(enabled); ARG_UNUSED(radius_m); ARG_UNUSED(lat_e7);
+	ARG_UNUSED(lon_e7); ARG_UNUSED(zone); ARG_UNUSED(dist_m);
+}
+
+WEAK void ui_set_geo_save(int8_t status) { ARG_UNUSED(status); }
+
 WEAK void ui_set_gps_data(bool has_fix, uint8_t sats,
-			   int32_t lat_mdeg, int32_t lon_mdeg, int32_t alt_mm)
+			   int32_t lat_e7, int32_t lon_e7, int32_t alt_mm)
 {
 	ARG_UNUSED(has_fix); ARG_UNUSED(sats);
-	ARG_UNUSED(lat_mdeg); ARG_UNUSED(lon_mdeg); ARG_UNUSED(alt_mm);
+	ARG_UNUSED(lat_e7); ARG_UNUSED(lon_e7); ARG_UNUSED(alt_mm);
 }
 
 WEAK void ui_set_battery(uint16_t mv, uint8_t pct)
@@ -202,6 +211,8 @@ WEAK void ui_set_power_source_provider(bool (*provider)(void))
 {
 	ARG_UNUSED(provider);
 }
+
+WEAK void ui_set_external_power(bool present) { ARG_UNUSED(present); }
 
 WEAK void ui_show_low_battery(bool hold) { ARG_UNUSED(hold); }
 WEAK void ui_show_cli_shutdown(void) { }

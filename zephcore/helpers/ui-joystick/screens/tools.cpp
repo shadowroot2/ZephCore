@@ -10,6 +10,7 @@
 #include "screen_helpers.h"
 #include <helpers/AdvertDataHelpers.h>
 #include <helpers/ui/ui_task.h>
+#include <helpers/ui/ui_mesh_actions.h>
 #ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
 #include <helpers/ui/doom_game.h>
 #endif
@@ -18,17 +19,27 @@
 #include <string.h>
 #include <stdio.h>
 
-#ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
-enum ToolsItem { TOOLS_REPEATERS=0, TOOLS_STOPWATCH, TOOLS_COUNTDOWN, TOOLS_SNAKE, TOOLS_DOOM, TOOLS_COUNT };
-static const char * const kToolsItems[TOOLS_COUNT] = {
-	"Discover repeaters", "Stopwatch", "Countdown", "Snake", "Doom"
-};
-#else
-enum ToolsItem { TOOLS_REPEATERS=0, TOOLS_STOPWATCH, TOOLS_COUNTDOWN, TOOLS_SNAKE, TOOLS_COUNT };
-static const char * const kToolsItems[TOOLS_COUNT] = {
-	"Discover repeaters", "Stopwatch", "Countdown", "Snake"
-};
+enum ToolsItem {
+	TOOLS_REPEATERS = 0,
+#if ZEPHCORE_HAS_GPS
+	TOOLS_GEO,
 #endif
+	TOOLS_STOPWATCH, TOOLS_COUNTDOWN, TOOLS_SNAKE,
+#ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
+	TOOLS_DOOM,
+#endif
+	TOOLS_COUNT
+};
+static const char * const kToolsItems[TOOLS_COUNT] = {
+	"Discover repeaters",
+#if ZEPHCORE_HAS_GPS
+	"Geofence",
+#endif
+	"Stopwatch", "Countdown", "Snake",
+#ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
+	"Doom",
+#endif
+};
 
 ToolsScreen::ToolsScreen(JoystickUITask *task, mesh::RTCClock *rtc)
 	: _task(task), _rtc(rtc), _selected(0)
@@ -53,6 +64,9 @@ bool ToolsScreen::handleInput(char key)
 	if (key == KEY_ENTER) {
 		switch (_selected) {
 		case TOOLS_REPEATERS: _task->gotoRepeatersScreen(); break;
+#if ZEPHCORE_HAS_GPS
+		case TOOLS_GEO: _task->gotoGeoScreen(); break;
+#endif
 		case TOOLS_STOPWATCH: _task->gotoStopwatchScreen(); break;
 		case TOOLS_COUNTDOWN: _task->gotoCountdownScreen(); break;
 		case TOOLS_SNAKE: _task->gotoSnakeScreen(); break;
@@ -66,6 +80,106 @@ bool ToolsScreen::handleInput(char key)
 	if (key == KEY_CANCEL || key == KEY_HOME) { _task->gotoHomeScreen(); return true; }
 	return false;
 }
+
+#if ZEPHCORE_HAS_GPS
+/* ===== GeoScreen ===== */
+
+/* "420 m", "3.4 km", "30 km" */
+static void geo_distance_str(char *buf, size_t len, int32_t m)
+{
+	if (m < 1000) {
+		snprintf(buf, len, "%d m", (int)m);
+	} else if (m < 10000) {
+		snprintf(buf, len, "%d.%d km", (int)(m / 1000), (int)(m % 1000 / 100));
+	} else {
+		snprintf(buf, len, "%d km", (int)(m / 1000));
+	}
+}
+
+/* A coordinate in 1e-7 degrees, 5 decimals. */
+static int geo_coord_str(char *buf, size_t len, int32_t e7)
+{
+	uint32_t a = e7 < 0 ? (uint32_t)-(int64_t)e7 : (uint32_t)e7;
+
+	return snprintf(buf, len, "%s%u.%05u", e7 < 0 ? "-" : "", (unsigned)(a / 10000000U),
+			(unsigned)(a % 10000000U / 100U));
+}
+
+GeoScreen::GeoScreen(JoystickUITask *task) : _task(task) {}
+
+int GeoScreen::render(JoystickDisplay &display)
+{
+	static const char *const save_text[] = {
+		"OK on/off Hold save", "", "Center SAVED!", "No GPS fix", "Can't save now",
+	};
+	const JoystickGeo &g = joystick_geo_state();
+	int8_t sv = g.save;
+	char line[32];
+	char d[16];
+	int y = kContentY;
+
+	if (sv > UI_GEO_SAVE_WAITING && k_uptime_get_32() - g.save_at >= 5000U) {
+		sv = UI_GEO_SAVE_IDLE;
+	}
+	if (sv < UI_GEO_SAVE_IDLE || sv > UI_GEO_SAVE_BUSY) {
+		sv = UI_GEO_SAVE_IDLE;
+	}
+	renderScreenHeader(display, "Geofence", 0, 0);
+	display.setTextSize(1);
+	display.setColor(JoystickDisplay::LIGHT);
+	snprintf(line, sizeof(line), "Geo: %s", g.enabled ? "ON" : "OFF");
+	display.drawTextLeftAlign(0, y, line);
+	y += kLineH;
+	if (sv == UI_GEO_SAVE_WAITING) {
+		snprintf(line, sizeof(line), "Waiting GPS Fix...");
+	} else {
+		int at = geo_coord_str(line, sizeof(line), g.lat_e7);
+
+		line[at++] = ',';
+		geo_coord_str(line + at, sizeof(line) - at, g.lon_e7);
+	}
+	display.drawTextLeftAlign((display.width() - display.getTextWidth(line)) / 2 > 0 ?
+				  (display.width() - display.getTextWidth(line)) / 2 : 0, y, line);
+	y += kLineH;
+	geo_distance_str(d, sizeof(d), g.radius_m);
+	snprintf(line, sizeof(line), "Radius: %s", d);
+	display.drawTextLeftAlign(0, y, line);
+	y += kLineH;
+	if (g.zone == UI_GEO_ZONE_NOFIX) {
+		snprintf(line, sizeof(line), "Zone: NO FIX");
+	} else {
+		/* Outside: the way in, to the zone's edge. Inside: to its centre. */
+		bool out = g.zone == UI_GEO_ZONE_OUTSIDE;
+		int32_t m = out ? g.dist_m - (int32_t)g.radius_m : g.dist_m;
+
+		geo_distance_str(d, sizeof(d), m < 0 ? 0 : m);
+		snprintf(line, sizeof(line), "%s: %s", out ? "Outside" : "Inside", d);
+	}
+	display.drawTextLeftAlign(0, y, line);
+	display.drawTextCentered(display.width() / 2, display.height() - kLineH / 2,
+				 save_text[sv]);
+	return 1000;
+}
+
+bool GeoScreen::handleInput(char c)
+{
+	if (c == KEY_ENTER) {
+		if (joystick_geo_state().save != UI_GEO_SAVE_WAITING) {
+			mesh_geo_toggle();
+		}
+		return true;
+	}
+	if (c == KEY_ENTER_LONG) {
+		mesh_geo_save_request();
+		return true;
+	}
+	if (c == KEY_CANCEL || c == KEY_HOME) {
+		_task->gotoToolsScreen();
+		return true;
+	}
+	return false;
+}
+#endif
 
 #define REPEATER_SCAN_WINDOW_MS   30000   /* duration of "scanning..." indicator */
 #define REPEATER_RESCAN_AFTER_MS  60000   /* auto re-scan on entry if last scan is older than this */

@@ -23,6 +23,7 @@
  *   KEY_E     → action_flood_advert()    (5 taps)
  *   KEY_G     → GPS switch on/off        (hardware toggle, ThinkNode M1)
  *   KEY_POWER / KEY_F → action_deep_sleep() (long press — boards that emit these)
+ *   KEY_U     → DFU on external power    (long press of the page key, ThinkNode M1)
  *   KEY_ENTER → action_page_enter()      (long press — Pocket / Heltec; joystick
  *                                         center Wio; on the feed a hold enters
  *                                         or leaves the conversation)
@@ -1188,6 +1189,12 @@ static void action_page_enter(void)
 		struct ui_state *st_dfu = get_state();
 		uint32_t now_dfu = k_uptime_get_32();
 
+		/* Without USB the page only says so; a press does nothing. */
+		if (ui_pages_dfu_needs_usb()) {
+			st_dfu->dfu_confirm_time = 0;
+			schedule_render();
+			break;
+		}
 		if (st_dfu->dfu_confirm_time != 0 &&
 			(now_dfu - st_dfu->dfu_confirm_time) <= CONFIG_ZEPHCORE_UI_CONFIRM_WINDOW_MS) {
 			/* Confirmed — enter the DFU bootloader. */
@@ -1456,11 +1463,11 @@ void ui_shutdown(void)
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	mc_display_on();
 	mc_display_clear();
-	const char *power_off = "Power OFF";
+	const char *power_off = "ВЫКЛЮЧЕНО";
 	uint8_t fw = mc_display_font_width();
 	uint8_t fh = mc_display_font_height();
 	int x = (fw && mc_display_width())
-		? ((int)mc_display_width() - (int)strlen(power_off) * fw) / 2 : 0;
+		? ((int)mc_display_width() - mc_display_text_cols(power_off) * fw) / 2 : 0;
 	int y = (fh && mc_display_height())
 		? ((int)mc_display_height() - fh) / 2 : 0;
 	mc_display_text(x < 0 ? 0 : x, y < 0 ? 0 : y, power_off, false);
@@ -1713,6 +1720,20 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 #endif
 			mc_display_on();
 			schedule_render();
+		}
+		return;
+	}
+#endif
+
+#if defined(CONFIG_ZEPHCORE_CLI_DFU)
+	/* KEY_U, a board's long-press code for the update key: on external
+	 * power the firmware-update bootloader, as `start dfu`; on battery
+	 * nothing. */
+	if (code == INPUT_KEY_U) {
+		if (evt->value && ui_external_power_present()) {
+			LOG_INF("update key held on external power: DFU");
+			play_dfu_enter_melody();
+			zephcore_reboot_to_bootloader();
 		}
 		return;
 	}
@@ -2477,14 +2498,14 @@ void ui_set_radio_stats(uint32_t packets_rx, uint32_t packets_tx,
 }
 
 void ui_set_gps_data(bool has_fix, uint8_t sats,
-			 int32_t lat_mdeg, int32_t lon_mdeg, int32_t alt_mm)
+			 int32_t lat_e7, int32_t lon_e7, int32_t alt_mm)
 {
 	struct ui_state *s = get_state();
 
 	s->gps_has_fix = has_fix;
 	s->gps_satellites = sats;
-	s->gps_lat_mdeg = lat_mdeg;
-	s->gps_lon_mdeg = lon_mdeg;
+	s->gps_lat_e7 = lat_e7;
+	s->gps_lon_e7 = lon_e7;
 	s->gps_alt_mm = alt_mm;
 }
 
@@ -2599,8 +2620,16 @@ void ui_set_node_name(const char *name)
 void ui_set_gps_available(bool available)
 {
 	struct ui_state *s = get_state();
+	bool changed = s->gps_available != available;
 
 	s->gps_available = available;
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+	if (changed && ui_initialized) {
+		ui_pages_gps_available_changed();
+	}
+#else
+	ARG_UNUSED(changed);
+#endif
 }
 
 void ui_set_gps_switch(bool present, bool enabled)
@@ -2771,8 +2800,8 @@ void ui_set_bridge_status(const char *status)
 void ui_set_bridge_addresses(const char *local, const char *peer)
 {
 	struct ui_state *s = get_state();
-	const char *next_local = local ? local : "unavailable";
-	const char *next_peer = peer ? peer : "not set";
+	const char *next_local = local ? local : "недоступен";
+	const char *next_peer = peer ? peer : "не задан";
 
 	if (strcmp(s->bridge_local_mac, next_local) == 0 &&
 	    strcmp(s->bridge_peer_mac, next_peer) == 0) return;

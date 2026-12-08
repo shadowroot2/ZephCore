@@ -1156,7 +1156,7 @@ the low-battery policy, both keeping their 8 s grace so the notice reaches the a
 **Geofence (`geo`, companion)**
 
 One saved point (`prefs.geo_lat_e7/geo_lon_e7`, via `geo save`, a bare `set geo.center` or `set geo.center <lat>,<lon>`) and one radius in meters
-(`prefs.geo_radius_m`, default 3000, range 50..50000) guard the node itself (ADR 0017). `geo on` pins
+(`prefs.geo_radius_m`, default 1000, range 50..50000) guard the node itself (ADR 0017). `geo on` pins
 the GPS at 500 s when it is the only user (see the ownership rules above) and is refused only while a
 point save is running. The toggle persists (`prefs.geo_on`): a stored `on` re-pins the duty at boot and
 the first fix reports the zone state once (`geofence_boot_arm`). `geo save` (also a bare `set geo.center`) is the `wp save` pipeline
@@ -1299,7 +1299,10 @@ E-paper (SSD16xx): the auto-off keeps the image and puts the controller in deep 
 
 **Repeater and room server** (`ZEPHCORE_UI_SERVER`, `helpers/ui/ui_task.h`): Status, Radio, Backlight
 (boards with a frontlight supply), LEDs (boards with an LED), Shutdown, and DFU on nRF52 and ESP32-S3 (a double press runs
-`start dfu`); a bridge adds Bridge and Bridge info after Radio. Everything a companion owns is not
+`start dfu`; where the board can tell USB from battery, `ui_external_power_known()`, the page without USB shows
+`Подключи USB-кабель` under `DFU MODE` and takes no press (`ui_pages_dfu_needs_usb()`), repainted when the housekeeping tick's
+`ui_set_external_power()` sees the power change; the joystick UI refuses the confirm with an alert; the
+external-power provider is registered only where `hasUsbPowerDetect()`); a bridge adds Bridge and Bridge info after Radio. Everything a companion owns is not
 compiled in: the messages, feed and quick-reply code (and the `ui_state` they need), the SOS, tracking,
 NAV, off-grid, Bluetooth, WiFi and buzzer-mode pages and their key actions, the SOS hold gesture and the
 Doom easter egg. The button UI of these roles still reaches the mesh only through posted requests: 5 taps
@@ -1311,13 +1314,15 @@ Bluetooth, WiFi (WiFi companion builds only), Advert, GPS, Tracking, NAV, GEO (G
 geofence toggle, radius, centre and the zone the last fresh fix puts the node in, pushed by
 `companion_geo_ui_update()` on every fix and change — a distance alone repaints only that page; a press toggles
 geo, a hold — the NAV page's hold — saves the centre through the point-save pipeline as `set geo.center`,
-`ui_pages_set_geo_save()` showing its progress), SOS,
+`ui_set_geo_save()` showing its progress; both UIs take `ui_set_geofence()`/`ui_set_geo_save()` from
+`ui_task.h` — the joystick UI keeps a snapshot for its Tools -> Geofence screen, a headless build has weak
+no-ops), SOS,
 Buzzer (if buzzer present; a watch, `UI_WATCH`, has it as CLOCK -> Alerts), Backlight (e-paper
 frontlight boards; CLOCK on a watch),
 LEDs (boards with an LED), Sensors, Offgrid, DFU (nRF52: reboot to the
 BLE DFU bootloader; ESP32 BLE OTA builds: open the BLE OTA window; absent
 elsewhere), Shutdown. On a watch (`UI_WATCH`, the clock face below) there is no Messages page: the face shows what it did, and
-the first page is Public (the splash hands off there). Manual shutdown renders `Power OFF` before entering the
+the first page is Public (the splash hands off there). Manual shutdown renders `ВЫКЛЮЧЕНО` (centred by `mc_display_text_cols()`, UTF-8 characters) before entering the
 shared power-off path; e-paper retains the final frame.
 
 With `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8) a **clock face** covers the page after `clock.timeout`
@@ -1328,7 +1333,7 @@ count of messages waiting for the app (companion, only while there are any; its 
 and the date `DD.MM.YYYY` (or `YYYY-MM-DD`, `date.format`) one row above the bottom in the 6x8 font at 3x. The top row has on the left a battery icon,
 terminal to the right, its inside filled to the charge from the left (`face_battery_draw()`, 30x13, 25 px at
 100 %), followed by the percentage, and in the right corner an icon for each thing that is on: BLE (the rune
-between dots while a BLE client is connected), tracking, geofence (`ui_pages_set_geofence()`), navigation and the
+between dots while a BLE client is connected), tracking, geofence (`ui_set_geofence()`), navigation and the
 GPS (the pin filled while there is a fix) with the satellites in view, no number at 0 (drawn as last pushed,
 never a repaint of its own: it moves with the minute or any other redraw); no top bar or page dots. A new message count repaints the face silently with the display off, as it does the Messages page.
 It is not a page: navigation is unchanged. On the face a press with the display off only lights it and a press
@@ -1340,7 +1345,7 @@ with the backlight off; other panels render only while on.
 
 A rotary encoder (`gpio-qdec` node, `UI_HAS_WHEEL`, `INPUT_REL_WHEEL`: ThinkNode M8) steps once per detent and
 flips the pages, the Public page included. There a short ENTER enters the list (`feed_focus`, the first row,
-Public, highlighted; the hint reads "Push to select" / "Push: open E: back"); then the encoder, reversed (the
+Public, highlighted; the hint reads "Нажми для выбора" / "Открыть / E - назад"); then the encoder, reversed (the
 turn that pages forward walks up), walks the conversation list, the open conversation's pages
 (`ui_chat_page_before()` towards the newest) and the quick-reply picker, and ENTER goes one level down as the
 hold does elsewhere (`feed_enter()`: conversation, quick replies, the reply sent). The light key steps back up
@@ -1348,12 +1353,15 @@ hold does elsewhere (`feed_enter()`: conversation, quick replies, the reply sent
 takes the clock face down as a press does.
 
 On an encoder board (`UI_HAS_WHEEL`, as the Public page; ThinkNode M8) the NAV page is entered too: outside it the
-encoder flips pages and a press or hold enters it (`nav_focus`; the page reads "Push to select"); inside, the
+encoder flips pages and a press or hold enters it (`nav_focus`; the page reads "Нажми для выбора"); inside, the
 encoder walks the ten points round both ways (`mesh_wp_step()`, the detents adding up in `pending_wp_steps`), a
 press confirms a pending save or runs GO!/STOP, the hold saves as before, and the light key leaves. A board
 without an encoder keeps its NAV keys. Entering pages — Public, NAV, and CLOCK's rows — hangs on `UI_HAS_WHEEL`;
 which pages a watch has instead hangs on `UI_WATCH`.
 
+An **update key** is a board's long-press code `INPUT_KEY_U` (ThinkNode M1: the page button held 1 s, a
+`zephyr,input-longpress` node beside its multi-tap): on external power it reboots into the UF2 bootloader as
+`start dfu` does, on battery it does nothing; the page flip of the release is not reached on USB.
 A **light key** (`INPUT_KEY_L`, ThinkNode M8 button E) only lights the display and backlight for the auto-off
 interval (`mc_display_on()`), the clock face included, which stays up. Held 1 s (the M3 and T1000-E long press)
 on external power (`ui_external_power_present()`) it reboots into the UF2 bootloader as `start dfu` does
@@ -1395,7 +1403,9 @@ re-lights a backlight that `bl off` switched off.
 A backlight is a regulator (`disp_pwr_enable`) or a PWM channel (`disp_backlight_pwm`, a `pwm-leds` child,
 ThinkNode M8); `MC_DISPLAY_HAS_BACKLIGHT` covers both. A PWM one lights at `bl.brightness` (`bl_brightness`,
 1..100 %, default 100), and its Backlight page steps off -> 10 -> 20 ... 100 % -> off (`stepBacklightLevel()`),
-on the companion's mesh thread and on the server roles' main thread (`UI_ACTION_BL_STEP`). The PWM needs an
+on the companion's mesh thread and on the server roles' main thread (`UI_ACTION_BL_STEP`). A backlight without
+PWM steps its page off -> 3 -> 5 -> 10 -> 15 -> 20 -> 30 -> 60 s -> off (`stepBacklightTimeout()`), the presets of
+the CLOCK page's Timeout (`bl_window_next_s()`, `helpers/backlight_steps.h`); its hint names the next one. The PWM needs an
 instance of its own: channels of one instance share the period, which the buzzer changes.
 `bl.start_time` .. `bl.end_time` (`bl_start_min`, `bl_end_min`, local minutes) is a day/night window: outside
 it `backlight_set()` keeps the backlight dark, blinks included, while the display works. It wraps midnight when
@@ -1427,7 +1437,7 @@ chats — each block alphabetical — and only nodes that can answer
 into the list otherwise. Each row is `Name (unread)` with the count
 dropped at zero and a marker naming what is private: `[G]` a group,
 `[R]` a room — a direct chat is just its name. The selected
-row is a solid band. The bottom row reads `Long press ENTER`.
+row is a solid band. The bottom row reads `Держи - открыть`.
 A channel or contact the app deletes (`CMD_SET_CHANNEL` with another or an empty name, `CMD_REMOVE_CONTACT`)
 leaves the list at once with its messages (`ui_forget_chat`, `ui_chat_remove` in `UiFeed.h`); an open conversation
 closes when the list shrinks. The list lives in RAM and is seeded at boot from the channels and the chat/room contacts.
@@ -1969,9 +1979,9 @@ server screens receive the same minute offset. RTC and packet epochs stay UTC.
 ### DFU screen and satellite luminosity
 
 The update page is offered only on screen-equipped nRF companions with DFU
-capability (`Enter DFU Mode`). ESP32 companions have no update screen in either
+capability (`DFU MODE`). ESP32 companions have no update screen in either
 UI. CLI commands and BLE callbacks are unchanged. The nRF board handoff renders
-`DFU Mode`, finalizes the frame and then disables only the backlight. E-Paper
+`DFU MODE`, finalizes the frame and then disables only the backlight. E-Paper
 keeps its final frame; USB/app CLI entry uses the same handoff.
 
 `ZEPHCORE_GPS_SATELLITE_TELEMETRY` restores the self-channel luminosity field

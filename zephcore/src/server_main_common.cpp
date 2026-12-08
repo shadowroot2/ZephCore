@@ -926,6 +926,7 @@ static void server_event_loop(void)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH)
 			mc_display_backlight_breathe(ui_external_power_present());
 #endif
+			ui_set_external_power(ui_external_power_present());
 
 #ifdef ZEPHCORE_LORA
 			/* Refresh live radio state (noise floor, TX power
@@ -1035,7 +1036,9 @@ int server_main(const ServerRole &role)
 
 	/* Charge/heartbeat work starts inside ui_init(). */
 	ui_set_battery_provider(get_battery_mv, []() { return zephyr_board.getBattPercent(); });
-	ui_set_power_source_provider([]() { return zephyr_board.isExternalPowered(); });
+	if (zephyr_board.hasUsbPowerDetect()) {
+		ui_set_power_source_provider([]() { return zephyr_board.isExternalPowered(); });
+	}
 
 	/* Initialize UI (display + buttons).  Shows splash screen, then auto-
 	 * transitions to STATUS page.  Display sleeps after auto-off timeout;
