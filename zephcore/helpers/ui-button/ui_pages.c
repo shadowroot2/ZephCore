@@ -200,7 +200,9 @@ static const enum ui_page active_pages[] = {
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
 	UI_PAGE_BUZZER,
 #endif
-#if MC_DISPLAY_HAS_BACKLIGHT
+#if UI_CLOCK_SETTINGS
+	UI_PAGE_CLOCK,
+#elif MC_DISPLAY_HAS_BACKLIGHT
 	UI_PAGE_BACKLIGHT,
 #endif
 #if ZEPHCORE_HAS_LEDS
@@ -681,6 +683,9 @@ static const char *tiny_page_title(enum ui_page p)
 #endif /* CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE */
 	case UI_PAGE_SHUTDOWN:  return "SHUTDOWN";
 	case UI_PAGE_STATUS:    return "STATUS";
+#if UI_CLOCK_SETTINGS
+	case UI_PAGE_CLOCK:     return "CLOCK";
+#endif
 	default:                return "";
 	}
 }
@@ -1915,6 +1920,82 @@ static void render_backlight(void)
 }
 #endif /* MC_DISPLAY_HAS_BACKLIGHT */
 
+#if UI_CLOCK_SETTINGS
+/* The CLOCK page. Level 0 and 1 list the sections (highlighted once
+ * entered), level 2 a section's settings: the name left, the value right.
+ * The backlight values are the display layer's, which every change goes
+ * through. */
+static const char *clock_bl_value(int item, char *buf, size_t len)
+{
+	static const char *const charge[] = { "Fade", "On", "Off" };
+
+	switch (item) {
+	case UI_CLK_BRIGHTNESS:
+		if (mc_display_get_auto_off_ms() == 0) {
+			return "Off";
+		}
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		snprintf(buf, len, "%u%%", mc_display_get_backlight_pct());
+		return buf;
+#else
+		return "On";
+#endif
+	case UI_CLK_TIMEOUT:
+		snprintf(buf, len, "%us", (unsigned)(mc_display_get_auto_off_window_ms() / 1000U));
+		return buf;
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+	case UI_CLK_CHARGE:
+		return charge[MIN(mc_display_get_charge_light(), ARRAY_SIZE(charge) - 1)];
+#endif
+	default:
+		ARG_UNUSED(charge);
+		return "";
+	}
+}
+
+static void render_clock_settings(void)
+{
+	static const char *const sections[UI_CLK_SECTIONS] = { "Backlight", "Format" };
+	static const char *const bl_items[UI_CLK_BL_ITEMS] = {
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		"Brightness",
+#else
+		"Backlight",
+#endif
+		"Timeout",
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+		"Charge",
+#endif
+	};
+	static const char *const format_items[UI_CLK_FORMAT_ITEMS] = { "Time", "Date" };
+	char buf[12];
+	int y = CONTENT_Y;
+	bool in_items = state.clk_level == 2;
+	bool bl = state.clk_sec == UI_CLK_SEC_BACKLIGHT;
+	int n = !in_items ? UI_CLK_SECTIONS : bl ? UI_CLK_BL_ITEMS : UI_CLK_FORMAT_ITEMS;
+
+	for (int i = 0; i < n; i++) {
+		if (in_items) {
+			const char *v = bl ? clock_bl_value(i, buf, sizeof(buf)) :
+					i == UI_CLK_TIME_FORMAT ? (state.clock_12h ? "12h" : "24h") :
+					(state.date_iso ? "YYYY-mm-dd" : "dd.mm.YYYY");
+
+			mc_display_text(0, y, bl ? bl_items[i] : format_items[i], false);
+			mc_display_text(DISP_W - (int)strlen(v) * FONT_W, y, v, false);
+		} else {
+			mc_display_text(0, y, sections[i], false);
+		}
+		if (state.clk_level > 0 && i == state.clk_sel) {
+			mc_display_invert_rect(0, y, (int)DISP_W, LINE_H);
+		}
+		y += LINE_H;
+	}
+	draw_centered((int)DISP_H - LINE_H,
+		      state.clk_level == 0 ? "Push to select" :
+		      in_items ? "Push: change E: back" : "Push: open E: back");
+}
+#endif
+
 static void render_leds(void)
 {
 #if MC_DISPLAY_COLOR_PANEL
@@ -2469,7 +2550,9 @@ static void face_icon_draw(int x, int y, const struct face_icon *icon)
  * between dots while a client is connected), tracking, geofence,
  * navigation, GPS (filled with a fix) with the satellites in view, none at
  * 0 (as last pushed: the count alone never repaints the face). Then local
- * HH:MM as large as the panel allows, above it an envelope with the count of
+ * HH:MM as large as the panel allows (12-hour H:MM with AM/PM on the row
+ * above, at its right, when state.clock_12h; the date YYYY-MM-DD when
+ * state.date_iso), above it an envelope with the count of
  * messages waiting for the app while there are any, under it the uptime, and
  * the date one row above the bottom, the 6x8 font at FACE_DATE_SCALE. The
  * 6x8 cell has a blank last column and row. */
@@ -2478,11 +2561,22 @@ static void render_clock(void)
 	char hhmm[6] = "--:--";
 	char date[11] = "";
 	char buf[16];
+	const char *ampm = NULL;
 	int x;
 
 	if (state.rtc_epoch > 1735689600) {
 		ui_format_local_clock(state.rtc_epoch, hhmm, sizeof(hhmm),
 				      date, sizeof(date));
+		if (state.date_iso) {
+			ui_format_local_date(state.rtc_epoch, true, date, sizeof(date));
+		}
+		if (state.clock_12h) {
+			bool pm;
+
+			ui_format_12h(ui_local_day_seconds(state.rtc_epoch), hhmm,
+				      sizeof(hhmm), &pm);
+			ampm = pm ? "PM" : "AM";
+		}
 	}
 
 	/* Top left: the battery and the percentage. */
@@ -2549,8 +2643,14 @@ static void render_clock(void)
 	int y = msg_y + FONT_H + gap;
 	int up_y = y + 7 * scale + gap;
 
-	x = (DISP_W - (30 * scale - scale)) / 2;
+	int time_w = (int)strlen(hhmm) * 6 * scale - scale;
+
+	x = (DISP_W - time_w) / 2;
 	mc_display_text_scaled(MAX(0, x), MAX(0, y), hhmm, scale);
+	/* 12-hour clock: AM/PM on the row above, flush with the digits' right. */
+	if (ampm) {
+		mc_display_text(MIN(DISP_W, x + time_w) - 2 * FONT_W, msg_y, ampm, false);
+	}
 #ifndef ZEPHCORE_UI_SERVER
 	if (state.msg_count > 0) {
 		int w;
@@ -2734,6 +2834,9 @@ static const page_render_fn renderers[] = {
 #endif /* CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE */
 	[UI_PAGE_SHUTDOWN]  = render_shutdown,
 	[UI_PAGE_STATUS]    = render_status,
+#if UI_CLOCK_SETTINGS
+	[UI_PAGE_CLOCK]     = render_clock_settings,
+#endif
 };
 
 /* ========== Public API ========== */

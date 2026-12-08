@@ -32,6 +32,7 @@ extern "C" void power_diag_line(int n, char *out, size_t cap);  /* TEMPORARY: he
 #include <zephyr/logging/log.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <time.h>
 
@@ -1373,7 +1374,23 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 	} else if (memcmp(config, "bl.brightness", 13) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %u%%", (unsigned)_prefs->bl_brightness);
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM && \
+	defined(CONFIG_ZEPHCORE_UI_CLOCK_FACE)
+	} else if (memcmp(config, "clock.brightness", 16) == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %u%%", (unsigned)_prefs->bl_brightness);
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+	} else if (memcmp(config, "clock.charge", 12) == 0) {
+		static const char *const names[] = { "fade", "on", "off" };
+
+		snprintf(reply, CLI_REPLY_SIZE, "> %s",
+			 names[_prefs->charge_light <= CHARGE_LIGHT_MAX ? _prefs->charge_light : 0]);
+#endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	} else if (memcmp(config, "clock.format", 12) == 0) {
+		strcpy(reply, _prefs->clock_12h ? "> 12" : "> 24");
+	} else if (memcmp(config, "date.format", 11) == 0) {
+		strcpy(reply, _prefs->date_iso ? "> yyyy-mm-dd" : "> dd.mm.yyyy");
 	} else if (memcmp(config, "clock.timeout", 13) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %u s", (unsigned)_prefs->clock_timeout_s);
 #endif
@@ -2058,14 +2075,79 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.brightness=%u%%", (unsigned)v);
 		}
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM && \
+	defined(CONFIG_ZEPHCORE_UI_CLOCK_FACE)
+	} else if (memcmp(config, "clock.brightness ", 17) == 0) {
+		/* The clock settings' Brightness: the PWM backlight, 10..100 %. */
+		const char *val = &config[17];
+		char *end;
+		unsigned long v = strtoul(val, &end, 10);
+		bool trailing_pct = (*end == '%' && end[1] == '\0');
+
+		if (end == val || (*end != '\0' && !trailing_pct) || v < 10 || v > 100) {
+			strcpy(reply, "Error: clock.brightness <10-100>");
+		} else {
+			_prefs->bl_brightness = (uint8_t)v;
+			savePrefs();
+			mc_display_set_backlight_pct(_prefs->bl_brightness);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - clock.brightness=%u%%", (unsigned)v);
+		}
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+	} else if (memcmp(config, "clock.charge ", 13) == 0) {
+		/* The charge light: fade (breathing), on (lit), off (dark). */
+		static const char *const names[] = { "fade", "on", "off" };
+		const char *val = &config[13];
+		int mode = -1;
+
+		for (int i = 0; i <= CHARGE_LIGHT_MAX; i++) {
+			if (strcasecmp(val, names[i]) == 0) {
+				mode = i;
+			}
+		}
+		if (mode < 0) {
+			strcpy(reply, "Error: clock.charge fade|on|off");
+		} else {
+			_prefs->charge_light = (uint8_t)mode;
+			savePrefs();
+			mc_display_set_charge_light(_prefs->charge_light);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - clock.charge=%s", names[mode]);
+		}
+#endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	} else if (memcmp(config, "clock.format ", 13) == 0) {
+		/* The clock face: 24-hour, or 12-hour with AM/PM. */
+		const char *val = &config[13];
+
+		if (strcmp(val, "12") != 0 && strcmp(val, "24") != 0) {
+			strcpy(reply, "Error: clock.format 12|24");
+		} else {
+			_prefs->clock_12h = strcmp(val, "12") == 0 ? 1 : 0;
+			savePrefs();
+			ui_set_clock_12h(_prefs->clock_12h != 0);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - clock.format=%s", val);
+		}
+	} else if (memcmp(config, "date.format ", 12) == 0) {
+		/* The clock face's date: dd.mm.yyyy or yyyy-mm-dd. */
+		const char *val = &config[12];
+		bool iso = strcasecmp(val, "yyyy-mm-dd") == 0;
+
+		if (!iso && strcasecmp(val, "dd.mm.yyyy") != 0) {
+			strcpy(reply, "Error: date.format dd.mm.yyyy|yyyy-mm-dd");
+		} else {
+			_prefs->date_iso = iso ? 1 : 0;
+			savePrefs();
+			ui_set_date_iso(iso);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - date.format=%s",
+				 iso ? "yyyy-mm-dd" : "dd.mm.yyyy");
+		}
 	} else if (memcmp(config, "clock.timeout ", 14) == 0) {
-		/* Seconds without a press before the clock face; 0 = never. */
+		/* Seconds without a press before the clock face, 5..300. */
 		char *end;
 		unsigned long v = strtoul(&config[14], &end, 10);
 
-		if (end == &config[14] || (*end != '\0' && *end != ' ') || v > 3600) {
-			strcpy(reply, "Error: clock.timeout <s> 0..3600 (0 = off)");
+		if (end == &config[14] || (*end != '\0' && *end != ' ') || v < 5 || v > 300) {
+			strcpy(reply, "Error: clock.timeout <5-300 s>");
 		} else {
 			_prefs->clock_timeout_s = (uint16_t)v;
 			savePrefs();

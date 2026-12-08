@@ -62,7 +62,35 @@ enum ui_page {
 	UI_PAGE_BRIDGE_INFO,    /* Repeater bridge priority and forwarding stats */
 	UI_PAGE_SHUTDOWN,       /* Hibernate / power off */
 	UI_PAGE_STATUS,         /* Repeater status (uptime, time, packets) */
+	UI_PAGE_CLOCK,          /* ZEPHCORE: watch settings, in place of BACKLIGHT */
 	UI_PAGE_COUNT
+};
+
+/* The CLOCK settings page: a watch with an encoder gets it in place of the
+ * BACKLIGHT page. Sections, each a list of settings, entered and left as
+ * the feed's list is (ENTER down, the light key up). */
+#if defined(CONFIG_ZEPHCORE_UI_CLOCK_FACE) && UI_HAS_WHEEL && !defined(ZEPHCORE_UI_SERVER)
+#define UI_CLOCK_SETTINGS 1
+#else
+#define UI_CLOCK_SETTINGS 0
+#endif
+enum ui_clk_section {
+	UI_CLK_SEC_BACKLIGHT,
+	UI_CLK_SEC_FORMAT,
+	UI_CLK_SECTIONS
+};
+enum ui_clk_bl_item {
+	UI_CLK_BRIGHTNESS,	/* off -> 10 ... 100 % -> off (stepBacklightLevel) */
+	UI_CLK_TIMEOUT,		/* the lit window (stepBacklightWindow) */
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+	UI_CLK_CHARGE,		/* the charge light: fade, on, off */
+#endif
+	UI_CLK_BL_ITEMS
+};
+enum ui_clk_format_item {
+	UI_CLK_TIME_FORMAT,	/* the clock face: 24h, 12h */
+	UI_CLK_DATE_FORMAT,	/* the clock face: dd.mm.YYYY, YYYY-mm-dd */
+	UI_CLK_FORMAT_ITEMS
 };
 
 /* ========== Page State (set by main app) ========== */
@@ -178,8 +206,16 @@ struct ui_state {
 	/* Current page */
 	enum ui_page current_page;
 
-	/* The clock face covers the page (CONFIG_ZEPHCORE_UI_CLOCK_FACE). */
+	/* The clock face covers the page (CONFIG_ZEPHCORE_UI_CLOCK_FACE),
+	 * on a 12-hour clock when clock_12h. */
 	bool     clock_face;
+	bool     clock_12h;
+	bool     date_iso;		/* the face's date as YYYY-MM-DD */
+	/* The CLOCK page: 0 the page, 1 its sections, 2 the settings of
+	 * section clk_sec; clk_sel the highlighted row on that level. */
+	uint8_t  clk_level;
+	uint8_t  clk_sec;
+	uint8_t  clk_sel;
 
 	/* Offgrid mode (client repeat) */
 	bool     offgrid_enabled;    /* true = forwarding packets */

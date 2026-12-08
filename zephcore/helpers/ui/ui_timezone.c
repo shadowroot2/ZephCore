@@ -87,6 +87,35 @@ void ui_format_local_clock(uint32_t utc_epoch, char *hhmm, size_t hhmm_size,
 		 tm.tm_year + 1900);
 }
 
+void ui_format_local_date(uint32_t utc_epoch, bool iso, char *out, size_t out_size)
+{
+	time_t t = (time_t)ui_local_epoch(utc_epoch);
+	struct tm tm;
+
+	if (gmtime_r(&t, &tm) == NULL) {
+		if (out_size > 0) {
+			out[0] = '\0';
+		}
+		return;
+	}
+	if (iso) {
+		snprintf(out, out_size, "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1,
+			 tm.tm_mday);
+	} else {
+		snprintf(out, out_size, "%02d.%02d.%04d", tm.tm_mday, tm.tm_mon + 1,
+			 tm.tm_year + 1900);
+	}
+}
+
+void ui_format_12h(uint32_t day_seconds, char *out, size_t out_size, bool *pm)
+{
+	unsigned int h = (day_seconds % 86400U) / 3600U;
+	unsigned int m = (day_seconds % 3600U) / 60U;
+
+	*pm = h >= 12U;
+	snprintf(out, out_size, "%u:%02u", h % 12U == 0U ? 12U : h % 12U, m);
+}
+
 int ui_parse_hhmm(const char *s)
 {
 	int h = 0;

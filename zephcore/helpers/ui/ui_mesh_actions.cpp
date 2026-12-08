@@ -82,6 +82,10 @@ extern "C" void companion_quick_reply_send_from_ui(int slot, const char *chat_na
 						   bool is_group);
 #endif
 #define UI_ACTION_BLE_OTA_OPEN      BIT(25)
+#define UI_ACTION_BL_WINDOW_STEP    BIT(26) /* ZEPHCORE: clock settings */
+#define UI_ACTION_CHARGE_STEP       BIT(27)
+#define UI_ACTION_CLOCK_FORMAT      BIT(28)
+#define UI_ACTION_DATE_FORMAT       BIT(29)
 
 /* Module-local pointers, set by init */
 static CompanionMesh *s_mesh;
@@ -292,8 +296,36 @@ extern "C" void mesh_bl_timeout_toggle(void)
 	atomic_or(&pending_ui_actions, UI_ACTION_BL_TIMEOUT_TOGGLE);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+
+extern "C" void mesh_bl_window_step(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_BL_WINDOW_STEP);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_charge_light_step(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_CHARGE_STEP);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_clock_format_toggle(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_CLOCK_FORMAT);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_date_format_toggle(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_DATE_FORMAT);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
 #else
 extern "C" void mesh_bl_timeout_toggle(void) {}
+extern "C" void mesh_bl_window_step(void) {}
+extern "C" void mesh_charge_light_step(void) {}
+extern "C" void mesh_clock_format_toggle(void) {}
+extern "C" void mesh_date_format_toggle(void) {}
 #endif
 
 extern "C" void mesh_save_display_rotate(bool rotated)
@@ -556,6 +588,46 @@ extern "C" void mesh_handle_ui_actions(void)
 			(unsigned)s_mesh->prefs.bl_brightness);
 		need_save = true;
 	}
+
+	if (actions & UI_ACTION_BL_WINDOW_STEP) {
+		uint32_t ms = stepBacklightWindow(s_mesh->prefs);
+
+		if (s_mesh->prefs.bl_timeout_ms != 0) {
+			mc_display_set_auto_off_ms(ms);
+		} else {
+			mc_display_set_auto_off_window_ms(ms);
+		}
+		ui_request_render();
+		LOG_INF("bl_window=%u ms (button)", (unsigned)ms);
+		need_save = true;
+	}
+
+	if (actions & UI_ACTION_CHARGE_STEP) {
+		s_mesh->prefs.charge_light =
+			(uint8_t)((s_mesh->prefs.charge_light + 1U) % (CHARGE_LIGHT_MAX + 1U));
+		mc_display_set_charge_light(s_mesh->prefs.charge_light);
+		ui_request_render();
+		LOG_INF("charge_light=%u (button)", (unsigned)s_mesh->prefs.charge_light);
+		need_save = true;
+	}
+
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	if (actions & UI_ACTION_CLOCK_FORMAT) {
+		s_mesh->prefs.clock_12h = s_mesh->prefs.clock_12h ? 0 : 1;
+		ui_set_clock_12h(s_mesh->prefs.clock_12h != 0);
+		ui_request_render();
+		LOG_INF("clock_12h=%u (button)", (unsigned)s_mesh->prefs.clock_12h);
+		need_save = true;
+	}
+
+	if (actions & UI_ACTION_DATE_FORMAT) {
+		s_mesh->prefs.date_iso = s_mesh->prefs.date_iso ? 0 : 1;
+		ui_set_date_iso(s_mesh->prefs.date_iso != 0);
+		ui_request_render();
+		LOG_INF("date_iso=%u (button)", (unsigned)s_mesh->prefs.date_iso);
+		need_save = true;
+	}
+#endif
 #endif
 
 	if (actions & UI_ACTION_INPUT_ROTATE_SAVE) {

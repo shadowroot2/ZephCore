@@ -235,7 +235,7 @@ help
 │  ├─ get/set leds.hb (при heartbeat LED)
 │  ├─ get/set leds.radio (при radio LED)
 │  ├─ get/set display.rotate (при поддержке поворота панели)
-│  ├─ get/set clock.timeout (сек, при часах-заставке; 0 = off)
+│  ├─ get/set clock.timeout (5-300 s, при часах-заставке)
 │  ├─ get/set input.rotate (при дисплее)
 │  ├─ get/set tz.offset (при дисплее)
 │  └─ help ui.bl (при подсветке)
@@ -323,7 +323,9 @@ help
   `bl.timeout`, `bl.start_time`, `bl.end_time` и группа `ui.bl` — отдельной подсветки
   (`disp_pwr_enable` или `disp_backlight_pwm` в devicetree), `bl.brightness` — PWM-подсветки
   (`disp_backlight_pwm`);
-  `clock.timeout` — часов-заставки (`CONFIG_ZEPHCORE_UI_CLOCK_FACE`, ThinkNode M8).
+  `clock.timeout` — часов-заставки (`CONFIG_ZEPHCORE_UI_CLOCK_FACE`, ThinkNode M8), там же в USB-справке
+  `clock.format`, `date.format`, `clock.brightness` (PWM-подсветка) и `clock.charge` (`CONFIG_ZEPHCORE_UI_CHARGE_BREATH`); у компаньона
+  они — группа `help clock`.
 - DFU и запросы источника питания/напряжения при загрузке — по
   Kconfig-возможностям платформы. `shutdown y` — при `CONFIG_POWEROFF`.
 - `powersaving` и `get pm` — при ESP32 light sleep; на nRF и остальных

@@ -168,6 +168,26 @@ static_assert(sizeof(COMPANION_WIFI_HELP) - 1 <= 172,
 static_assert(sizeof(COMPANION_REMOTE_WIFI_HELP) <= 158,
 	      "remote WiFi help must fit prefixed remote CLI");
 
+/* The clock settings (watch boards): the CLOCK page's values and the face. */
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+#define COMPANION_CLOCK_BRIGHTNESS_HELP "get/set clock.brightness\n"
+#else
+#define COMPANION_CLOCK_BRIGHTNESS_HELP ""
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+#define COMPANION_CLOCK_CHARGE_HELP "get/set clock.charge [fade|on|off]\n"
+#else
+#define COMPANION_CLOCK_CHARGE_HELP ""
+#endif
+#define COMPANION_CLOCK_HELP COMPANION_CLOCK_BRIGHTNESS_HELP COMPANION_CLOCK_CHARGE_HELP \
+	"get/set clock.format [12|24]\nget/set date.format [dd.mm.yyyy|yyyy-mm-dd]\n" \
+	"get/set clock.timeout"
+/* The ranges are in the USB help: with them the group fits neither frame. */
+static_assert(sizeof(COMPANION_CLOCK_HELP) <= 158,
+	      "clock help must fit the prefixed remote CLI reply");
+#endif
+
 static inline const char *companion_app_cli_help(const char *line)
 {
 	if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
@@ -185,6 +205,9 @@ static inline const char *companion_app_cli_help(const char *line)
 		       " | extra | ui"
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 		       " | ui.bl"
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+		       " | clock"
 #endif
 		       " | power | stat | sys\n"
 		       "Use: help <group>";
@@ -278,9 +301,6 @@ static inline const char *companion_app_cli_help(const char *line)
 		       "leds [on|off]\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
-#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
-		       "get/set clock.timeout\n"
-#endif
 		       "get/set display.rotate\nget/set input.rotate"
 #if ZEPHCORE_HAS_LEDS
 		       "\n"
@@ -299,6 +319,11 @@ static inline const char *companion_app_cli_help(const char *line)
 		       "get/set bl.brightness\n"
 #endif
 		       "get/set bl.end_time\nget/set bl.start_time\nget/set bl.timeout";
+	}
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	if (strcmp(line, "help clock") == 0) {
+		return COMPANION_CLOCK_HELP;
 	}
 #endif
 	if (strcmp(line, "help power") == 0) {
@@ -322,6 +347,9 @@ static inline const char *companion_remote_cli_help(const char *line)
 		       " | extra | ui"
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 		       " | ui.bl"
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+		       " | clock"
 #endif
 		       " | power | stat | sys\nUse: help <group>";
 	}
@@ -396,9 +424,6 @@ static inline const char *companion_remote_cli_help(const char *line)
 		       "leds [on|off]\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
-#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
-		       "get/set clock.timeout\n"
-#endif
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		       "get buzzer"
@@ -418,6 +443,11 @@ static inline const char *companion_remote_cli_help(const char *line)
 		       "get/set bl.brightness\n"
 #endif
 		       "get/set bl.end_time\nget/set bl.start_time\nget/set bl.timeout";
+	}
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	if (strcmp(line, "help clock") == 0) {
+		return COMPANION_CLOCK_HELP;
 	}
 #endif
 	if (strcmp(line, "help power") == 0) {
@@ -512,7 +542,8 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"get bl.brightness",
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
-		"get clock.timeout",
+		"get clock.timeout", "get clock.brightness", "get clock.charge",
+		"get clock.format", "get date.format",
 #endif
 	};
 	static const char *const prefix[] = {
@@ -539,7 +570,8 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"set bl.brightness ",
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
-		"set clock.timeout ",
+		"set clock.timeout ", "set clock.brightness ", "set clock.charge ",
+		"set clock.format ", "set date.format ",
 #endif
 	};
 	for (const char *e : exact) {

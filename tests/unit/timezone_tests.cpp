@@ -51,6 +51,42 @@ TEST(ui_clock_face, "UNIT-UI-003", "Watch face time and date are local, across m
     ui_set_timezone_offset_minutes(300);
 }
 
+TEST(ui_clock_12h, "UNIT-UI-005", "The 12-hour face: 12:00 AM at midnight, 12:00 PM at noon, no leading zero") {
+    struct Case { uint32_t s; const char *text; bool pm; };
+    const Case cases[] = {
+        {0, "12:00", false},
+        {59, "12:00", false},
+        {3600 + 5 * 60, "1:05", false},
+        {11 * 3600 + 59 * 60, "11:59", false},
+        {12 * 3600, "12:00", true},
+        {13 * 3600 + 30 * 60, "1:30", true},
+        {23 * 3600 + 59 * 60, "11:59", true},
+        {86400 + 9 * 3600, "9:00", false},
+    };
+    for (const auto &c : cases) {
+        char out[6];
+        bool pm = !c.pm;
+        ui_format_12h(c.s, out, sizeof(out), &pm);
+        CHECK(std::strcmp(out, c.text) == 0);
+        CHECK(pm == c.pm);
+    }
+}
+
+TEST(ui_date_format, "UNIT-UI-006", "The face's date: DD.MM.YYYY or YYYY-MM-DD, local, across midnight") {
+    char d[11];
+    ui_set_timezone_offset_minutes(300);
+    ui_format_local_date(1796669999U, false, d, sizeof(d));
+    CHECK(std::strcmp(d, "07.12.2026") == 0);
+    ui_format_local_date(1796669999U, true, d, sizeof(d));
+    CHECK(std::strcmp(d, "2026-12-07") == 0);
+    ui_format_local_date(1796670000U, true, d, sizeof(d));
+    CHECK(std::strcmp(d, "2026-12-08") == 0);
+    ui_set_timezone_offset_minutes(330);
+    ui_format_local_date(1709164800U, true, d, sizeof(d));
+    CHECK(std::strcmp(d, "2024-02-29") == 0);
+    ui_set_timezone_offset_minutes(300);
+}
+
 TEST(ui_backlight_window, "UNIT-UI-004", "Backlight times parse as H:MM or HH:MM; the window wraps midnight") {
     CHECK(ui_parse_hhmm("7:30") == 450);
     CHECK(ui_parse_hhmm("07:30") == 450);

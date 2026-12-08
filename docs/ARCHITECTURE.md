@@ -1316,10 +1316,11 @@ the first page is Public (the splash hands off there). Manual shutdown renders `
 shared power-off path; e-paper retains the final frame.
 
 With `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8) a **clock face** covers the page after `clock.timeout`
-seconds without a press (`clock_timeout_s`, default 30, `0` = never; applied at boot on every role): local `HH:MM`
-in the 6x8 font magnified to the panel (`mc_display_text_scaled()`); above it, under the top row, an envelope with the
+seconds without a press (`clock_timeout_s`, default 15, 5..300 from the CLI, a `0` saved earlier = never; applied at boot on every role): local `HH:MM`
+in the 6x8 font magnified to the panel (`mc_display_text_scaled()`) — with `clock.format 12`, `H:MM`
+(`ui_format_12h()`) and `AM`/`PM` on the row above, flush with the digits' right; above it, under the top row, an envelope with the
 count of messages waiting for the app (companion, only while there are any; its row is kept), under it the uptime,
-and the date `DD.MM.YYYY` one row above the bottom in the 6x8 font at 3x. The top row has on the left a battery icon,
+and the date `DD.MM.YYYY` (or `YYYY-MM-DD`, `date.format`) one row above the bottom in the 6x8 font at 3x. The top row has on the left a battery icon,
 terminal to the right, its inside filled to the charge from the left (`face_battery_draw()`, 30x13, 25 px at
 100 %), followed by the percentage, and in the right corner an icon for each thing that is on: BLE (the rune
 between dots while a BLE client is connected), tracking, geofence (`ui_pages_set_geofence()`), navigation and the
@@ -1349,6 +1350,23 @@ its drive; on the M8 it is left by ejecting the drive, one RESET press, or unplu
 with E held (eject and replug come from `tools/bootloader_thinknode_m8/dfu-exit.patch`;
 Adafruit/OTAFIX 0.9.2 ignores an eject).
 
+On a watch with an encoder (`UI_CLOCK_SETTINGS`: `CONFIG_ZEPHCORE_UI_CLOCK_FACE` and `UI_HAS_WHEEL`, companion; the
+ThinkNode M8) a **CLOCK** page takes the Backlight page's place. It nests as the Public page does: ENTER goes from
+the page into its sections (`clk_level` 1: Backlight, Format), into a section's settings (level 2, `clk_sec`), and
+then steps the highlighted setting; the encoder walks the rows, the light key goes back up (onto the section it
+left). Format holds Time (`clock.format`, `clock_12h`: 24h <-> 12h, `mesh_clock_format_toggle()`) and Date
+(`date.format`, `date_iso`: dd.mm.YYYY <-> YYYY-mm-dd, `mesh_date_format_toggle()`, `ui_format_local_date()`). Backlight holds Brightness
+(`stepBacklightLevel()`: 10 ... 100 % -> Off -> 10, Off being `bl off`), Timeout (`stepBacklightWindow()`: the lit
+window 5, 10 ... 60, 120, 300 s, kept in `bl_window_ms` while the backlight is off) and Charge (`clock.charge`).
+The steps run on the mesh thread (`mesh_bl_timeout_toggle()`, `mesh_bl_window_step()`, `mesh_charge_light_step()`)
+and are saved; the page reads its values back from the display layer (`mc_display_get_backlight_pct()`,
+`mc_display_get_auto_off_window_ms()`, `mc_display_get_charge_light()`). The same settings are the companion's
+`help clock` CLI group: `clock.brightness` (10-100 %, the `bl.brightness` value), `clock.charge`, `clock.format`
+(`12|24`), `date.format` (`dd.mm.yyyy|yyyy-mm-dd`; the group lists no ranges in the app and remote help, which
+would not fit 158 bytes with them), and
+`clock.timeout` (the clock face delay, 5-300 s), while `bl [on|off]`, `bl.timeout`, `bl.start_time`/`bl.end_time`
+stay on every board with a controllable backlight and `bl.brightness` on every PWM one.
+
 The **Backlight** page and the `bl [on|off]` command are one switch
 (`setBacklightEnabled()` in `helpers/NodePrefs.h`): off moves `bl_timeout_ms` into
 `bl_window_ms` and stores `0`, on brings the window back (the board default when
@@ -1369,9 +1387,11 @@ checked against each clock push (`mc_display_backlight_clock()`, next to `ui_set
 so it switches up to one push late. With `CONFIG_ZEPHCORE_UI_CHARGE_BREATH` (ThinkNode M8, which has no charge LED),
 while on external power (`ui_external_power_present()`, polled next to the clock push, full charge included) a
 PWM backlight **breathes** with the display off (`mc_display_backlight_breathe()`): 0 -> `bl.brightness`
--> 0 along a squared smoothstep in 40 ms steps, 2.4 s each way, held 1 s at the top and 1 s dark at the bottom. The light key, with the display off, steps
-it to lit at `bl.brightness`, then dark, then breathing again (`mc_display_charge_light_next()`); every plug-in
-starts with the breath. Not while the backlight is switched off or outside
+-> 0 along a squared smoothstep in 40 ms steps, 2.4 s each way, held 1 s at the top and 1 s dark at the bottom. `clock.charge` (`charge_light` in prefs,
+`chg_light` in `prefs.json`, `mc_display_set_charge_light()`) picks breathing (`fade`, the default), lit at
+`bl.brightness` (`on`) or dark (`off`); the CLOCK page's Charge and the light key with the display off on external
+power (`mc_display_charge_light_active()`) step it on the mesh thread (`mesh_charge_light_step()`) and save it. Not
+while the backlight is switched off or outside
 the window; the display coming on takes it over (`breath_lock`), the auto-off hands it back, and
 `mc_display_off()` (power-off) ends it dark. In the remote help the backlight lines are `help ui.bl`, reached from the
 last line of `ui` on the server roles (their group list is full) and listed among the groups on the companion.

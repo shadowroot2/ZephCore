@@ -42,7 +42,19 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #endif
 
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
-#define CLI_CLOCK_FACE_HELP "get/set clock.timeout (s)\r\n"
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
+#define CLI_CLOCK_BRIGHTNESS_HELP "get/set clock.brightness (10-100 %)\r\n"
+#else
+#define CLI_CLOCK_BRIGHTNESS_HELP ""
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+#define CLI_CLOCK_CHARGE_HELP "get/set clock.charge [fade|on|off]\r\n"
+#else
+#define CLI_CLOCK_CHARGE_HELP ""
+#endif
+#define CLI_CLOCK_FACE_HELP CLI_CLOCK_BRIGHTNESS_HELP CLI_CLOCK_CHARGE_HELP \
+	"get/set clock.format [12|24]\r\nget/set date.format [dd.mm.yyyy|yyyy-mm-dd]\r\n" \
+	"get/set clock.timeout (5-300 s)\r\n"
 #else
 #define CLI_CLOCK_FACE_HELP ""
 #endif

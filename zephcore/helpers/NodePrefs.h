@@ -244,6 +244,17 @@ struct NodePrefs {
 	uint16_t bl_start_min;
 	uint16_t bl_end_min;
 
+	/* Charge light on a PWM backlight ("clock.charge",
+	 * CONFIG_ZEPHCORE_UI_CHARGE_BREATH): CHARGE_LIGHT_*. */
+	uint8_t charge_light;
+
+	/* The clock face's time on a 12-hour clock with AM/PM, else 24-hour
+	 * ("clock.format", CONFIG_ZEPHCORE_UI_CLOCK_FACE). */
+	uint8_t clock_12h;
+
+	/* The clock face's date as YYYY-MM-DD, else DD.MM.YYYY ("date.format"). */
+	uint8_t date_iso;
+
 	/* Hours from UTC, -12..+14 in quarter hours (float, as upstream), applied
 	 * only when formatting a clock for the local display. It must never reach
 	 * RTCClock or any timestamp that leaves this node. See tz_offset.h. */
@@ -391,6 +402,39 @@ static inline uint32_t setBacklightEnabled(NodePrefs& prefs, bool enabled)
 		prefs.bl_timeout_ms = backlightWindowMs(prefs);
 	}
 	return prefs.bl_timeout_ms;
+}
+
+#ifdef CONFIG_ZEPHCORE_UI_BACKLIGHT_DEFAULT_PCT
+#define BL_BRIGHTNESS_DEFAULT CONFIG_ZEPHCORE_UI_BACKLIGHT_DEFAULT_PCT
+#else
+#define BL_BRIGHTNESS_DEFAULT 100
+#endif
+
+#define CHARGE_LIGHT_FADE 0	/* breathing */
+#define CHARGE_LIGHT_ON   1	/* lit all the time */
+#define CHARGE_LIGHT_OFF  2	/* dark */
+#define CHARGE_LIGHT_MAX  CHARGE_LIGHT_OFF
+
+/* The clock settings' Timeout: the lit window steps 5, 10 ... 60, 120, 300 s
+ * and round, from the next step above the current one. Kept in bl_window_ms
+ * while the backlight is off. Returns the new window, ms. */
+static inline uint32_t stepBacklightWindow(NodePrefs& prefs)
+{
+	static const uint16_t steps_s[] = { 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 120, 300 };
+	uint32_t cur_s = backlightWindowMs(prefs) / 1000U;
+	uint32_t next_s = steps_s[0];
+
+	for (uint16_t s : steps_s) {
+		if (s > cur_s) {
+			next_s = s;
+			break;
+		}
+	}
+	prefs.bl_window_ms = next_s * 1000U;
+	if (prefs.bl_timeout_ms != 0) {
+		prefs.bl_timeout_ms = prefs.bl_window_ms;
+	}
+	return prefs.bl_window_ms;
 }
 
 /* The BACKLIGHT page on a PWM backlight: off -> 10 -> 20 ... 100 % -> off.
@@ -622,9 +666,12 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->bl_timeout_ms       = clampPref<uint32_t>(p->bl_timeout_ms, 0, 3600000);
 	p->bl_window_ms        = clampPref<uint32_t>(p->bl_window_ms, 0, 3600000);
 	p->clock_timeout_s     = clampPref<uint16_t>(p->clock_timeout_s, 0, 3600);
-	if (p->bl_brightness == 0 || p->bl_brightness > 100) p->bl_brightness = 100;
+	if (p->bl_brightness == 0 || p->bl_brightness > 100) p->bl_brightness = BL_BRIGHTNESS_DEFAULT;
 	p->bl_start_min        = clampPref<uint16_t>(p->bl_start_min, 0, 1439);
 	p->bl_end_min          = clampPref<uint16_t>(p->bl_end_min, 0, 1439);
+	if (p->charge_light > CHARGE_LIGHT_MAX) p->charge_light = CHARGE_LIGHT_FADE;
+	p->clock_12h           = saneBool<uint8_t>(p->clock_12h, 0);
+	p->date_iso            = saneBool<uint8_t>(p->date_iso, 0);
 	/* Defaults that are on, not off. */
 	p->rx_boost            = saneBool<uint8_t>(p->rx_boost, 1);
 	p->fem_rxgain          = saneBool<uint8_t>(p->fem_rxgain, 1);
@@ -798,10 +845,13 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->bl_timeout_ms = 10000;     // 10 s, the board's usual window
 	prefs->bl_window_ms = 10000;
 #endif
-	prefs->clock_timeout_s = 30;      // clock face after 30 s without a press
-	prefs->bl_brightness = 100;       // PWM backlight at full duty
+	prefs->clock_timeout_s = 15;      // clock face after 15 s without a press
+	prefs->bl_brightness = BL_BRIGHTNESS_DEFAULT; // PWM backlight, 50 % on a watch
 	prefs->bl_start_min = 0;          // backlight all day (start == end)
 	prefs->bl_end_min = 0;
+	prefs->charge_light = CHARGE_LIGHT_FADE; // breathe while charging
+	prefs->clock_12h = 0;             // 24-hour clock face
+	prefs->date_iso = 0;              // DD.MM.YYYY on the clock face
 	prefs->v_contact_enabled = 1;     // Default ON — v-contact loopback admin chat (companion)
 	prefs->v_battery_alert_mv = 0xFFFF; // Sentinel: derive from board auto-shutdown threshold
 	prefs->wifi_enabled = 1;          // as upstream: WiFi still stays off until an SSID is set

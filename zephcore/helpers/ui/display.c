@@ -262,9 +262,8 @@ void mc_display_backlight_blink(uint8_t times)
 
 #if CHARGE_BREATH
 /* Charge light: while requested and the display is off, the PWM backlight
- * breathes (squared ramp up to backlight_pct), stays lit or stays dark —
- * breath_mode, stepped by mc_display_charge_light_next(), back to the
- * breath when the request ends. Never while the backlight is switched off
+ * breathes, stays lit or stays dark — breath_mode, set by
+ * mc_display_set_charge_light(). Never while the backlight is switched off
  * or outside the day/night window. breath_lock orders these writes against
  * the display coming on. */
 #define BREATH_STEP_MS  40
@@ -275,8 +274,7 @@ static struct k_work_delayable breath_work;
 static K_MUTEX_DEFINE(breath_lock);
 static bool breath_requested;
 static uint8_t breath_phase;
-enum { BREATH_MODE_BREATHE, BREATH_MODE_LIT, BREATH_MODE_DARK, BREATH_MODE_COUNT };
-static uint8_t breath_mode;
+static uint8_t breath_mode = MC_CHARGE_LIGHT_FADE;
 
 static bool breath_may_run(void)
 {
@@ -295,8 +293,8 @@ static void breath_handler(struct k_work *work)
 		k_mutex_unlock(&breath_lock);
 		return;
 	}
-	if (breath_mode != BREATH_MODE_BREATHE) {
-		backlight_pwm_write(breath_mode == BREATH_MODE_LIT);
+	if (breath_mode != MC_CHARGE_LIGHT_FADE) {
+		backlight_pwm_write(breath_mode == MC_CHARGE_LIGHT_ON);
 		k_mutex_unlock(&breath_lock);
 		return;
 	}
@@ -325,13 +323,11 @@ static void breath_kick(void)
 	}
 }
 
-/* Ends the charge light with the backlight dark; request cleared, the next
- * one starts with the breath. */
+/* Ends the charge light with the backlight dark; request cleared. */
 static void breath_stop(void)
 {
 	k_mutex_lock(&breath_lock, K_FOREVER);
 	breath_requested = false;
-	breath_mode = BREATH_MODE_BREATHE;
 	k_work_cancel_delayable(&breath_work);
 	if (!backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
 		(void)pwm_set_pulse_dt(&backlight_pwm, 0);
@@ -359,18 +355,37 @@ void mc_display_backlight_breathe(bool on)
 #endif
 }
 
-bool mc_display_charge_light_next(void)
+void mc_display_set_charge_light(uint8_t mode)
 {
 #if CHARGE_BREATH
-	if (!disp_initialized || !breath_requested) {
-		return false;
+	if (mode > MC_CHARGE_LIGHT_OFF) {
+		mode = MC_CHARGE_LIGHT_FADE;
 	}
 	k_mutex_lock(&breath_lock, K_FOREVER);
-	breath_mode = (uint8_t)((breath_mode + 1U) % BREATH_MODE_COUNT);
+	breath_mode = mode;
 	breath_phase = 0;
-	k_work_reschedule(&breath_work, K_NO_WAIT);
+	if (disp_initialized && breath_requested) {
+		k_work_reschedule(&breath_work, K_NO_WAIT);
+	}
 	k_mutex_unlock(&breath_lock);
-	return true;
+#else
+	ARG_UNUSED(mode);
+#endif
+}
+
+uint8_t mc_display_get_charge_light(void)
+{
+#if CHARGE_BREATH
+	return breath_mode;
+#else
+	return MC_CHARGE_LIGHT_FADE;
+#endif
+}
+
+bool mc_display_charge_light_active(void)
+{
+#if CHARGE_BREATH
+	return disp_initialized && breath_requested;
 #else
 	return false;
 #endif
@@ -1363,10 +1378,27 @@ void mc_display_finalize(void)
 static uint32_t auto_off_ms_override;
 static bool auto_off_override_set;	/* 0 is a real value: never light */
 
+/* The lit window "bl on" brings back: the last non-zero auto-off, or what
+ * mc_display_set_auto_off_window_ms() says while the backlight is off. */
+static uint32_t auto_off_window_ms;
+
+void mc_display_set_auto_off_window_ms(uint32_t ms)
+{
+	auto_off_window_ms = ms;
+}
+
+uint32_t mc_display_get_auto_off_window_ms(void)
+{
+	return auto_off_window_ms != 0 ? auto_off_window_ms : mc_display_get_auto_off_ms();
+}
+
 void mc_display_set_auto_off_ms(uint32_t ms)
 {
 	auto_off_ms_override = ms;
 	auto_off_override_set = true;
+	if (ms != 0) {
+		auto_off_window_ms = ms;
+	}
 	if (ms == 0) {
 		/* The backlight never lights again. */
 		k_work_cancel_delayable(&backlight_blink_work);

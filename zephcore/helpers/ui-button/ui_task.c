@@ -383,6 +383,69 @@ static void feed_back(void)
 }
 #endif
 
+#if UI_CLOCK_SETTINGS
+/* The CLOCK page, ENTER one level down: into the sections, into the
+ * highlighted one, then the highlighted setting's next value (on the mesh
+ * thread, which owns and saves the prefs). */
+static void clock_settings_enter(void)
+{
+	struct ui_state *s = get_state();
+
+	if (s->clk_level == 0) {
+		s->clk_level = 1;
+		s->clk_sel = 0;
+	} else if (s->clk_level == 1) {
+		s->clk_level = 2;
+		s->clk_sec = s->clk_sel;
+		s->clk_sel = 0;
+	} else if (s->clk_sec == UI_CLK_SEC_FORMAT) {
+		if (s->clk_sel == UI_CLK_TIME_FORMAT) {
+			mesh_clock_format_toggle();
+		} else {
+			mesh_date_format_toggle();
+		}
+	} else {
+		switch (s->clk_sel) {
+		case UI_CLK_BRIGHTNESS:
+			mesh_bl_timeout_toggle();
+			break;
+		case UI_CLK_TIMEOUT:
+			mesh_bl_window_step();
+			break;
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+		case UI_CLK_CHARGE:
+			mesh_charge_light_step();
+			break;
+#endif
+		default:
+			break;
+		}
+	}
+	ui_request_render_now();
+}
+
+/* The light key one level up, back onto the section it came from. */
+static void clock_settings_back(void)
+{
+	struct ui_state *s = get_state();
+
+	s->clk_level--;
+	s->clk_sel = s->clk_level == 1 ? s->clk_sec : 0;
+	ui_request_render_now();
+}
+
+/* The encoder on an entered level: the rows, round and round. */
+static void clock_settings_step(int dir)
+{
+	struct ui_state *s = get_state();
+	int n = s->clk_level != 2 ? UI_CLK_SECTIONS :
+		s->clk_sec == UI_CLK_SEC_BACKLIGHT ? UI_CLK_BL_ITEMS : UI_CLK_FORMAT_ITEMS;
+
+	s->clk_sel = (uint8_t)((s->clk_sel + n + dir) % n);
+	ui_request_render_now();
+}
+#endif
+
 #endif /* !ZEPHCORE_UI_SERVER */
 #ifndef ZEPHCORE_UI_SERVER
 /* The first screen's SOS launch: 1 short + 1 long — the short arms a
@@ -629,6 +692,22 @@ static bool clock_face_leave(void)
 	s->clock_face = false;
 	clock_face_arm();
 	return was_up;
+}
+
+void ui_set_clock_12h(bool on)
+{
+	get_state()->clock_12h = on;
+	if (ui_initialized) {
+		schedule_render();
+	}
+}
+
+void ui_set_date_iso(bool on)
+{
+	get_state()->date_iso = on;
+	if (ui_initialized) {
+		schedule_render();
+	}
 }
 
 void ui_set_clock_face_timeout_s(uint16_t seconds)
@@ -998,6 +1077,12 @@ static void action_page_enter(void)
 	case UI_PAGE_BACKLIGHT:
 		/* Toggle the backlight window on/off */
 		action_backlight_toggle();
+		break;
+#endif
+
+#if UI_CLOCK_SETTINGS
+	case UI_PAGE_CLOCK:
+		clock_settings_enter();
 		break;
 #endif
 
@@ -1396,6 +1481,12 @@ static void ui_wheel(int dir)
 	mc_display_reset_auto_off();
 
 #ifndef ZEPHCORE_UI_SERVER
+#if UI_CLOCK_SETTINGS
+	if (ui_pages_current() == UI_PAGE_CLOCK && get_state()->clk_level > 0) {
+		clock_settings_step(-dir);
+		return;
+	}
+#endif
 	if (ui_pages_current() == UI_PAGE_PUBLIC && get_state()->feed_focus) {
 		struct ui_state *s = get_state();
 
@@ -1482,9 +1573,9 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* The light key (KEY_L): a press lights the display and its backlight
 	 * for the auto-off interval and does nothing else; the clock face
-	 * stays up. On an encoder board's entered feed it steps back; charging
-	 * with the display off, it steps the charge light. Held on external
-	 * power it enters DFU (light_hold_handler). */
+	 * stays up. On an encoder board's entered feed or CLOCK page it steps
+	 * back; charging with the display off, it steps the charge light
+	 * setting. Held on external power it enters DFU (light_hold_handler). */
 	if (code == INPUT_KEY_L) {
 #ifdef CONFIG_ZEPHCORE_CLI_DFU
 		if (evt->value) {
@@ -1493,9 +1584,21 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 			k_work_cancel_delayable(&light_hold_work);
 		}
 #endif
-#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
-		/* Charging, display off: it steps the charge light instead. */
-		if (evt->value && !mc_display_is_on() && mc_display_charge_light_next()) {
+#if defined(CONFIG_ZEPHCORE_UI_CHARGE_BREATH) && !defined(ZEPHCORE_UI_SERVER)
+		/* Charging, display off: it steps the charge light setting. */
+		if (evt->value && !mc_display_is_on() && mc_display_charge_light_active()) {
+			mesh_charge_light_step();
+			return;
+		}
+#endif
+#if UI_CLOCK_SETTINGS
+		/* On the entered CLOCK page it is the way back. */
+		if (evt->value && mc_display_is_on() &&
+		    ui_pages_current() == UI_PAGE_CLOCK && get_state()->clk_level > 0 &&
+		    !get_state()->clock_face) {
+			mc_display_reset_auto_off();
+			clock_face_arm();
+			clock_settings_back();
 			return;
 		}
 #endif

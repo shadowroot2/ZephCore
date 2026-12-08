@@ -158,6 +158,10 @@ void ui_set_clock(uint32_t epoch);
  * ("clock.timeout"); 0 = never. Takes a face that is up down.
  */
 void ui_set_clock_face_timeout_s(uint16_t seconds);
+/** The clock face on a 12-hour clock with AM/PM ("clock.format 12"). */
+void ui_set_clock_12h(bool on);
+/** The clock face's date as YYYY-MM-DD, else DD.MM.YYYY ("date.format"). */
+void ui_set_date_iso(bool on);
 #endif
 
 /**

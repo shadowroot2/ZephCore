@@ -177,9 +177,14 @@ void mc_display_backlight_clock(uint32_t utc_epoch);
  * backlight is switched off or outside the window); false ends it and
  * resets its mode. Polled by the caller; no-op without the option. */
 void mc_display_backlight_breathe(bool on);
-/* The charge light's next mode: breathing -> lit -> dark -> breathing.
- * False (nothing done) while no charge light is requested. */
-bool mc_display_charge_light_next(void);
+/* The charge light's mode (prefs.charge_light, "clock.charge"). */
+#define MC_CHARGE_LIGHT_FADE 0	/* breathing */
+#define MC_CHARGE_LIGHT_ON   1	/* lit */
+#define MC_CHARGE_LIGHT_OFF  2	/* dark */
+void mc_display_set_charge_light(uint8_t mode);
+uint8_t mc_display_get_charge_light(void);
+/* A charge light is requested (on external power, the option built). */
+bool mc_display_charge_light_active(void);
 
 /**
  * Rotate the panel 180 degrees, for cases that mount the screen upside down
@@ -370,6 +375,14 @@ uint32_t mc_display_get_auto_off_ms(void);
  * so the Kconfig-driven timer and the UI timer stay in sync.
  */
 void mc_display_set_auto_off_ms(uint32_t ms);
+
+/**
+ * The lit window "bl on" brings back, for a settings page: the last non-zero
+ * auto-off; while the backlight is off, the caller sets it from its prefs
+ * (bl_window_ms).
+ */
+void mc_display_set_auto_off_window_ms(uint32_t ms);
+uint32_t mc_display_get_auto_off_window_ms(void);
 
 /**
  * Pin the display (and its backlight) on while held: the auto-off timer

@@ -5277,12 +5277,16 @@ int main(void)
 	}
 	/* 0 is a real policy: the backlight never lights. */
 	mc_display_set_auto_off_ms(companion_mesh.prefs.bl_timeout_ms);
+	mc_display_set_auto_off_window_ms(backlightWindowMs(companion_mesh.prefs));
 	mc_display_set_backlight_pct(companion_mesh.prefs.bl_brightness);
 	mc_display_set_backlight_window(companion_mesh.prefs.bl_start_min,
 					companion_mesh.prefs.bl_end_min);
+	mc_display_set_charge_light(companion_mesh.prefs.charge_light);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	ui_set_clock_face_timeout_s(companion_mesh.prefs.clock_timeout_s);
+	ui_set_clock_12h(companion_mesh.prefs.clock_12h != 0);
+	ui_set_date_iso(companion_mesh.prefs.date_iso != 0);
 #endif
 
 	ui_set_node_name(companion_mesh.prefs.node_name);

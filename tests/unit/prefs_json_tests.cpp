@@ -384,9 +384,9 @@ TEST(pjson_quick_reply, "UNIT-PJSON-015",
     CHECK(q.quick_reply[2][sizeof(q.quick_reply[2]) - 1] == '\0');
 }
 
-TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to 30 s, survives prefs.json, is capped at 3600") {
+TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to 15 s, survives prefs.json, is capped at 3600") {
 	NodePrefs p = defaults();
-	CHECK(p.clock_timeout_s == 30);
+	CHECK(p.clock_timeout_s == 15);
 
 	p.clock_timeout_s = 0;
 	MemStream companion, server;
@@ -400,7 +400,7 @@ TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to 30 s, sur
 	MemStream missing("{zc:{}}");
 	NodePrefs m = defaults();
 	CHECK(companionPrefsFromJson(m, missing));
-	CHECK(m.clock_timeout_s == 30);
+	CHECK(m.clock_timeout_s == 15);
 
 	MemStream big("{zc:{clock_to:9999}}");
 	NodePrefs b = defaults();
@@ -445,4 +445,81 @@ TEST(pjson_backlight_step, "UNIT-PJSON-020", "The PWM BACKLIGHT page steps off, 
 	CHECK(stepBacklightLevel(p) == 5000 && p.bl_brightness == 50);
 	p.bl_brightness = 1;
 	CHECK(stepBacklightLevel(p) == 5000 && p.bl_brightness == 10);
+}
+
+TEST(pjson_backlight_window_step, "UNIT-PJSON-021", "The CLOCK page's Timeout steps 5 ... 60, 120, 300 s and round") {
+	NodePrefs p = defaults();
+	p.bl_timeout_ms = 5000;
+
+	static const uint32_t expect[] = { 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 120, 300, 5 };
+	for (uint32_t s : expect) {
+		CHECK(stepBacklightWindow(p) == s * 1000U);
+		CHECK(p.bl_timeout_ms == s * 1000U && p.bl_window_ms == s * 1000U);
+	}
+	// Off: only the kept window moves, the backlight stays off.
+	setBacklightEnabled(p, false);
+	CHECK(stepBacklightWindow(p) == 10000U && p.bl_timeout_ms == 0 && p.bl_window_ms == 10000U);
+	CHECK(setBacklightEnabled(p, true) == 10000U);
+	// A window between steps goes to the next step above it.
+	p.bl_timeout_ms = 70000;
+	CHECK(stepBacklightWindow(p) == 120000U);
+	p.bl_timeout_ms = 3600000;
+	CHECK(stepBacklightWindow(p) == 5000U);
+}
+
+TEST(pjson_charge_light, "UNIT-PJSON-022", "clock.charge: default fade, prefs.json, out of range back to fade") {
+	NodePrefs p = defaults();
+	CHECK(p.charge_light == CHARGE_LIGHT_FADE);
+
+	p.charge_light = CHARGE_LIGHT_OFF;
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.charge_light == CHARGE_LIGHT_OFF && repeater.charge_light == CHARGE_LIGHT_OFF);
+
+	MemStream bad("{zc:{chg_light:7}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.charge_light == CHARGE_LIGHT_FADE);
+}
+
+TEST(pjson_clock_format, "UNIT-PJSON-023", "clock.format: default 24-hour, prefs.json, a bad byte back to 24") {
+	NodePrefs p = defaults();
+	CHECK(p.clock_12h == 0);
+
+	p.clock_12h = 1;
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.clock_12h == 1 && repeater.clock_12h == 1);
+
+	MemStream bad("{zc:{clock_12h:5}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.clock_12h == 0);
+}
+
+TEST(pjson_date_format, "UNIT-PJSON-024", "date.format: default DD.MM.YYYY, prefs.json, a bad byte back to it") {
+	NodePrefs p = defaults();
+	CHECK(p.date_iso == 0);
+
+	p.date_iso = 1;
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.date_iso == 1 && repeater.date_iso == 1);
+
+	MemStream bad("{zc:{date_iso:3}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.date_iso == 0);
 }

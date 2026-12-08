@@ -1698,6 +1698,15 @@ config ZEPHCORE_UI_CLOCK_FACE
 	  lights it; the next one, while lit, takes the face down.
 	  Meant for watch-style boards.
 
+config ZEPHCORE_UI_BACKLIGHT_DEFAULT_PCT
+	int "Default PWM backlight brightness (%)"
+	range 1 100
+	default 50 if ZEPHCORE_UI_CLOCK_FACE
+	default 100
+	help
+	  bl.brightness (clock.brightness on a watch) on a node with no saved
+	  value. A watch is close to the eye: half duty.
+
 config ZEPHCORE_UI_CHARGE_BREATH
 	bool "PWM backlight charge light"
 	depends on ZEPHCORE_UI_DISPLAY && $(dt_nodelabel_enabled,disp_backlight_pwm)

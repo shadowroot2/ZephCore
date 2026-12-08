@@ -1113,11 +1113,15 @@ int server_main(const ServerRole &role)
 	data_store.loadPrefs(*role.prefs);
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 	mc_display_set_auto_off_ms(role.prefs->bl_timeout_ms);
+	mc_display_set_auto_off_window_ms(backlightWindowMs(*role.prefs));
 	mc_display_set_backlight_pct(role.prefs->bl_brightness);
 	mc_display_set_backlight_window(role.prefs->bl_start_min, role.prefs->bl_end_min);
+	mc_display_set_charge_light(role.prefs->charge_light);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	ui_set_clock_face_timeout_s(role.prefs->clock_timeout_s);
+	ui_set_clock_12h(role.prefs->clock_12h != 0);
+	ui_set_date_iso(role.prefs->date_iso != 0);
 #endif
 	ui_set_timezone_offset_minutes(tz_offset_minutes(role.prefs->tz_offset));
 	lora_radio.setPrefs(role.prefs);
