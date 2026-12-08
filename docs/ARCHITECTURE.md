@@ -1316,7 +1316,7 @@ the first page is Public (the splash hands off there). Manual shutdown renders `
 shared power-off path; e-paper retains the final frame.
 
 With `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8) a **clock face** covers the page after `clock.timeout`
-seconds without a press (`clock_timeout_s`, default 15, 5..300 from the CLI, a `0` saved earlier = never; applied at boot on every role): local `HH:MM`
+seconds without a press (`clock_timeout_s`, default 10, 5..300 from the CLI, a `0` saved earlier = never; applied at boot on every role): local `HH:MM`
 in the 6x8 font magnified to the panel (`mc_display_text_scaled()`) — with `clock.format 12`, `H:MM`
 (`ui_format_12h()`) and `AM`/`PM` on the row above, flush with the digits' right; above it, under the top row, an envelope with the
 count of messages waiting for the app (companion, only while there are any; its row is kept), under it the uptime,
@@ -1352,12 +1352,13 @@ Adafruit/OTAFIX 0.9.2 ignores an eject).
 
 On a watch with an encoder (`UI_CLOCK_SETTINGS`: `CONFIG_ZEPHCORE_UI_CLOCK_FACE` and `UI_HAS_WHEEL`, companion; the
 ThinkNode M8) a **CLOCK** page takes the Backlight page's place. It nests as the Public page does: ENTER goes from
-the page into its sections (`clk_level` 1: Backlight, Format), into a section's settings (level 2, `clk_sec`), and
-then steps the highlighted setting; the encoder walks the rows, the light key goes back up (onto the section it
-left). Format holds Time (`clock.format`, `clock_12h`: 24h <-> 12h, `mesh_clock_format_toggle()`) and Date
+the page into its sections (`clk_level` 1: Watchface, Backlight, Format), into a section's settings (level 2, `clk_sec`),
+and then steps the highlighted setting; the encoder walks the rows, the light key goes back up (onto the section it
+left). Watchface holds Timeout, the clock face delay (`clock.timeout`, `stepClockFaceTimeout()`: 5, 10, 15, 20, 30,
+45, 60, 120, 300 s, `mesh_clock_face_timeout_step()`). Format holds Time (`clock.format`, `clock_12h`: 24h <-> 12h, `mesh_clock_format_toggle()`) and Date
 (`date.format`, `date_iso`: dd.mm.YYYY <-> YYYY-mm-dd, `mesh_date_format_toggle()`, `ui_format_local_date()`). Backlight holds Brightness
-(`stepBacklightLevel()`: 10 ... 100 % -> Off -> 10, Off being `bl off`), Timeout (`stepBacklightWindow()`: the lit
-window 5, 10 ... 60, 120, 300 s, kept in `bl_window_ms` while the backlight is off) and Charge (`clock.charge`).
+(`stepBacklightLevel()`: 10 ... 100 % -> Off -> 10, Off being `bl off`), Timeout (`bl.timeout`, `stepBacklightWindow()`:
+the lit window 3, 5, 10, 15, 20, 30, 60 s, kept in `bl_window_ms` while the backlight is off) and Charge (`clock.charge`).
 The steps run on the mesh thread (`mesh_bl_timeout_toggle()`, `mesh_bl_window_step()`, `mesh_charge_light_step()`)
 and are saved; the page reads its values back from the display layer (`mc_display_get_backlight_pct()`,
 `mc_display_get_auto_off_window_ms()`, `mc_display_get_charge_light()`). The same settings are the companion's

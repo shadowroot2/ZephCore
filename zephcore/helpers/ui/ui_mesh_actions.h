@@ -99,6 +99,8 @@ void mesh_charge_light_step(void);
 void mesh_clock_format_toggle(void);
 /* The clock face's DD.MM.YYYY <-> YYYY-MM-DD, saved. */
 void mesh_date_format_toggle(void);
+/* The clock face delay's next step (stepClockFaceTimeout), saved. */
+void mesh_clock_face_timeout_step(void);
 /* Mounting orientation. Both are applied live by the caller (panel remap /
  * axis swap are immediate and cheap); these only persist the choice. */
 void mesh_save_display_rotate(bool rotated);

@@ -1955,7 +1955,8 @@ static const char *clock_bl_value(int item, char *buf, size_t len)
 
 static void render_clock_settings(void)
 {
-	static const char *const sections[UI_CLK_SECTIONS] = { "Backlight", "Format" };
+	static const char *const sections[UI_CLK_SECTIONS] = { "Watchface", "Backlight", "Format" };
+	static const char *const face_items[UI_CLK_FACE_ITEMS] = { "Timeout" };
 	static const char *const bl_items[UI_CLK_BL_ITEMS] = {
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		"Brightness",
@@ -1971,16 +1972,26 @@ static void render_clock_settings(void)
 	char buf[12];
 	int y = CONTENT_Y;
 	bool in_items = state.clk_level == 2;
+	bool face = state.clk_sec == UI_CLK_SEC_WATCHFACE;
 	bool bl = state.clk_sec == UI_CLK_SEC_BACKLIGHT;
-	int n = !in_items ? UI_CLK_SECTIONS : bl ? UI_CLK_BL_ITEMS : UI_CLK_FORMAT_ITEMS;
+	int n = !in_items ? UI_CLK_SECTIONS : face ? UI_CLK_FACE_ITEMS :
+		bl ? UI_CLK_BL_ITEMS : UI_CLK_FORMAT_ITEMS;
 
 	for (int i = 0; i < n; i++) {
 		if (in_items) {
-			const char *v = bl ? clock_bl_value(i, buf, sizeof(buf)) :
-					i == UI_CLK_TIME_FORMAT ? (state.clock_12h ? "12h" : "24h") :
-					(state.date_iso ? "YYYY-mm-dd" : "dd.mm.YYYY");
+			const char *v;
 
-			mc_display_text(0, y, bl ? bl_items[i] : format_items[i], false);
+			if (face) {
+				snprintf(buf, sizeof(buf), "%us", state.clock_face_timeout_s);
+				v = buf;
+			} else if (bl) {
+				v = clock_bl_value(i, buf, sizeof(buf));
+			} else {
+				v = i == UI_CLK_TIME_FORMAT ? (state.clock_12h ? "12h" : "24h") :
+				    (state.date_iso ? "YYYY-mm-dd" : "dd.mm.YYYY");
+			}
+			mc_display_text(0, y, face ? face_items[i] : bl ? bl_items[i] : format_items[i],
+					false);
 			mc_display_text(DISP_W - (int)strlen(v) * FONT_W, y, v, false);
 		} else {
 			mc_display_text(0, y, sections[i], false);

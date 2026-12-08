@@ -415,12 +415,13 @@ static inline uint32_t setBacklightEnabled(NodePrefs& prefs, bool enabled)
 #define CHARGE_LIGHT_OFF  2	/* dark */
 #define CHARGE_LIGHT_MAX  CHARGE_LIGHT_OFF
 
-/* The clock settings' Timeout: the lit window steps 5, 10 ... 60, 120, 300 s
- * and round, from the next step above the current one. Kept in bl_window_ms
- * while the backlight is off. Returns the new window, ms. */
+/* The clock settings' Backlight -> Timeout: the lit window steps 3, 5, 10,
+ * 15, 20, 30, 60 s and round, from the next step above the current one.
+ * Kept in bl_window_ms while the backlight is off. Returns the new window,
+ * ms. */
 static inline uint32_t stepBacklightWindow(NodePrefs& prefs)
 {
-	static const uint16_t steps_s[] = { 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 120, 300 };
+	static const uint16_t steps_s[] = { 3, 5, 10, 15, 20, 30, 60 };
 	uint32_t cur_s = backlightWindowMs(prefs) / 1000U;
 	uint32_t next_s = steps_s[0];
 
@@ -435,6 +436,24 @@ static inline uint32_t stepBacklightWindow(NodePrefs& prefs)
 		prefs.bl_timeout_ms = prefs.bl_window_ms;
 	}
 	return prefs.bl_window_ms;
+}
+
+/* The CLOCK page's Watchface -> Timeout: the clock face delay steps 5, 10,
+ * 15, 20, 30, 45, 60, 120, 300 s and round, from the next step above the
+ * current one (0, never, goes to 5). Returns the new delay, s. */
+static inline uint16_t stepClockFaceTimeout(NodePrefs& prefs)
+{
+	static const uint16_t steps_s[] = { 5, 10, 15, 20, 30, 45, 60, 120, 300 };
+	uint16_t next_s = steps_s[0];
+
+	for (uint16_t s : steps_s) {
+		if (s > prefs.clock_timeout_s) {
+			next_s = s;
+			break;
+		}
+	}
+	prefs.clock_timeout_s = next_s;
+	return next_s;
 }
 
 /* The BACKLIGHT page on a PWM backlight: off -> 10 -> 20 ... 100 % -> off.
@@ -845,7 +864,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->bl_timeout_ms = 10000;     // 10 s, the board's usual window
 	prefs->bl_window_ms = 10000;
 #endif
-	prefs->clock_timeout_s = 15;      // clock face after 15 s without a press
+	prefs->clock_timeout_s = 10;      // clock face after 10 s without a press
 	prefs->bl_brightness = BL_BRIGHTNESS_DEFAULT; // PWM backlight, 50 % on a watch
 	prefs->bl_start_min = 0;          // backlight all day (start == end)
 	prefs->bl_end_min = 0;

@@ -384,9 +384,9 @@ TEST(pjson_quick_reply, "UNIT-PJSON-015",
     CHECK(q.quick_reply[2][sizeof(q.quick_reply[2]) - 1] == '\0');
 }
 
-TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to 15 s, survives prefs.json, is capped at 3600") {
+TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to 10 s, survives prefs.json, is capped at 3600") {
 	NodePrefs p = defaults();
-	CHECK(p.clock_timeout_s == 15);
+	CHECK(p.clock_timeout_s == 10);
 
 	p.clock_timeout_s = 0;
 	MemStream companion, server;
@@ -400,7 +400,7 @@ TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to 15 s, sur
 	MemStream missing("{zc:{}}");
 	NodePrefs m = defaults();
 	CHECK(companionPrefsFromJson(m, missing));
-	CHECK(m.clock_timeout_s == 15);
+	CHECK(m.clock_timeout_s == 10);
 
 	MemStream big("{zc:{clock_to:9999}}");
 	NodePrefs b = defaults();
@@ -447,24 +447,40 @@ TEST(pjson_backlight_step, "UNIT-PJSON-020", "The PWM BACKLIGHT page steps off, 
 	CHECK(stepBacklightLevel(p) == 5000 && p.bl_brightness == 10);
 }
 
-TEST(pjson_backlight_window_step, "UNIT-PJSON-021", "The CLOCK page's Timeout steps 5 ... 60, 120, 300 s and round") {
+TEST(pjson_backlight_window_step, "UNIT-PJSON-021", "Backlight Timeout steps 3, 5, 10, 15, 20, 30, 60 s and round") {
 	NodePrefs p = defaults();
-	p.bl_timeout_ms = 5000;
+	p.bl_timeout_ms = 3000;
 
-	static const uint32_t expect[] = { 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 120, 300, 5 };
+	static const uint32_t expect[] = { 5, 10, 15, 20, 30, 60, 3 };
 	for (uint32_t s : expect) {
 		CHECK(stepBacklightWindow(p) == s * 1000U);
 		CHECK(p.bl_timeout_ms == s * 1000U && p.bl_window_ms == s * 1000U);
 	}
 	// Off: only the kept window moves, the backlight stays off.
 	setBacklightEnabled(p, false);
-	CHECK(stepBacklightWindow(p) == 10000U && p.bl_timeout_ms == 0 && p.bl_window_ms == 10000U);
-	CHECK(setBacklightEnabled(p, true) == 10000U);
+	CHECK(stepBacklightWindow(p) == 5000U && p.bl_timeout_ms == 0 && p.bl_window_ms == 5000U);
+	CHECK(setBacklightEnabled(p, true) == 5000U);
 	// A window between steps goes to the next step above it.
-	p.bl_timeout_ms = 70000;
-	CHECK(stepBacklightWindow(p) == 120000U);
-	p.bl_timeout_ms = 3600000;
-	CHECK(stepBacklightWindow(p) == 5000U);
+	p.bl_timeout_ms = 25000;
+	CHECK(stepBacklightWindow(p) == 30000U);
+	p.bl_timeout_ms = 120000;
+	CHECK(stepBacklightWindow(p) == 3000U);
+}
+
+TEST(pjson_clock_face_step, "UNIT-PJSON-025", "Watchface Timeout steps 5, 10, 15, 20, 30, 45, 60, 120, 300 s and round") {
+	NodePrefs p = defaults();
+	p.clock_timeout_s = 5;
+
+	static const uint16_t expect[] = { 10, 15, 20, 30, 45, 60, 120, 300, 5 };
+	for (uint16_t s : expect) {
+		CHECK(stepClockFaceTimeout(p) == s && p.clock_timeout_s == s);
+	}
+	p.clock_timeout_s = 0;		// never, saved before 5..300
+	CHECK(stepClockFaceTimeout(p) == 5);
+	p.clock_timeout_s = 25;		// between steps
+	CHECK(stepClockFaceTimeout(p) == 30);
+	p.clock_timeout_s = 3600;
+	CHECK(stepClockFaceTimeout(p) == 5);
 }
 
 TEST(pjson_charge_light, "UNIT-PJSON-022", "clock.charge: default fade, prefs.json, out of range back to fade") {

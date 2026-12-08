@@ -75,9 +75,14 @@ enum ui_page {
 #define UI_CLOCK_SETTINGS 0
 #endif
 enum ui_clk_section {
+	UI_CLK_SEC_WATCHFACE,
 	UI_CLK_SEC_BACKLIGHT,
 	UI_CLK_SEC_FORMAT,
 	UI_CLK_SECTIONS
+};
+enum ui_clk_face_item {
+	UI_CLK_FACE_TIMEOUT,	/* the clock face delay (stepClockFaceTimeout) */
+	UI_CLK_FACE_ITEMS
 };
 enum ui_clk_bl_item {
 	UI_CLK_BRIGHTNESS,	/* off -> 10 ... 100 % -> off (stepBacklightLevel) */
@@ -210,6 +215,7 @@ struct ui_state {
 	 * on a 12-hour clock when clock_12h. */
 	bool     clock_face;
 	bool     clock_12h;
+	uint16_t clock_face_timeout_s;	/* "clock.timeout", for the CLOCK page */
 	bool     date_iso;		/* the face's date as YYYY-MM-DD */
 	/* The CLOCK page: 0 the page, 1 its sections, 2 the settings of
 	 * section clk_sec; clk_sel the highlighted row on that level. */

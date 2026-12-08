@@ -86,6 +86,7 @@ extern "C" void companion_quick_reply_send_from_ui(int slot, const char *chat_na
 #define UI_ACTION_CHARGE_STEP       BIT(27)
 #define UI_ACTION_CLOCK_FORMAT      BIT(28)
 #define UI_ACTION_DATE_FORMAT       BIT(29)
+#define UI_ACTION_FACE_TIMEOUT_STEP BIT(30)
 
 /* Module-local pointers, set by init */
 static CompanionMesh *s_mesh;
@@ -320,12 +321,19 @@ extern "C" void mesh_date_format_toggle(void)
 	atomic_or(&pending_ui_actions, UI_ACTION_DATE_FORMAT);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+
+extern "C" void mesh_clock_face_timeout_step(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_FACE_TIMEOUT_STEP);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
 #else
 extern "C" void mesh_bl_timeout_toggle(void) {}
 extern "C" void mesh_bl_window_step(void) {}
 extern "C" void mesh_charge_light_step(void) {}
 extern "C" void mesh_clock_format_toggle(void) {}
 extern "C" void mesh_date_format_toggle(void) {}
+extern "C" void mesh_clock_face_timeout_step(void) {}
 #endif
 
 extern "C" void mesh_save_display_rotate(bool rotated)
@@ -625,6 +633,13 @@ extern "C" void mesh_handle_ui_actions(void)
 		ui_set_date_iso(s_mesh->prefs.date_iso != 0);
 		ui_request_render();
 		LOG_INF("date_iso=%u (button)", (unsigned)s_mesh->prefs.date_iso);
+		need_save = true;
+	}
+
+	if (actions & UI_ACTION_FACE_TIMEOUT_STEP) {
+		ui_set_clock_face_timeout_s(stepClockFaceTimeout(s_mesh->prefs));
+		ui_request_render();
+		LOG_INF("clock_timeout=%u s (button)", (unsigned)s_mesh->prefs.clock_timeout_s);
 		need_save = true;
 	}
 #endif

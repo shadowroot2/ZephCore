@@ -398,6 +398,8 @@ static void clock_settings_enter(void)
 		s->clk_level = 2;
 		s->clk_sec = s->clk_sel;
 		s->clk_sel = 0;
+	} else if (s->clk_sec == UI_CLK_SEC_WATCHFACE) {
+		mesh_clock_face_timeout_step();
 	} else if (s->clk_sec == UI_CLK_SEC_FORMAT) {
 		if (s->clk_sel == UI_CLK_TIME_FORMAT) {
 			mesh_clock_format_toggle();
@@ -439,6 +441,7 @@ static void clock_settings_step(int dir)
 {
 	struct ui_state *s = get_state();
 	int n = s->clk_level != 2 ? UI_CLK_SECTIONS :
+		s->clk_sec == UI_CLK_SEC_WATCHFACE ? UI_CLK_FACE_ITEMS :
 		s->clk_sec == UI_CLK_SEC_BACKLIGHT ? UI_CLK_BL_ITEMS : UI_CLK_FORMAT_ITEMS;
 
 	s->clk_sel = (uint8_t)((s->clk_sel + n + dir) % n);
@@ -712,6 +715,7 @@ void ui_set_date_iso(bool on)
 
 void ui_set_clock_face_timeout_s(uint16_t seconds)
 {
+	get_state()->clock_face_timeout_s = seconds;
 	clock_face_timeout_ms = (uint32_t)seconds * 1000U;
 	if (ui_initialized && clock_face_leave()) {
 		schedule_render();

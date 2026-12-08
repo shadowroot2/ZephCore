@@ -149,7 +149,7 @@ divider, as in MeshCore. The Pico W cannot tell USB from battery, so auto-shutdo
 ## Elecrow ThinkNode M8 (source-only)
 
 New board `thinknode_m8`: the nRF52840 + SX1262 watch with a 1.54" e-paper, AG3352Q GNSS, PCF8563 RTC,
-buzzer and QSPI flash. After `clock.timeout` seconds without a press (default 15) the screen shows
+buzzer and QSPI flash. After `clock.timeout` seconds without a press (default 10) the screen shows
 a clock face: the time (HH:MM) in large digits, the date (07.12.2026) and the battery charge, redrawn every
 minute even after the screen times out, without lighting the frontlight. A press lights the screen, the next one (while lit) shows the menu.
 The encoder push is Enter; turning the encoder pages.
@@ -197,11 +197,12 @@ as usual and the charge light resumes when it times out.
 ## ThinkNode M8: CLOCK settings page and the `clock` CLI group
 
 The BACKLIGHT page is replaced on the M8 by a **CLOCK** page that nests like the chat list: a short encoder press
-enters it (sections; so far **Backlight**), another opens the section, the encoder walks the settings and a press
-steps the highlighted one; button E goes back. Backlight holds:
+enters it (sections **Watchface**, **Backlight**, **Format**), another opens the section, the encoder walks the
+settings and a press steps the highlighted one; button E goes back. **Watchface** holds **Timeout** `10s` — the
+clock face delay (`clock.timeout`): 5 → 10 → 15 → 20 → 30 → 45 → 60 → 120 → 300 → 5 s. Backlight holds:
 
 - **Brightness** `20%` — 10 → 20 … 100 % → Off → 10 (Off is `bl off`).
-- **Timeout** `30s` — the backlight timeout (`bl.timeout`): 5 → 10 … 60 → 120 → 300 → 5 s.
+- **Timeout** `10s` — the backlight timeout (`bl.timeout`, default 10 s): 3 → 5 → 10 → 15 → 20 → 30 → 60 → 3 s.
 - **Charge** `Fade` — the charge light: Fade → On → Off → Fade.
 
 A second section, **Format**, holds **Time** `24h` — 24h ↔ 12h — and **Date** `dd.mm.YYYY` — dd.mm.YYYY ↔
@@ -212,7 +213,7 @@ and midnight) with `AM`/`PM` on the row above, at the right of the digits; the t
 The same settings are a new CLI group, `help clock`: `get/set clock.brightness` (10-100 %, default 50; the same value
 as `bl.brightness`), `get/set clock.format 12|24`, `get/set date.format`, `get/set clock.charge fade|on|off` (default fade; saved; button E on charge with the screen dark now steps and
 saves it too, so every plug-in uses it) and `get/set clock.timeout` — still the clock face delay, now 5-300 s,
-default 15. The new defaults reach a node with no saved value; one that already saved 30 s / 100 % keeps it.
+default 10. The new defaults reach a node with no saved value; one that already saved 30 s / 100 % keeps it.
 `bl [on|off]`, `bl.timeout`, `bl.start_time`/`bl.end_time` stay as they were, on every board with a controllable
 backlight, and `bl.brightness` on every PWM one.
 
