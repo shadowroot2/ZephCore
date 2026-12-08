@@ -31,8 +31,13 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #else
 #define CLI_BL_BRIGHTNESS_HELP ""
 #endif
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+#define CLI_BL_CHARGE_HELP "get/set bl.charge [fade|on|off]\r\n"
+#else
+#define CLI_BL_CHARGE_HELP ""
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-#define CLI_BACKLIGHT_HELP CLI_BL_BRIGHTNESS_HELP \
+#define CLI_BACKLIGHT_HELP CLI_BL_BRIGHTNESS_HELP CLI_BL_CHARGE_HELP \
 	"get/set bl.end_time (H:MM)\r\nget/set bl.start_time (H:MM)\r\n" \
 	"get/set bl.timeout (s)\r\n"
 #define CLI_BL_SWITCH_HELP "bl [on|off]\r\n"
@@ -41,18 +46,8 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #define CLI_BL_SWITCH_HELP ""
 #endif
 
-#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
-#define CLI_CLOCK_BRIGHTNESS_HELP "get/set clock.brightness (10-100 %)\r\n"
-#else
-#define CLI_CLOCK_BRIGHTNESS_HELP ""
-#endif
-#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
-#define CLI_CLOCK_CHARGE_HELP "get/set clock.charge [fade|on|off]\r\n"
-#else
-#define CLI_CLOCK_CHARGE_HELP ""
-#endif
-#define CLI_CLOCK_FACE_HELP CLI_CLOCK_BRIGHTNESS_HELP CLI_CLOCK_CHARGE_HELP \
+#if UI_WATCH
+#define CLI_CLOCK_FACE_HELP \
 	"get/set clock.format [12|24]\r\nget/set date.format [dd.mm.yyyy|yyyy-mm-dd]\r\n" \
 	"get/set clock.timeout (5-300 s)\r\n"
 #else

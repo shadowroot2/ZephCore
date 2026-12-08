@@ -177,7 +177,7 @@ void mc_display_backlight_clock(uint32_t utc_epoch);
  * backlight is switched off or outside the window); false ends it and
  * resets its mode. Polled by the caller; no-op without the option. */
 void mc_display_backlight_breathe(bool on);
-/* The charge light's mode (prefs.charge_light, "clock.charge"). */
+/* The charge light's mode (prefs.charge_light, "bl.charge"). */
 #define MC_CHARGE_LIGHT_FADE 0	/* breathing */
 #define MC_CHARGE_LIGHT_ON   1	/* lit */
 #define MC_CHARGE_LIGHT_OFF  2	/* dark */

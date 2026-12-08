@@ -185,22 +185,23 @@ static const enum ui_page active_pages[] = {
 };
 #else
 static const enum ui_page active_pages[] = {
-#ifndef CONFIG_ZEPHCORE_UI_CLOCK_FACE
-	UI_PAGE_MESSAGES,	/* the clock face carries its content */
+#if !UI_WATCH
+	UI_PAGE_MESSAGES,	/* a watch's clock face carries its content */
 #endif
 	UI_PAGE_PUBLIC,
 #if ZEPHCORE_HAS_GPS
 	UI_PAGE_TRACKING, /* ZEPHCORE: safety/tracking pages */
 	UI_PAGE_GPS_HOME,
+	UI_PAGE_GEO,
 	UI_PAGE_SOS,
 	UI_PAGE_GPS,
 #else
 	UI_PAGE_SOS,
 #endif
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	UI_PAGE_BUZZER,
+#if defined(CONFIG_ZEPHCORE_UI_BUZZER) && !UI_WATCH
+	UI_PAGE_BUZZER,		/* a watch has it as CLOCK -> Alerts */
 #endif
-#if UI_CLOCK_SETTINGS
+#if UI_WATCH
 	UI_PAGE_CLOCK,
 #elif MC_DISPLAY_HAS_BACKLIGHT
 	UI_PAGE_BACKLIGHT,
@@ -665,6 +666,7 @@ static const char *tiny_page_title(enum ui_page p)
 	case UI_PAGE_SOS:       return "SOS";
 #if ZEPHCORE_HAS_GPS
 	case UI_PAGE_GPS_HOME:  return "NAV";
+	case UI_PAGE_GEO:       return "GEO";
 #endif
 #endif
 #ifndef ZEPHCORE_UI_SERVER
@@ -683,7 +685,7 @@ static const char *tiny_page_title(enum ui_page p)
 #endif /* CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE */
 	case UI_PAGE_SHUTDOWN:  return "SHUTDOWN";
 	case UI_PAGE_STATUS:    return "STATUS";
-#if UI_CLOCK_SETTINGS
+#if UI_WATCH
 	case UI_PAGE_CLOCK:     return "CLOCK";
 #endif
 	default:                return "";
@@ -1608,6 +1610,90 @@ static void render_tracking_color(void)
 }
 #endif
 
+#if ZEPHCORE_HAS_GPS
+/* The GEO page: the toggle and the zone (centre, radius, where we are). */
+static int geo_coord_str(char *buf, size_t len, int32_t e7)
+{
+	uint32_t a = e7 < 0 ? (uint32_t)-(int64_t)e7 : (uint32_t)e7;
+
+	return snprintf(buf, len, "%s%u.%05u", e7 < 0 ? "-" : "", (unsigned)(a / 10000000U),
+			(unsigned)(a % 10000000U / 100U));
+}
+
+static void geo_meters_str(char *buf, size_t len, int32_t m)
+{
+	if (m < 1000) {
+		snprintf(buf, len, "%d m", (int)m);
+	} else {
+		snprintf(buf, len, "%d.%d km", (int)(m / 1000), (int)((m % 1000) / 100));
+	}
+}
+
+static void render_geo(void)
+{
+	char lines[5][32];
+	char d[16];
+	int n = 0;
+	bool color = mc_display_has_color();
+
+	if (!state.gps_available) {
+		draw_centered(centered_row(0, 1), "No GPS");
+		return;
+	}
+	snprintf(lines[n++], sizeof(lines[0]), "Geo: %s", state.geo_enabled ? "ON" : "OFF");
+	geo_meters_str(d, sizeof(d), state.geo_radius_m);
+	snprintf(lines[n++], sizeof(lines[0]), "Radius: %s", d);
+	int at = geo_coord_str(lines[n], sizeof(lines[0]), state.geo_lat_e7);
+
+	lines[n][at++] = ',';
+	geo_coord_str(lines[n] + at, sizeof(lines[0]) - at, state.geo_lon_e7);
+	n++;
+	if (state.geo_zone == UI_GEO_ZONE_NOFIX) {
+		snprintf(lines[n++], sizeof(lines[0]), "Zone: NO FIX");
+	} else {
+		geo_meters_str(d, sizeof(d), state.geo_dist_m);
+		snprintf(lines[n++], sizeof(lines[0]), "%s %s",
+			 state.geo_zone == UI_GEO_ZONE_OUTSIDE ? "OUTSIDE" : "INSIDE", d);
+	}
+
+	/* Two hint rows: the press, and the hold or the save's progress (a
+	 * result stays 5 s). */
+	static const char *const save_text[] = {
+		"Hold to SAVE center", "Waiting for GPS...", "Center SAVED!",
+		"No GPS fix", "Can't save now",
+	};
+	int y = CONTENT_Y;
+	int hint_y = (int)DISP_H - LINE_H;
+	int press_y = hint_y - LINE_H;
+	const char *hint = state.geo_enabled ? "Press to Disable" : "Press to Enable";
+	int8_t sv = state.geo_save;
+
+	if (sv > UI_GEO_SAVE_WAITING && k_uptime_get_32() - state.geo_save_at >= 5000U) {
+		sv = UI_GEO_SAVE_IDLE;
+	}
+	if (sv < 0 || sv >= (int8_t)ARRAY_SIZE(save_text)) {
+		sv = UI_GEO_SAVE_IDLE;
+	}
+	for (int i = 0; i < n && y + LINE_H <= press_y; i++, y += LINE_H) {
+		if (color) {
+			mc_display_color_text(0, y, lines[i], i == 0 && state.geo_enabled ?
+					      UI_COLOR_OK : UI_COLOR_LABEL);
+		} else {
+			mc_display_text(0, y, lines[i], false);
+		}
+	}
+	if (color) {
+		draw_centered_color(press_y, hint, UI_COLOR_VALUE);
+		draw_centered_color(hint_y, save_text[sv],
+				    sv == UI_GEO_SAVE_SAVED ? UI_COLOR_OK :
+				    sv >= UI_GEO_SAVE_NOFIX ? UI_COLOR_WARN : UI_COLOR_VALUE);
+	} else {
+		draw_centered(press_y, hint);
+		draw_centered(hint_y, save_text[sv]);
+	}
+}
+#endif
+
 static void render_tracking(void)
 {
 #if MC_DISPLAY_COLOR_PANEL
@@ -1920,7 +2006,7 @@ static void render_backlight(void)
 }
 #endif /* MC_DISPLAY_HAS_BACKLIGHT */
 
-#if UI_CLOCK_SETTINGS
+#if UI_WATCH
 /* The CLOCK page. Level 0 and 1 list the sections (highlighted once
  * entered), level 2 a section's settings: the name left, the value right.
  * The backlight values are the display layer's, which every change goes
@@ -1955,7 +2041,12 @@ static const char *clock_bl_value(int item, char *buf, size_t len)
 
 static void render_clock_settings(void)
 {
-	static const char *const sections[UI_CLK_SECTIONS] = { "Watchface", "Backlight", "Format" };
+	static const char *const sections[UI_CLK_SECTIONS] = {
+		"Watchface", "Backlight", "Format",
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		"Alerts",
+#endif
+	};
 	static const char *const face_items[UI_CLK_FACE_ITEMS] = { "Timeout" };
 	static const char *const bl_items[UI_CLK_BL_ITEMS] = {
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
@@ -1974,8 +2065,13 @@ static void render_clock_settings(void)
 	bool in_items = state.clk_level == 2;
 	bool face = state.clk_sec == UI_CLK_SEC_WATCHFACE;
 	bool bl = state.clk_sec == UI_CLK_SEC_BACKLIGHT;
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+	bool alerts = state.clk_sec == UI_CLK_SEC_ALERTS;
+#else
+	bool alerts = false;
+#endif
 	int n = !in_items ? UI_CLK_SECTIONS : face ? UI_CLK_FACE_ITEMS :
-		bl ? UI_CLK_BL_ITEMS : UI_CLK_FORMAT_ITEMS;
+		bl ? UI_CLK_BL_ITEMS : alerts ? UI_CLK_ALERT_ITEMS : UI_CLK_FORMAT_ITEMS;
 
 	for (int i = 0; i < n; i++) {
 		if (in_items) {
@@ -1984,14 +2080,18 @@ static void render_clock_settings(void)
 			if (face) {
 				snprintf(buf, sizeof(buf), "%us", state.clock_face_timeout_s);
 				v = buf;
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+			} else if (alerts) {
+				v = zephcore_buzzer_mode_audible(state.buzzer_mode) ? "On" : "Off";
+#endif
 			} else if (bl) {
 				v = clock_bl_value(i, buf, sizeof(buf));
 			} else {
 				v = i == UI_CLK_TIME_FORMAT ? (state.clock_12h ? "12h" : "24h") :
 				    (state.date_iso ? "YYYY-mm-dd" : "dd.mm.YYYY");
 			}
-			mc_display_text(0, y, face ? face_items[i] : bl ? bl_items[i] : format_items[i],
-					false);
+			mc_display_text(0, y, face ? face_items[i] : bl ? bl_items[i] :
+					alerts ? "Buzzer" : format_items[i], false);
 			mc_display_text(DISP_W - (int)strlen(v) * FONT_W, y, v, false);
 		} else {
 			mc_display_text(0, y, sections[i], false);
@@ -2231,6 +2331,13 @@ static void render_gps_home(void)
 	} else if (state.home_save_confirm != 0) {
 		hint = "Confirm SAVE";
 	}
+#if UI_HAS_WHEEL
+	/* An encoder board: the page is entered first (E leaves it). */
+	if (!state.nav_focus && state.home_status != HOME_STATUS_WAITING) {
+		draw_centered((int)DISP_H - LINE_H, "Push to select");
+		return;
+	}
+#endif
 	if (state.home_status != HOME_STATUS_WAITING) {
 		draw_centered((int)DISP_H - 2 * LINE_H,
 			      state.nav_active ? "STOP" : "GO!");
@@ -2845,7 +2952,10 @@ static const page_render_fn renderers[] = {
 #endif /* CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE */
 	[UI_PAGE_SHUTDOWN]  = render_shutdown,
 	[UI_PAGE_STATUS]    = render_status,
-#if UI_CLOCK_SETTINGS
+#if !defined(ZEPHCORE_UI_SERVER) && ZEPHCORE_HAS_GPS
+	[UI_PAGE_GEO]       = render_geo,
+#endif
+#if UI_WATCH
 	[UI_PAGE_CLOCK]     = render_clock_settings,
 #endif
 };
@@ -3054,9 +3164,30 @@ void ui_pages_set_tracking(bool enabled, uint16_t interval_minutes)
 	state.tracking_interval_minutes = interval_minutes;
 }
 
-void ui_pages_set_geofence(bool enabled)
+void ui_pages_set_geo_save(int8_t status)
 {
+	state.geo_save = status;
+	state.geo_save_at = k_uptime_get_32();
+	ui_request_render();
+}
+
+void ui_pages_set_geofence(bool enabled, uint16_t radius_m, int32_t lat_e7,
+			   int32_t lon_e7, int8_t zone, int32_t dist_m)
+{
+	bool changed = state.geo_enabled != enabled || state.geo_radius_m != radius_m ||
+		       state.geo_lat_e7 != lat_e7 || state.geo_lon_e7 != lon_e7 ||
+		       state.geo_zone != zone;
+	bool moved = state.geo_dist_m != dist_m;
+
 	state.geo_enabled = enabled;
+	state.geo_radius_m = radius_m;
+	state.geo_lat_e7 = lat_e7;
+	state.geo_lon_e7 = lon_e7;
+	state.geo_zone = zone;
+	state.geo_dist_m = dist_m;
+	if (changed || (moved && ui_pages_current() == UI_PAGE_GEO)) {
+		ui_request_render();
+	}
 }
 
 void ui_pages_set_home_status(int status)

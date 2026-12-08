@@ -1306,12 +1306,17 @@ Doom easter egg. The button UI of these roles still reaches the mesh only throug
 send a flood advert, the GPS tap and switch run `gps on|off`, the DFU page runs `start dfu`; all are
 applied on the main thread (`MESH_EVENT_UI_ACTION` in `server_main_common.cpp`).
 
-**Companion** (up to 17 pages): Messages, Public, Recent, Radio, Traffic,
-Bluetooth, WiFi (WiFi companion builds only), Advert, GPS, Tracking, SOS,
-Buzzer (if buzzer present), Backlight (e-paper frontlight boards),
+**Companion** (up to 18 pages): Messages, Public, Recent, Radio, Traffic,
+Bluetooth, WiFi (WiFi companion builds only), Advert, GPS, Tracking, NAV, GEO (GPS boards; right after NAV: the
+geofence toggle, radius, centre and the zone the last fresh fix puts the node in, pushed by
+`companion_geo_ui_update()` on every fix and change — a distance alone repaints only that page; a press toggles
+geo, a hold — the NAV page's hold — saves the centre through the point-save pipeline as `set geo.center`,
+`ui_pages_set_geo_save()` showing its progress), SOS,
+Buzzer (if buzzer present; a watch, `UI_WATCH`, has it as CLOCK -> Alerts), Backlight (e-paper
+frontlight boards; CLOCK on a watch),
 LEDs (boards with an LED), Sensors, Offgrid, DFU (nRF52: reboot to the
 BLE DFU bootloader; ESP32 BLE OTA builds: open the BLE OTA window; absent
-elsewhere), Shutdown. With the clock face (below) there is no Messages page: the face shows what it did, and
+elsewhere), Shutdown. On a watch (`UI_WATCH`, the clock face below) there is no Messages page: the face shows what it did, and
 the first page is Public (the splash hands off there). Manual shutdown renders `Power OFF` before entering the
 shared power-off path; e-paper retains the final frame.
 
@@ -1342,6 +1347,13 @@ hold does elsewhere (`feed_enter()`: conversation, quick replies, the reply sent
 (`feed_back()`: picker, conversation, out of the list) while the display is lit. A turn wakes the display and
 takes the clock face down as a press does.
 
+On an encoder board (`UI_HAS_WHEEL`, as the Public page; ThinkNode M8) the NAV page is entered too: outside it the
+encoder flips pages and a press or hold enters it (`nav_focus`; the page reads "Push to select"); inside, the
+encoder walks the ten points round both ways (`mesh_wp_step()`, the detents adding up in `pending_wp_steps`), a
+press confirms a pending save or runs GO!/STOP, the hold saves as before, and the light key leaves. A board
+without an encoder keeps its NAV keys. Entering pages — Public, NAV, and CLOCK's rows — hangs on `UI_HAS_WHEEL`;
+which pages a watch has instead hangs on `UI_WATCH`.
+
 A **light key** (`INPUT_KEY_L`, ThinkNode M8 button E) only lights the display and backlight for the auto-off
 interval (`mc_display_on()`), the clock face included, which stays up. Held 1 s (the M3 and T1000-E long press)
 on external power (`ui_external_power_present()`) it reboots into the UF2 bootloader as `start dfu` does
@@ -1350,23 +1362,27 @@ its drive; on the M8 it is left by ejecting the drive, one RESET press, or unplu
 with E held (eject and replug come from `tools/bootloader_thinknode_m8/dfu-exit.patch`;
 Adafruit/OTAFIX 0.9.2 ignores an eject).
 
-On a watch with an encoder (`UI_CLOCK_SETTINGS`: `CONFIG_ZEPHCORE_UI_CLOCK_FACE` and `UI_HAS_WHEEL`, companion; the
-ThinkNode M8) a **CLOCK** page takes the Backlight page's place. It nests as the Public page does: ENTER goes from
-the page into its sections (`clk_level` 1: Watchface, Backlight, Format), into a section's settings (level 2, `clk_sec`),
+On a watch (`UI_WATCH`: a companion with `CONFIG_ZEPHCORE_UI_CLOCK_FACE`; the ThinkNode M8) a **CLOCK** page takes
+the Backlight page's place, the clock face the Messages page's and CLOCK -> Alerts the Buzzer page's. It nests as the Public page does: ENTER goes from
+the page into its sections (`clk_level` 1: Watchface, Backlight, Format, and Alerts on a board with a buzzer), into a
+section's settings (level 2, `clk_sec`),
 and then steps the highlighted setting; the encoder walks the rows, the light key goes back up (onto the section it
 left). Watchface holds Timeout, the clock face delay (`clock.timeout`, `stepClockFaceTimeout()`: 5, 10, 15, 20, 30,
-45, 60, 120, 300 s, `mesh_clock_face_timeout_step()`). Format holds Time (`clock.format`, `clock_12h`: 24h <-> 12h, `mesh_clock_format_toggle()`) and Date
+45, 60, 120, 300 s, `mesh_clock_face_timeout_step()`). Alerts is the Buzzer page moved here (that page leaves the watch's menu): Buzzer, On (audible) or Off, a press toggling
+the two whatever motor the board has (`action_buzzer_set()`, the page's own path: confirmation melody, saved).
+Format holds Time (`clock.format`, `clock_12h`: 24h <-> 12h, `mesh_clock_format_toggle()`) and Date
 (`date.format`, `date_iso`: dd.mm.YYYY <-> YYYY-mm-dd, `mesh_date_format_toggle()`, `ui_format_local_date()`). Backlight holds Brightness
 (`stepBacklightLevel()`: 10 ... 100 % -> Off -> 10, Off being `bl off`), Timeout (`bl.timeout`, `stepBacklightWindow()`:
-the lit window 3, 5, 10, 15, 20, 30, 60 s, kept in `bl_window_ms` while the backlight is off) and Charge (`clock.charge`).
+the lit window 3, 5, 10, 15, 20, 30, 60 s, kept in `bl_window_ms` while the backlight is off) and Charge (`bl.charge`).
 The steps run on the mesh thread (`mesh_bl_timeout_toggle()`, `mesh_bl_window_step()`, `mesh_charge_light_step()`)
 and are saved; the page reads its values back from the display layer (`mc_display_get_backlight_pct()`,
-`mc_display_get_auto_off_window_ms()`, `mc_display_get_charge_light()`). The same settings are the companion's
-`help clock` CLI group: `clock.brightness` (10-100 %, the `bl.brightness` value), `clock.charge`, `clock.format`
+`mc_display_get_auto_off_window_ms()`, `mc_display_get_charge_light()`). The same settings are a watch's `help clock` CLI group (`UI_WATCH` in `ui_task.h` gates them, in `CommonCLI` too,
+so the server roles have none): `clock.format`
 (`12|24`), `date.format` (`dd.mm.yyyy|yyyy-mm-dd`; the group lists no ranges in the app and remote help, which
 would not fit 158 bytes with them), and
 `clock.timeout` (the clock face delay, 5-300 s), while `bl [on|off]`, `bl.timeout`, `bl.start_time`/`bl.end_time`
-stay on every board with a controllable backlight and `bl.brightness` on every PWM one.
+stay on every board with a controllable backlight and `bl.brightness` on every PWM one — the CLOCK page's Brightness has no CLI twin of its own: it is
+`bl.brightness`.
 
 The **Backlight** page and the `bl [on|off]` command are one switch
 (`setBacklightEnabled()` in `helpers/NodePrefs.h`): off moves `bl_timeout_ms` into
@@ -1387,8 +1403,9 @@ the end is earlier, start equal to end is all day, and a clock that is not set l
 checked against each clock push (`mc_display_backlight_clock()`, next to `ui_set_clock()` on both role loops),
 so it switches up to one push late. With `CONFIG_ZEPHCORE_UI_CHARGE_BREATH` (ThinkNode M8, which has no charge LED),
 while on external power (`ui_external_power_present()`, polled next to the clock push, full charge included) a
-PWM backlight **breathes** with the display off (`mc_display_backlight_breathe()`): 0 -> `bl.brightness`
--> 0 along a squared smoothstep in 40 ms steps, 2.4 s each way, held 1 s at the top and 1 s dark at the bottom. `clock.charge` (`charge_light` in prefs,
+PWM backlight **breathes** (on by default where there is a PWM backlight and no LED — none of `ZEPHCORE_HAS_LEDS`'s
+aliases —, every role; `bl.charge` in the `ui.bl` help) with the display off (`mc_display_backlight_breathe()`): 0 -> `bl.brightness`
+-> 0 along a squared smoothstep in 40 ms steps, 2.4 s each way, held 1 s at the top and 1 s dark at the bottom. `bl.charge` (`charge_light` in prefs,
 `chg_light` in `prefs.json`, `mc_display_set_charge_light()`) picks breathing (`fade`, the default), lit at
 `bl.brightness` (`on`) or dark (`off`); the CLOCK page's Charge and the light key with the display off on external
 power (`mc_display_charge_light_active()`) step it on the mesh thread (`mesh_charge_light_step()`) and save it. Not

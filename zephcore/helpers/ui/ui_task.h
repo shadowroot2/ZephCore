@@ -25,6 +25,15 @@ extern "C" {
 #define ZEPHCORE_UI_SERVER 1
 #endif
 
+/* A watch: a companion with the clock face. It has the face in place of the
+ * MESSAGES page, the CLOCK settings page in place of BACKLIGHT and BUZZER,
+ * and the "clock" CLI settings. */
+#if defined(CONFIG_ZEPHCORE_UI_CLOCK_FACE) && !defined(ZEPHCORE_UI_SERVER)
+#define UI_WATCH 1
+#else
+#define UI_WATCH 0
+#endif
+
 /* Update entry: nRF bootloader DFU, or the ESP32 BLE OTA window. Repeaters and
  * room servers with a display get the DFU page on the chips where "start dfu" exists (nRF52, ESP32-S3). */
 #if defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \

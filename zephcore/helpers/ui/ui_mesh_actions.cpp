@@ -73,10 +73,12 @@ extern "C" bool companion_sos_cancel_take(void);
 extern "C" void companion_sos_cancel_from_ui(void);
 extern "C" void companion_fall_alarm_acknowledge_from_ui(void);
 extern "C" void companion_tracking_toggle_from_ui(void);
+extern "C" void companion_geo_toggle_from_ui(void);
+extern "C" void companion_geo_save_from_ui(void);
 extern "C" bool companion_tracking_gps_control_allowed(void);
 extern "C" void companion_home_save_from_ui(void);
 extern "C" void companion_nav_toggle_from_ui(void);
-extern "C" void companion_wp_cycle_from_ui(void);
+extern "C" void companion_wp_cycle_from_ui(int steps);
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 extern "C" void companion_quick_reply_send_from_ui(int slot, const char *chat_name,
 						   bool is_group);
@@ -87,6 +89,7 @@ extern "C" void companion_quick_reply_send_from_ui(int slot, const char *chat_na
 #define UI_ACTION_CLOCK_FORMAT      BIT(28)
 #define UI_ACTION_DATE_FORMAT       BIT(29)
 #define UI_ACTION_FACE_TIMEOUT_STEP BIT(30)
+#define UI_ACTION_GEO_TOGGLE        BIT(31) /* ZEPHCORE: the GEO page */
 
 /* Module-local pointers, set by init */
 static CompanionMesh *s_mesh;
@@ -99,6 +102,10 @@ static uint32_t s_mesh_event_ui_action;
 
 /* Atomic UI action flags — set from input thread, consumed in mesh event loop */
 static atomic_t pending_ui_actions;
+/* The GEO page's centre save: pending_ui_actions has no bit left. */
+static atomic_t pending_geo_save;
+/* Waypoint steps since the mesh thread last took them (encoder detents add up). */
+static atomic_t pending_wp_steps;
 
 /* Pending state for toggle actions (pass the value to mesh thread).
  * Written before atomic_or on pending_ui_actions, read after atomic_clear,
@@ -187,6 +194,18 @@ extern "C" void mesh_tracking_toggle(void)
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
 
+extern "C" void mesh_geo_toggle(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_GEO_TOGGLE);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_geo_save_request(void)
+{
+	atomic_set(&pending_geo_save, 1);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
 extern "C" void mesh_home_save_request(void)
 {
 	atomic_or(&pending_ui_actions, UI_ACTION_HOME_SAVE);
@@ -199,10 +218,16 @@ extern "C" void mesh_nav_toggle(void)
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
 
-extern "C" void mesh_wp_cycle(void)
+extern "C" void mesh_wp_step(int dir)
 {
+	atomic_add(&pending_wp_steps, dir);
 	atomic_or(&pending_ui_actions, UI_ACTION_WP_CYCLE);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_wp_cycle(void)
+{
+	mesh_wp_step(1);
 }
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
@@ -465,6 +490,12 @@ extern "C" void mesh_handle_ui_actions(void)
 	if (actions & UI_ACTION_TRACKING_TOGGLE) {
 		companion_tracking_toggle_from_ui();
 	}
+	if (actions & UI_ACTION_GEO_TOGGLE) {
+		companion_geo_toggle_from_ui();
+	}
+	if (atomic_clear(&pending_geo_save)) {
+		companion_geo_save_from_ui();
+	}
 	if (actions & UI_ACTION_HOME_SAVE) {
 		companion_home_save_from_ui();
 	}
@@ -472,7 +503,7 @@ extern "C" void mesh_handle_ui_actions(void)
 		companion_nav_toggle_from_ui();
 	}
 	if (actions & UI_ACTION_WP_CYCLE) {
-		companion_wp_cycle_from_ui();
+		companion_wp_cycle_from_ui((int)atomic_set(&pending_wp_steps, 0));
 	}
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (actions & UI_ACTION_QUICK_REPLY) {

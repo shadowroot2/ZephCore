@@ -58,6 +58,7 @@ enum ui_page {
 	UI_PAGE_TRACKING,       /* Periodic #tracks location reporting */
 	UI_PAGE_SOS,            /* Send SOS group message */
 	UI_PAGE_GPS_HOME,       /* ZEPHCORE: saved point + navigation */
+	UI_PAGE_GEO,            /* ZEPHCORE: geofence state and toggle */
 	UI_PAGE_BRIDGE,         /* Repeater bridge backhaul toggle */
 	UI_PAGE_BRIDGE_INFO,    /* Repeater bridge priority and forwarding stats */
 	UI_PAGE_SHUTDOWN,       /* Hibernate / power off */
@@ -66,18 +67,16 @@ enum ui_page {
 	UI_PAGE_COUNT
 };
 
-/* The CLOCK settings page: a watch with an encoder gets it in place of the
- * BACKLIGHT page. Sections, each a list of settings, entered and left as
- * the feed's list is (ENTER down, the light key up). */
-#if defined(CONFIG_ZEPHCORE_UI_CLOCK_FACE) && UI_HAS_WHEEL && !defined(ZEPHCORE_UI_SERVER)
-#define UI_CLOCK_SETTINGS 1
-#else
-#define UI_CLOCK_SETTINGS 0
-#endif
+/* The CLOCK page (UI_WATCH, ui_task.h): sections, each a list of settings,
+ * entered and left as the feed's list is (ENTER down, the light key up; the
+ * encoder walks the rows). */
 enum ui_clk_section {
 	UI_CLK_SEC_WATCHFACE,
 	UI_CLK_SEC_BACKLIGHT,
 	UI_CLK_SEC_FORMAT,
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+	UI_CLK_SEC_ALERTS,	/* the BUZZER page, moved here */
+#endif
 	UI_CLK_SECTIONS
 };
 enum ui_clk_face_item {
@@ -91,6 +90,10 @@ enum ui_clk_bl_item {
 	UI_CLK_CHARGE,		/* the charge light: fade, on, off */
 #endif
 	UI_CLK_BL_ITEMS
+};
+enum ui_clk_alert_item {
+	UI_CLK_ALERT_MODE,	/* Buzzer: on <-> off */
+	UI_CLK_ALERT_ITEMS
 };
 enum ui_clk_format_item {
 	UI_CLK_TIME_FORMAT,	/* the clock face: 24h, 12h */
@@ -191,6 +194,14 @@ struct ui_state {
 	bool     tracking_enabled;
 	uint16_t tracking_interval_minutes;
 	bool     geo_enabled;	/* geofence armed (geo on) */
+	/* The GEO page: the zone and where the node stands in it. */
+	uint16_t geo_radius_m;
+	int32_t  geo_lat_e7;
+	int32_t  geo_lon_e7;
+	int8_t   geo_zone;	/* UI_GEO_ZONE_* */
+	int32_t  geo_dist_m;	/* to the centre, valid with a fix */
+	int8_t   geo_save;	/* UI_GEO_SAVE_*: the centre save's progress */
+	uint32_t geo_save_at;	/* uptime ms it changed */
 
 	/* Buzzer page */
 	uint8_t  buzzer_mode;      /* ZEPHCORE_BUZZER_{OFF,ON,VIBRATE} */
@@ -239,6 +250,7 @@ struct ui_state {
 	uint32_t home_status_until;  /* HOME_STATUS_SAVED expiry (0 = none) */
 	uint32_t home_save_confirm;  /* uptime ms when save confirm started (0=idle) */
 	bool nav_active;
+	bool nav_focus;		/* UI_HAS_WHEEL: the NAV page is entered */
 	uint32_t home_wrong_way_until; /* "Wrong WAY!" while uptime < this (0=idle) */
 };
 
@@ -253,7 +265,19 @@ void ui_pages_sos_waiting(void);
 void ui_pages_sos_sent(bool success);
 void ui_pages_sos_clear(void);
 void ui_pages_set_tracking(bool enabled, uint16_t interval_minutes);
-void ui_pages_set_geofence(bool enabled);
+#define UI_GEO_SAVE_IDLE    0
+#define UI_GEO_SAVE_WAITING 1	/* for a fix */
+#define UI_GEO_SAVE_SAVED   2
+#define UI_GEO_SAVE_NOFIX   3	/* none in time */
+#define UI_GEO_SAVE_BUSY    4	/* refused: navigation, tracking or a save */
+void ui_pages_set_geo_save(int8_t status);
+#define UI_GEO_ZONE_NOFIX   (-1)
+#define UI_GEO_ZONE_INSIDE  0
+#define UI_GEO_ZONE_OUTSIDE 1
+/* The geofence for the clock face icon and the GEO page. A changed state
+ * repaints; a distance alone repaints only the GEO page on screen. */
+void ui_pages_set_geofence(bool enabled, uint16_t radius_m, int32_t lat_e7,
+			   int32_t lon_e7, int8_t zone, int32_t dist_m);
 /* How many text rows the PUBLIC feed shows per page (the N/M counter takes
  * the last row).  Used to step the feed cursor by one page. */
 int ui_pages_feed_page_rows(void);

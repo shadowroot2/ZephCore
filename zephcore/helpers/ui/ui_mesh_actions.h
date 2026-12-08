@@ -60,9 +60,16 @@ bool mesh_sos_cancel_if_active(void);
 bool companion_sos_cancel_available(void);
 void mesh_fall_alarm_acknowledge(void);
 void mesh_tracking_toggle(void);
+/* The GEO page: geo on <-> off, as the CLI does it. */
+void mesh_geo_toggle(void);
+/* The GEO page's hold: the current position as the zone's centre, once a
+ * fix comes (set geo.center). */
+void mesh_geo_save_request(void);
 void mesh_home_save_request(void); /* ZEPHCORE: GPS HOME */
 void mesh_nav_toggle(void);
 void mesh_wp_cycle(void);
+/* Waypoint steps, negative back; the encoder's detents add up. */
+void mesh_wp_step(int dir);
 void mesh_set_bridge_enabled(bool enabled);
 void mesh_gps_set_enabled(bool enable);
 void mesh_ble_set_enabled(bool enable);

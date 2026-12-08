@@ -190,14 +190,29 @@ BACKLIGHT page steps off -> 10 -> 20 ... 100 % -> off. On every board with a sep
 While the ThinkNode M8 is on USB and its screen has gone dark, the frontlight slowly fades in and out
 (2.4 s up, 1 s at full, 2.4 s down, 1 s dark; easing into full brightness rather than jumping to it; up
 to `bl.brightness`), a full cell included.
-Button E steps it: lit all the time, then dark, then breathing again (the `clock.charge` setting, saved).
+Button E steps it: lit all the time, then dark, then breathing again (the `bl.charge` setting, saved).
 It stays dark when the backlight is switched off or outside the day/night window; the encoder lights the screen
 as usual and the charge light resumes when it times out.
+
+## ThinkNode M8: NAV page entered with the encoder
+
+On a board with an encoder (the M8) a press enters the NAV page (it reads `Push to select` until then); inside, the encoder walks the
+points round both ways, a press runs GO!/STOP (or confirms a save), the hold saves the point as before, and
+button E leaves. Boards without an encoder keep their NAV keys.
+
+## GEO page
+
+On every companion with a screen and GPS, a **GEO** page follows NAV: `Geo: ON`/`OFF`, the radius, the centre
+(`lat,lon`) and where the node is — `INSIDE`/`OUTSIDE` with the distance to the centre, or `Zone: NO FIX`. A press
+turns geo on or off, as `geo on|off` does; a hold (as the NAV point save) saves the current position as the
+centre, as `set geo.center`: it waits for a fresh fix and shows `Waiting for GPS...`, then `Center SAVED!` or
+`No GPS fix` (`Can't save now` while navigating or tracking). It refreshes on every fix and on a new centre or
+radius.
 
 ## ThinkNode M8: CLOCK settings page and the `clock` CLI group
 
 The BACKLIGHT page is replaced on the M8 by a **CLOCK** page that nests like the chat list: a short encoder press
-enters it (sections **Watchface**, **Backlight**, **Format**), another opens the section, the encoder walks the
+enters it (sections **Watchface**, **Backlight**, **Format**, **Alerts**), another opens the section, the encoder walks the
 settings and a press steps the highlighted one; button E goes back. **Watchface** holds **Timeout** `10s` — the
 clock face delay (`clock.timeout`): 5 → 10 → 15 → 20 → 30 → 45 → 60 → 120 → 300 → 5 s. Backlight holds:
 
@@ -210,12 +225,16 @@ YYYY-mm-dd (CLI `get/set date.format dd.mm.yyyy|yyyy-mm-dd`). On 12h the clock f
 and midnight) with `AM`/`PM` on the row above, at the right of the digits; the top bar and the other pages stay on
 24 hours. CLI: `get/set clock.format 12|24` (default 24).
 
-The same settings are a new CLI group, `help clock`: `get/set clock.brightness` (10-100 %, default 50; the same value
-as `bl.brightness`), `get/set clock.format 12|24`, `get/set date.format`, `get/set clock.charge fade|on|off` (default fade; saved; button E on charge with the screen dark now steps and
-saves it too, so every plug-in uses it) and `get/set clock.timeout` — still the clock face delay, now 5-300 s,
+**Alerts** is the BUZZER (Alert) screen moved into CLOCK on the watch: the item **Buzzer** shows `On` or `Off` and
+a press toggles it (On → Off → On), with the usual confirmation. The separate screen is gone from the watch's menu; other boards keep it.
+
+The same settings are a new CLI group, `help clock` (the brightness is `bl.brightness`, default 50 on the watch):
+`get/set clock.format 12|24`, `get/set date.format` and `get/set clock.timeout` — still the clock face delay, now 5-300 s,
 default 10. The new defaults reach a node with no saved value; one that already saved 30 s / 100 % keeps it.
 `bl [on|off]`, `bl.timeout`, `bl.start_time`/`bl.end_time` stay as they were, on every board with a controllable
-backlight, and `bl.brightness` on every PWM one.
+backlight, and `bl.brightness` on every PWM one. The charge light is `get/set bl.charge fade|on|off` (default
+fade; saved; button E on charge with the screen dark steps and saves it too), in `help ui.bl`, on every board with
+a PWM backlight and no LED, in every role — the charge light itself is now on by default there.
 
 ## LiPo profile: auto-shutdown at 3.3 V, never below 3.2 V
 

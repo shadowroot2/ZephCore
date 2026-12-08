@@ -383,7 +383,9 @@ static void feed_back(void)
 }
 #endif
 
-#if UI_CLOCK_SETTINGS
+#if UI_WATCH
+static void action_buzzer_set(uint8_t mode);
+
 /* The CLOCK page, ENTER one level down: into the sections, into the
  * highlighted one, then the highlighted setting's next value (on the mesh
  * thread, which owns and saves the prefs). */
@@ -400,6 +402,12 @@ static void clock_settings_enter(void)
 		s->clk_sel = 0;
 	} else if (s->clk_sec == UI_CLK_SEC_WATCHFACE) {
 		mesh_clock_face_timeout_step();
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+	} else if (s->clk_sec == UI_CLK_SEC_ALERTS) {
+		/* The watch's Buzzer is On or Off, a motor or not. */
+		action_buzzer_set(zephcore_buzzer_mode_audible(s->buzzer_mode) ?
+				  ZEPHCORE_BUZZER_OFF : ZEPHCORE_BUZZER_ON);
+#endif
 	} else if (s->clk_sec == UI_CLK_SEC_FORMAT) {
 		if (s->clk_sel == UI_CLK_TIME_FORMAT) {
 			mesh_clock_format_toggle();
@@ -442,7 +450,11 @@ static void clock_settings_step(int dir)
 	struct ui_state *s = get_state();
 	int n = s->clk_level != 2 ? UI_CLK_SECTIONS :
 		s->clk_sec == UI_CLK_SEC_WATCHFACE ? UI_CLK_FACE_ITEMS :
-		s->clk_sec == UI_CLK_SEC_BACKLIGHT ? UI_CLK_BL_ITEMS : UI_CLK_FORMAT_ITEMS;
+		s->clk_sec == UI_CLK_SEC_BACKLIGHT ? UI_CLK_BL_ITEMS :
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		s->clk_sec == UI_CLK_SEC_ALERTS ? UI_CLK_ALERT_ITEMS :
+#endif
+		UI_CLK_FORMAT_ITEMS;
 
 	s->clk_sel = (uint8_t)((s->clk_sel + n + dir) % n);
 	ui_request_render_now();
@@ -489,6 +501,24 @@ static void home_hold_handler(struct k_work *work)
 #endif
 		return;
 	}
+	/* GEO: the hold saves the current position as the zone's centre
+	 * (set geo.center), through the point save's wait for a fix. */
+	if (ui_pages_current() == UI_PAGE_GEO) {
+		mesh_geo_save_request();
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		buzzer_play(MELODY_ACK);
+#endif
+		ui_request_render_now();
+		return;
+	}
+#if UI_HAS_WHEEL
+	/* Outside the NAV page the hold enters it, as a press does. */
+	if (!st->nav_focus) {
+		st->nav_focus = true;
+		ui_request_render_now();
+		return;
+	}
+#endif
 	if (st->nav_active) {
 		return;
 	}
@@ -548,6 +578,30 @@ void ui_home_refresh_set(bool on)
  * GPS HOME press handling below is compiled for them. */
 static void action_home_key_short(void)
 {
+#if UI_HAS_WHEEL
+	/* An encoder board: the first press enters the page (the encoder then
+	 * walks the points); inside, a press confirms a save or runs GO!/STOP. */
+	struct ui_state *ws = get_state();
+
+	if (!ws->nav_focus) {
+		ws->nav_focus = true;
+		ui_request_render_now();
+		return;
+	}
+	if (ws->home_save_confirm != 0 &&
+	    (int32_t)(k_uptime_get_32() - ws->home_save_confirm) <= HOME_SAVE_CONFIRM_MS) {
+		ws->home_save_confirm = 0;
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		buzzer_play(MELODY_ACK);
+#endif
+		mesh_home_save_request();
+	} else {
+		ws->home_save_confirm = 0;
+		mesh_nav_toggle();
+	}
+	ui_request_render_now();
+	return;
+#endif
 #if ENTER_FROM_HOLD
 	/* No double press exists: a short hold toggles navigation. */
 	mesh_nav_toggle();
@@ -977,6 +1031,11 @@ static void action_page_enter(void)
 		schedule_render();
 		break;
 
+	case UI_PAGE_GEO:
+		mesh_geo_toggle();
+		schedule_render();
+		break;
+
 	case UI_PAGE_SOS:
 		action_sos();
 		break;
@@ -1084,7 +1143,7 @@ static void action_page_enter(void)
 		break;
 #endif
 
-#if UI_CLOCK_SETTINGS
+#if UI_WATCH
 	case UI_PAGE_CLOCK:
 		clock_settings_enter();
 		break;
@@ -1201,11 +1260,10 @@ static void action_sos(void)
 #ifndef ZEPHCORE_UI_SERVER
 /* Cycles sound -> vibrate -> silent -> sound. Boards with no motor skip the
  * middle step, so they keep the plain on/off toggle they always had. */
-static void action_buzzer_toggle(void)
+/* Apply, confirm and save a notification mode. */
+static void action_buzzer_set(uint8_t mode)
 {
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	uint8_t mode = zephcore_buzzer_next_mode(get_state()->buzzer_mode);
-
 	if (zephcore_buzzer_mode_audible(mode)) {
 		/* Enable first, then play the ascending confirmation */
 		zephcore_buzzer_set_mode(mode, false);
@@ -1224,8 +1282,15 @@ static void action_buzzer_toggle(void)
 #if defined(CONFIG_BOARD_T1000_E)
 	ui_led_confirm_state(mode != ZEPHCORE_BUZZER_OFF);
 #endif
+#else
+	ARG_UNUSED(mode);
 #endif
 	schedule_render();
+}
+
+static void action_buzzer_toggle(void)
+{
+	action_buzzer_set(zephcore_buzzer_next_mode(get_state()->buzzer_mode));
 }
 #endif /* !ZEPHCORE_UI_SERVER */
 
@@ -1485,9 +1550,15 @@ static void ui_wheel(int dir)
 	mc_display_reset_auto_off();
 
 #ifndef ZEPHCORE_UI_SERVER
-#if UI_CLOCK_SETTINGS
+#if UI_WATCH
 	if (ui_pages_current() == UI_PAGE_CLOCK && get_state()->clk_level > 0) {
 		clock_settings_step(-dir);
+		return;
+	}
+#endif
+#if UI_HAS_WHEEL && !defined(ZEPHCORE_UI_SERVER)
+	if (ui_pages_current() == UI_PAGE_GPS_HOME && get_state()->nav_focus) {
+		mesh_wp_step(dir);
 		return;
 	}
 #endif
@@ -1595,7 +1666,22 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 			return;
 		}
 #endif
-#if UI_CLOCK_SETTINGS
+#if UI_HAS_WHEEL && !defined(ZEPHCORE_UI_SERVER)
+		/* On the entered NAV page it is the way out. */
+		if (evt->value && mc_display_is_on() &&
+		    ui_pages_current() == UI_PAGE_GPS_HOME && get_state()->nav_focus &&
+		    !get_state()->clock_face) {
+			mc_display_reset_auto_off();
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+			clock_face_arm();
+#endif
+			get_state()->home_save_confirm = 0;
+			get_state()->nav_focus = false;
+			ui_request_render_now();
+			return;
+		}
+#endif
+#if UI_WATCH
 		/* On the entered CLOCK page it is the way back. */
 		if (evt->value && mc_display_is_on() &&
 		    ui_pages_current() == UI_PAGE_CLOCK && get_state()->clk_level > 0 &&
@@ -1660,6 +1746,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		 * hold arms (home_hold_handler), the short press sends. */
 		if (code == INPUT_KEY_ENTER && home_press_active &&
 		    (ui_pages_current() == UI_PAGE_GPS_HOME ||
+		     ui_pages_current() == UI_PAGE_GEO ||
 		     ui_pages_current() == UI_PAGE_PUBLIC ||
 		     ui_pages_current() == UI_PAGE_MESSAGES)) {
 			home_press_active = false;
@@ -1671,9 +1758,10 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 			if (ui_pages_current() == UI_PAGE_MESSAGES) {
 				/* The short press of the SOS pair: arm. */
 				sos_arm_launch();
-			} else if (ui_pages_current() == UI_PAGE_PUBLIC) {
-				/* Short press walks the list or the chat; the
-				 * hold above is what opens or leaves one. */
+			} else if (ui_pages_current() == UI_PAGE_PUBLIC ||
+				   ui_pages_current() == UI_PAGE_GEO) {
+				/* Short press walks the list or the chat, or
+				 * turns geo on/off; the hold is the other act. */
 				action_page_enter();
 			} else {
 				action_home_key_short();
@@ -1889,7 +1977,8 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 
 	case INPUT_KEY_ENTER:
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
-		if (ui_pages_current() == UI_PAGE_GPS_HOME) {
+		if (ui_pages_current() == UI_PAGE_GPS_HOME ||
+		    ui_pages_current() == UI_PAGE_GEO) {
 			/* The hold threshold fires while the key is still down. */
 			home_press_active = true;
 			k_work_reschedule(&home_hold_work, K_MSEC(HOME_HOLD_DELAY_MS));

@@ -2513,12 +2513,39 @@ static bool companion_tracking_set_enabled(bool enabled, char *reply, bool silen
 /* Geofence toggle (ADR 0011). Tracking, nav and sos outrank geo: while one
  * of them runs, geo leaves the GPS alone. Duty memory is prefs.gps_interval
  * and the last GPS user out powers the GPS down. */
+static bool companion_geo_set_enabled(bool enabled, char *reply);
+
+/* The geofence for the UI: the toggle, the zone, and where a fresh fix puts
+ * the node in it (as `geo` reports it). Pushed on every change and fix. */
 static void companion_geo_ui_update(void)
 {
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
-	ui_pages_set_geofence((companion_geo.flags & GEO_FLAG_ENABLED) != 0);
+	int8_t zone = UI_GEO_ZONE_NOFIX;
+	int32_t dist = 0;
+	struct gps_position pos = {};
+
+	if (gps_is_enabled() && gps_get_last_known_position(&pos) && pos.valid &&
+	    (k_uptime_get() - pos.timestamp_ms) <= GEO_FIX_MAX_AGE_MS) {
+		double d = tracking_distance_m(pos.latitude_ndeg, pos.longitude_ndeg,
+			(int64_t)companion_mesh.prefs.geo_lat_e7 * 100,
+			(int64_t)companion_mesh.prefs.geo_lon_e7 * 100);
+
+		zone = d > (double)companion_mesh.prefs.geo_radius_m ?
+			       UI_GEO_ZONE_OUTSIDE : UI_GEO_ZONE_INSIDE;
+		dist = d > 2e9 ? INT32_MAX : (int32_t)d;
+	}
+	ui_pages_set_geofence((companion_geo.flags & GEO_FLAG_ENABLED) != 0,
+			      companion_mesh.prefs.geo_radius_m, companion_mesh.prefs.geo_lat_e7,
+			      companion_mesh.prefs.geo_lon_e7, zone, dist);
 #endif
-	ui_request_render();
+}
+
+extern "C" void companion_geo_toggle_from_ui(void)
+{
+	char reply[CLI_REPLY_SIZE];
+
+	companion_geo_set_enabled((companion_geo.flags & GEO_FLAG_ENABLED) == 0, reply);
+	LOG_INF("%s (button)", reply);
 }
 
 static bool companion_geo_set_enabled(bool enabled, char *reply)
@@ -2568,6 +2595,8 @@ static bool companion_geo_set_enabled(bool enabled, char *reply)
 	return true;
 }
 
+#else
+extern "C" void companion_geo_toggle_from_ui(void) {}
 #endif
 
 extern "C" void companion_tracking_toggle_from_ui(void)
@@ -2629,7 +2658,9 @@ static void companion_home_start_save(bool geo_point)
 	gps_set_poll_interval_sec(0);
 	gps_enable(true);
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
-	if (!geo_point) {
+	if (geo_point) {
+		ui_pages_set_geo_save(UI_GEO_SAVE_WAITING);
+	} else {
 		ui_pages_set_home_status(HOME_STATUS_WAITING);
 	}
 #endif
@@ -2657,6 +2688,7 @@ static void companion_home_save_process(void)
 			companion_mesh.prefs.geo_lat_e7 = (int32_t)(pos.latitude_ndeg / 100);
 			companion_mesh.prefs.geo_lon_e7 = (int32_t)(pos.longitude_ndeg / 100);
 			companion_mesh.prefs.geo_saved = 1;
+			companion_geo_ui_update();
 			tracking_maps_url(url, sizeof(url),
 					  companion_mesh.prefs.geo_lat_e7 / 1e7,
 					  companion_mesh.prefs.geo_lon_e7 / 1e7);
@@ -2683,7 +2715,9 @@ static void companion_home_save_process(void)
 		companion_geo.flags &= (uint8_t)~GEO_FLAG_SAVE_IS_GEO;
 		companion_home_restore_gps();
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
-		if (!geo_point) {
+		if (geo_point) {
+			ui_pages_set_geo_save(UI_GEO_SAVE_SAVED);
+		} else {
 			ui_pages_set_home_status(HOME_STATUS_SAVED);
 		}
 #endif
@@ -2702,7 +2736,9 @@ static void companion_home_save_process(void)
 		companion_geo.flags &= (uint8_t)~GEO_FLAG_SAVE_IS_GEO;
 		companion_home_restore_gps();
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
-		if (!geo_point) {
+		if (geo_point) {
+			ui_pages_set_geo_save(UI_GEO_SAVE_NOFIX);
+		} else {
 			ui_pages_set_home_status(HOME_STATUS_NOFIX);
 		}
 #endif
@@ -2990,11 +3026,14 @@ extern "C" void companion_nav_toggle_from_ui(void)
 #endif
 }
 
-extern "C" void companion_wp_cycle_from_ui(void)
+/* Walk the ten waypoints by steps (negative: back), round and round. */
+extern "C" void companion_wp_cycle_from_ui(int steps)
 {
 #if ZEPHCORE_HAS_GPS
-	companion_home.selected = (companion_home.selected + 1) % 10;
+	companion_home.selected = (uint8_t)(((companion_home.selected + steps) % 10 + 10) % 10);
 	ui_request_render();
+#else
+	ARG_UNUSED(steps);
 #endif
 }
 
@@ -3232,6 +3271,7 @@ static void companion_geo_stat_rollover(uint32_t now)
  * thread, event-driven like the nav feedback. */
 static void companion_geo_fix_process(void)
 {
+	companion_geo_ui_update();
 	if (!(companion_geo.flags & GEO_FLAG_ENABLED) || companion_home.save_active) {
 		return;
 	}
@@ -4557,6 +4597,20 @@ static bool geo_save_cli(char *reply, const char *name)
 	return true;
 }
 
+/* The GEO page's hold: set geo.center from the next fix. */
+extern "C" void companion_geo_save_from_ui(void)
+{
+	char reply[CLI_REPLY_SIZE];
+
+	geo_save_cli(reply, "geo.center");
+	LOG_INF("%s (button)", reply);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+	if (strncmp(reply, "ERROR", 5) == 0) {
+		ui_pages_set_geo_save(UI_GEO_SAVE_BUSY);
+	}
+#endif
+}
+
 static bool handle_geo_cli(const char *line, char *reply)
 {
 	bool geo_on = (companion_geo.flags & GEO_FLAG_ENABLED) != 0;
@@ -4671,6 +4725,7 @@ static bool handle_geo_cli(const char *line, char *reply)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		buzzer_play(MELODY_HOME_SAVED);
 #endif
+		companion_geo_ui_update();
 		snprintf(reply, CLI_REPLY_SIZE, "OK - geo.center %.5f,%.5f",
 			 companion_mesh.prefs.geo_lat_e7 / 1e7,
 			 companion_mesh.prefs.geo_lon_e7 / 1e7);
@@ -4696,6 +4751,7 @@ static bool handle_geo_cli(const char *line, char *reply)
 		}
 		companion_mesh.prefs.geo_radius_m = (uint16_t)meters;
 		save_prefs_to_flash();
+		companion_geo_ui_update();
 		/* The FSM survives a zone change: the next fix resolves the
 		 * transition honestly instead of a reset swallowing it. */
 		snprintf(reply, CLI_REPLY_SIZE, "OK - geo.radius %u m", (unsigned)meters);
@@ -4704,6 +4760,8 @@ static bool handle_geo_cli(const char *line, char *reply)
 	return false;
 }
 
+#else
+extern "C" void companion_geo_save_from_ui(void) {}
 #endif
 
 /* Offgrid is deliberately a runtime switch: a reboot always starts a client

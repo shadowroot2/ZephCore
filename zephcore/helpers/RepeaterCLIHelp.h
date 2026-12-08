@@ -189,6 +189,9 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		"get/set bl.brightness\n"
 #endif
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+		"get/set bl.charge [fade|on|off]\n"
+#endif
 		"get/set bl.end_time\nget/set bl.start_time\nget/set bl.timeout");
 #endif
 #endif

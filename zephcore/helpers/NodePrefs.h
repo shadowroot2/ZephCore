@@ -244,7 +244,7 @@ struct NodePrefs {
 	uint16_t bl_start_min;
 	uint16_t bl_end_min;
 
-	/* Charge light on a PWM backlight ("clock.charge",
+	/* Charge light on a PWM backlight ("bl.charge",
 	 * CONFIG_ZEPHCORE_UI_CHARGE_BREATH): CHARGE_LIGHT_*. */
 	uint8_t charge_light;
 

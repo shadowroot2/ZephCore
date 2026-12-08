@@ -1704,19 +1704,23 @@ config ZEPHCORE_UI_BACKLIGHT_DEFAULT_PCT
 	default 50 if ZEPHCORE_UI_CLOCK_FACE
 	default 100
 	help
-	  bl.brightness (clock.brightness on a watch) on a node with no saved
+	  bl.brightness (the CLOCK page's Brightness on a watch) on a node with no saved
 	  value. A watch is close to the eye: half duty.
 
 config ZEPHCORE_UI_CHARGE_BREATH
 	bool "PWM backlight charge light"
 	depends on ZEPHCORE_UI_DISPLAY && $(dt_nodelabel_enabled,disp_backlight_pwm)
+	default y if !$(dt_alias_enabled,led0) && !$(dt_alias_enabled,led1) && \
+		     !$(dt_alias_enabled,lora-tx-led) && !$(dt_alias_enabled,lora-tx-pwm-led) && \
+		     !$(dt_alias_enabled,heartbeat-pwm-led) && \
+		     !$(dt_alias_enabled,low-battery-led) && !$(dt_alias_enabled,ble-status-led)
 	help
 	  While on external power, with the display off, the PWM backlight
-	  breathes; the light key (INPUT_KEY_L) steps it to lit, dark and
-	  back to breathing, and every plug-in starts with the breath. Not
-	  when the backlight is switched off or outside the bl.start_time ..
-	  bl.end_time window. The board's own charge indicator, for boards
-	  with no charge LED.
+	  breathes, stays lit or stays dark (bl.charge fade|on|off; the light
+	  key INPUT_KEY_L steps it). Not when the backlight is switched off
+	  or outside the bl.start_time .. bl.end_time window. On by default
+	  on a board with a PWM backlight and no LED (the aliases of
+	  ZEPHCORE_HAS_LEDS): its charge indicator.
 
 config ZEPHCORE_UI_DESIGN_JOYSTICK
 	bool "Full companion UI (joystick or keyboard driven)"
