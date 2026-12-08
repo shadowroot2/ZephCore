@@ -163,14 +163,15 @@ Not tested on hardware and not in releases yet.
   out of the list. Like a press, a turn first wakes the screen.
 - Elsewhere button E no longer pages: a short press lights the screen and the frontlight for `bl.timeout`, the
   clock face included (it stays up). Held 1 s with USB connected (as the M3 and T1000-E), it reboots into the UF2 bootloader, as
-  `start dfu`.
+  `start dfu`. To leave it: eject the `ThinkNodeM8` drive, press RESET once, or unplug the cable and plug it
+  back in with E held (eject and replug need the M8 bootloader with `dfu-exit.patch`).
 - The on-board SC7A20 accelerometer now feeds fall detection: `fall on`, `fall.sens`, as on the ThinkNode M3.
   Off by default; while off the accelerometer is put in power-down.
-- The clock face also shows the uptime (top left), the BLE state before the battery (no icon: off; the
-  Bluetooth rune: advertising; the rune inverted: phone connected), a location pin after it with the number of
-  satellites while the GPS is on (refreshed with the face, at least every minute),
-  and the number of messages waiting for the
-  app under the time (`MSG: N`).
+- The clock face: top left a battery icon filled to the charge and the percentage; top right an icon for each
+  thing that is on — BLE (the rune between dots while a phone is connected), tracking, geofence, navigation and
+  the GPS (filled with a fix) with the number of satellites (hidden at 0; refreshed with the face, at least every
+  minute). Between the top row and the time an envelope with the number of messages waiting for the app
+  (while there are any); under the time the uptime, centred. The date is larger and one row higher.
 - After a power-off the M8 powers on by holding button E and the encoder push together for a second; either
   alone, or a short press, leaves it off. Plugging in USB powers it on as before. Needs the M8 bootloader with
   `wake-off-no-dfu-button.patch` (`zephcore/tools/bootloader_thinknode_m8/`): E is its DFU button, and an
@@ -186,10 +187,12 @@ BACKLIGHT page steps off -> 10 -> 20 ... 100 % -> off. On every board with a sep
 `19:00` .. `7:00` is night only); outside it the backlight does not light, the screen works. Start equal to end
 (the default) is all day. In the help the backlight settings moved to `help ui.bl`.
 
-While the ThinkNode M8 is charging and its screen has gone dark, the frontlight slowly fades in and out
-(about 3 s per breath, up to `bl.brightness`, with a 1 s dark pause between breaths), and stops once the cell is full (100 %, as the M3 and T1000-E
-judge it; it stays stopped until the cable comes out). It stays dark when the backlight is switched off or outside the
-day/night window; a press lights the screen as usual and the breathing resumes when it times out.
+While the ThinkNode M8 is on USB and its screen has gone dark, the frontlight slowly fades in and out
+(2.4 s up, 1 s at full, 2.4 s down, 1 s dark; easing into full brightness rather than jumping to it; up
+to `bl.brightness`), a full cell included.
+Button E steps it: lit all the time, then dark, then breathing again; every plug-in starts with the breathing.
+It stays dark when the backlight is switched off or outside the day/night window; the encoder lights the screen
+as usual and the charge light resumes when it times out.
 
 ## LiPo profile: auto-shutdown at 3.3 V, never below 3.2 V
 

@@ -2378,109 +2378,208 @@ static void render_shutdown(void)
 }
 
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+/* Face icons, MSB first, rows padded to bytes. */
+struct face_icon {
+	const uint8_t *bits;
+	uint8_t w;
+	uint8_t h;
+};
+
 #ifndef ZEPHCORE_UI_SERVER
-/* Bluetooth rune, 8x13, MSB first. */
-static const uint8_t ble_icon[] = {
+static const uint8_t ble_bits[] = {	/* Bluetooth rune: advertising */
 	0x08, 0x0C, 0x0A, 0x49, 0x2A, 0x1C, 0x08, 0x1C, 0x2A, 0x49, 0x0A, 0x0C, 0x08,
 };
-#define BLE_ICON_W 8
-#define BLE_ICON_H 13
+static const uint8_t ble_conn_bits[] = {	/* the rune between dots: connected */
+	0x01, 0x00, 0x01, 0x80, 0x01, 0x40, 0x09, 0x20, 0x05, 0x40, 0x03, 0x80, 0xC1, 0x0C,
+	0x03, 0x80, 0x05, 0x40, 0x09, 0x20, 0x01, 0x40, 0x01, 0x80, 0x01, 0x00,
+};
+static const uint8_t msg_bits[] = {	/* envelope */
+	0xFF, 0xF8, 0xC0, 0x18, 0xA0, 0x28, 0x90, 0x48, 0x88, 0x88, 0x85, 0x08,
+	0x82, 0x08, 0x80, 0x08, 0xFF, 0xF8,
+};
+static const struct face_icon ble_icon = { ble_bits, 8, 13 };
+static const struct face_icon ble_conn_icon = { ble_conn_bits, 14, 13 };
+static const struct face_icon msg_icon = { msg_bits, 13, 9 };
 #endif
 #if ZEPHCORE_HAS_GPS
-/* Location pin, 9x13, MSB first, two bytes a row. */
-static const uint8_t gps_icon[] = {
+static const uint8_t gps_bits[] = {	/* location pin */
 	0x1C, 0x00, 0x63, 0x00, 0x41, 0x00, 0x88, 0x80, 0x9C, 0x80, 0x88, 0x80, 0x41, 0x00,
 	0x41, 0x00, 0x22, 0x00, 0x22, 0x00, 0x14, 0x00, 0x14, 0x00, 0x08, 0x00,
 };
-#define GPS_ICON_W 9
-#define GPS_ICON_H 13
+static const uint8_t gps_fix_bits[] = {	/* the pin filled: a fix */
+	0x1C, 0x00, 0x7F, 0x00, 0x7F, 0x00, 0xF7, 0x80, 0xE3, 0x80, 0xF7, 0x80, 0x7F, 0x00,
+	0x7F, 0x00, 0x3E, 0x00, 0x3E, 0x00, 0x1C, 0x00, 0x1C, 0x00, 0x08, 0x00,
+};
+static const struct face_icon gps_icon = { gps_bits, 9, 13 };
+static const struct face_icon gps_fix_icon = { gps_fix_bits, 9, 13 };
+#ifndef ZEPHCORE_UI_SERVER
+static const uint8_t trk_bits[] = {	/* pin sending waves: tracking */
+	0x07, 0x00, 0x08, 0x80, 0x50, 0x50, 0x92, 0x48, 0x90, 0x48, 0x48, 0x90,
+	0x08, 0x80, 0x05, 0x00, 0x05, 0x00, 0x02, 0x00,
+};
+static const uint8_t geo_bits[] = {	/* zone: geofence */
+	0x0E, 0x00, 0x31, 0x80, 0x40, 0x40, 0x40, 0x40, 0x84, 0x20, 0x8E, 0x20,
+	0x84, 0x20, 0x40, 0x40, 0x40, 0x40, 0x31, 0x80, 0x0E, 0x00,
+};
+static const uint8_t nav_bits[] = {	/* arrow: navigation */
+	0x04, 0x00, 0x04, 0x00, 0x0E, 0x00, 0x0E, 0x00, 0x1F, 0x00, 0x1F, 0x00,
+	0x3F, 0x80, 0x3B, 0x80, 0x71, 0xC0, 0x60, 0xC0, 0x80, 0x20,
+};
+static const struct face_icon trk_icon = { trk_bits, 13, 10 };
+static const struct face_icon geo_icon = { geo_bits, 11, 11 };
+static const struct face_icon nav_icon = { nav_bits, 11, 11 };
+#endif
 #endif
 
-/* Watch face: uptime top left; BLE state, GPS and battery top right; local
- * HH:MM as large as the panel allows, the count of messages waiting for
- * the app under it and the date centered on the bottom row. The 6x8 cell
- * has a blank last column and row. BLE: no icon when off, the rune while
- * advertising, the rune inverted while a client is connected. GPS: the pin
- * and the satellites in view while the receiver is on, as last pushed (the
- * count alone never repaints the face). */
+#define FACE_ICON_GAP   4
+#define FACE_DATE_SCALE 3	/* the 6x8 font, 18x24 a cell */
+#define FACE_BATT_TERM_W 3	/* the terminal, on the right */
+#define FACE_BATT_TERM_H 7
+#define FACE_BATT_W     30	/* a 27x13 body and the terminal */
+#define FACE_BATT_H     13
+#define FACE_BATT_FILL  (FACE_BATT_W - FACE_BATT_TERM_W - 2) /* the inside at 100 % */
+
+/* The battery at x, centred on a text row at y: the inside of the body
+ * filled to the charge, from the far end towards the terminal. */
+static void face_battery_draw(int x, int y, uint8_t pct)
+{
+	int top = y + MAX(0, (FONT_H - FACE_BATT_H) / 2);
+	int body_w = FACE_BATT_W - FACE_BATT_TERM_W;
+	int fill = (FACE_BATT_FILL * MIN(pct, 100) + 50) / 100;
+
+	mc_display_fill_rect(x, top, body_w, 1);
+	mc_display_fill_rect(x, top + FACE_BATT_H - 1, body_w, 1);
+	mc_display_fill_rect(x, top, 1, FACE_BATT_H);
+	mc_display_fill_rect(x + body_w - 1, top, 1, FACE_BATT_H);
+	mc_display_fill_rect(x + body_w, top + (FACE_BATT_H - FACE_BATT_TERM_H) / 2,
+			     FACE_BATT_TERM_W, FACE_BATT_TERM_H);
+	if (fill > 0) {
+		mc_display_fill_rect(x + 1, top + 1, fill, FACE_BATT_H - 2);
+	}
+}
+
+/* An icon at x, centred on a text row at y. */
+static void face_icon_draw(int x, int y, const struct face_icon *icon)
+{
+	mc_display_xbm(x, y + MAX(0, (FONT_H - icon->h) / 2), icon->bits, icon->w, icon->h);
+}
+
+/* Watch face. Top row: a battery (filled to the charge) and the percentage
+ * left, and in the right corner the icons of what is on — BLE (the rune
+ * between dots while a client is connected), tracking, geofence,
+ * navigation, GPS (filled with a fix) with the satellites in view, none at
+ * 0 (as last pushed: the count alone never repaints the face). Then local
+ * HH:MM as large as the panel allows, above it an envelope with the count of
+ * messages waiting for the app while there are any, under it the uptime, and
+ * the date one row above the bottom, the 6x8 font at FACE_DATE_SCALE. The
+ * 6x8 cell has a blank last column and row. */
 static void render_clock(void)
 {
 	char hhmm[6] = "--:--";
 	char date[11] = "";
 	char buf[16];
-	int right_x = DISP_W;
+	int x;
 
 	if (state.rtc_epoch > 1735689600) {
 		ui_format_local_clock(state.rtc_epoch, hhmm, sizeof(hhmm),
 				      date, sizeof(date));
 	}
 
+	/* Top left: the battery and the percentage. */
 	if (state.battery_mv > 0) {
+		face_battery_draw(0, TOP_BAR_Y, state.battery_pct);
 		snprintf(buf, sizeof(buf), "%u%%", state.battery_pct);
-		right_x -= (int)strlen(buf) * FONT_W;
-		mc_display_text(right_x, TOP_BAR_Y, buf, false);
+		mc_display_text(FACE_BATT_W + FACE_ICON_GAP, TOP_BAR_Y, buf, false);
 	}
 
-#if ZEPHCORE_HAS_GPS
-	if (state.gps_enabled) {
-		snprintf(buf, sizeof(buf), "%u", state.gps_satellites);
-		right_x -= FONT_W / 2 + (int)strlen(buf) * FONT_W;
-		mc_display_text(right_x, TOP_BAR_Y, buf, false);
-		right_x -= GPS_ICON_W + 1;
-		mc_display_xbm(right_x, TOP_BAR_Y + MAX(0, (FONT_H - GPS_ICON_H) / 2),
-			       gps_icon, GPS_ICON_W, GPS_ICON_H);
-	}
-#endif
+	/* Top right: the icons of what is on, laid out, then drawn. */
+	const struct face_icon *icons[5];
+	int n_icons = 0;
+	char sats[4] = "";
+	int group_w = 0;
+
 #ifndef ZEPHCORE_UI_SERVER
 	if (state.ble_enabled) {
-		int icon_x = right_x - FONT_W / 2 - BLE_ICON_W - 1;
-		int icon_y = TOP_BAR_Y + MAX(0, (FONT_H - BLE_ICON_H) / 2);
-
-		mc_display_xbm(icon_x, icon_y, ble_icon, BLE_ICON_W, BLE_ICON_H);
-		if (ble_link_up()) {
-			mc_display_invert_rect(icon_x - 1, TOP_BAR_Y, BLE_ICON_W + 2, FONT_H);
-		}
-		right_x = icon_x - 1;
+		icons[n_icons++] = ble_link_up() ? &ble_conn_icon : &ble_icon;
 	}
 #endif
-
-	/* Uptime in what is left on the left; minutes go first when it is
-	 * short of room. */
-	uint32_t up_s = (uint32_t)(k_uptime_get() / 1000);
-	uint32_t up_d = up_s / 86400U;
-	uint32_t up_h = (up_s % 86400U) / 3600U;
-	uint32_t up_m = (up_s % 3600U) / 60U;
-
-	if (up_d > 0) {
-		snprintf(buf, sizeof(buf), "%ud %uh %um", up_d, up_h, up_m);
-		if ((int)strlen(buf) * FONT_W > right_x - FONT_W / 2) {
-			snprintf(buf, sizeof(buf), "%ud %uh", up_d, up_h);
-		}
-	} else {
-		snprintf(buf, sizeof(buf), "%uh %um", up_h, up_m);
-	}
-	mc_display_text(0, TOP_BAR_Y, buf, false);
-
-	int top = TOP_BAR_Y + FONT_H;
-	int date_y = DISP_H - FONT_H - 2;
+#if ZEPHCORE_HAS_GPS
 #ifndef ZEPHCORE_UI_SERVER
-	int bottom = date_y - FONT_H;	/* the message row */
-#else
-	int bottom = date_y;
+	if (state.tracking_enabled) {
+		icons[n_icons++] = &trk_icon;
+	}
+	if (state.geo_enabled) {
+		icons[n_icons++] = &geo_icon;
+	}
+	if (state.nav_active) {
+		icons[n_icons++] = &nav_icon;
+	}
 #endif
-	int scale = MAX(1, MIN(DISP_W / 30, (bottom - top) / 8));
-	int x = (DISP_W - (30 * scale - scale)) / 2;
-	int y = top + (bottom - top - 7 * scale) / 2;
+	if (state.gps_enabled) {
+		icons[n_icons++] = state.gps_has_fix ? &gps_fix_icon : &gps_icon;
+		if (state.gps_satellites > 0) {
+			snprintf(sats, sizeof(sats), "%u", state.gps_satellites);
+		}
+	}
+#endif
+	for (int i = 0; i < n_icons; i++) {
+		group_w += icons[i]->w + (i ? FACE_ICON_GAP : 0);
+	}
+	if (sats[0]) {
+		group_w += 1 + (int)strlen(sats) * FONT_W;
+	}
+	x = DISP_W - group_w;
+	for (int i = 0; i < n_icons; i++) {
+		face_icon_draw(x, TOP_BAR_Y, icons[i]);
+		x += icons[i]->w + FACE_ICON_GAP;
+	}
+	if (sats[0]) {
+		mc_display_text(x - FACE_ICON_GAP + 1, TOP_BAR_Y, sats, false);
+	}
 
+	/* Between the top row and the date, evenly spaced: the messages waiting
+	 * (only while there are any; its place is kept), the clock, the uptime. */
+	int top = TOP_BAR_Y + FONT_H;
+	int date_h = 7 * FACE_DATE_SCALE;
+	int date_y = DISP_H - LINE_H - date_h - 2;
+	int avail = date_y - top;
+	int scale = MAX(1, MIN(DISP_W / 30, (avail - 2 * FONT_H - 8) / 8));
+	int gap = MAX(0, (avail - 2 * FONT_H - 7 * scale) / 4);
+	int msg_y = top + gap;
+	int y = msg_y + FONT_H + gap;
+	int up_y = y + 7 * scale + gap;
+
+	x = (DISP_W - (30 * scale - scale)) / 2;
 	mc_display_text_scaled(MAX(0, x), MAX(0, y), hhmm, scale);
 #ifndef ZEPHCORE_UI_SERVER
-	int clock_end = y + 7 * scale;
+	if (state.msg_count > 0) {
+		int w;
 
-	snprintf(buf, sizeof(buf), "MSG: %u", state.msg_count);
-	draw_centered(clock_end + (date_y - clock_end - FONT_H) / 2, buf);
+		snprintf(buf, sizeof(buf), "%u", state.msg_count);
+		w = msg_icon.w + FACE_ICON_GAP + (int)strlen(buf) * FONT_W;
+		x = (DISP_W - w) / 2;
+		face_icon_draw(x, msg_y, &msg_icon);
+		mc_display_text(x + msg_icon.w + FACE_ICON_GAP, msg_y, buf, false);
+	}
+#else
+	ARG_UNUSED(msg_y);
 #endif
+
+	uint32_t up_s = (uint32_t)(k_uptime_get() / 1000);
+
+	if (up_s >= 86400U) {
+		snprintf(buf, sizeof(buf), "%ud %uh %um", up_s / 86400U,
+			 (up_s % 86400U) / 3600U, (up_s % 3600U) / 60U);
+	} else {
+		snprintf(buf, sizeof(buf), "%uh %um", up_s / 3600U, (up_s % 3600U) / 60U);
+	}
+	draw_centered(up_y, buf);
+
 	if (date[0]) {
-		draw_centered(date_y, date);
+		int date_w = (int)strlen(date) * 6 * FACE_DATE_SCALE - FACE_DATE_SCALE;
+
+		mc_display_text_scaled(MAX(0, (DISP_W - date_w) / 2), date_y, date,
+				       FACE_DATE_SCALE);
 	}
 }
 #endif
@@ -2839,6 +2938,11 @@ void ui_pages_set_tracking(bool enabled, uint16_t interval_minutes)
 {
 	state.tracking_enabled = enabled;
 	state.tracking_interval_minutes = interval_minutes;
+}
+
+void ui_pages_set_geofence(bool enabled)
+{
+	state.geo_enabled = enabled;
 }
 
 void ui_pages_set_home_status(int status)

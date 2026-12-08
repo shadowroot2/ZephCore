@@ -2513,6 +2513,14 @@ static bool companion_tracking_set_enabled(bool enabled, char *reply, bool silen
 /* Geofence toggle (ADR 0011). Tracking, nav and sos outrank geo: while one
  * of them runs, geo leaves the GPS alone. Duty memory is prefs.gps_interval
  * and the last GPS user out powers the GPS down. */
+static void companion_geo_ui_update(void)
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+	ui_pages_set_geofence((companion_geo.flags & GEO_FLAG_ENABLED) != 0);
+#endif
+	ui_request_render();
+}
+
 static bool companion_geo_set_enabled(bool enabled, char *reply)
 {
 	if (companion_home.save_active) {
@@ -2546,6 +2554,7 @@ static bool companion_geo_set_enabled(bool enabled, char *reply)
 		}
 		companion_mesh.prefs.geo_on = 1;
 		save_prefs_to_flash();
+		companion_geo_ui_update();
 		snprintf(reply, CLI_REPLY_SIZE, "OK - geo on (radius %u m)",
 			 companion_mesh.prefs.geo_radius_m);
 		return true;
@@ -2554,6 +2563,7 @@ static bool companion_geo_set_enabled(bool enabled, char *reply)
 	companion_mesh.prefs.geo_on = 0;
 	save_prefs_to_flash();
 	companion_gps_user_left();
+	companion_geo_ui_update();
 	strcpy(reply, "OK - geo off");
 	return true;
 }
@@ -5378,6 +5388,7 @@ int main(void)
 		}
 		gps_set_poll_interval_sec(GEO_DUTY_SEC);
 		geofence_boot_arm(&companion_geo.fsm);
+		companion_geo_ui_update();
 		LOG_INF("geo: restored from prefs (radius %u m)",
 			companion_mesh.prefs.geo_radius_m);
 	}

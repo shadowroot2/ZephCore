@@ -1699,12 +1699,13 @@ config ZEPHCORE_UI_CLOCK_FACE
 	  Meant for watch-style boards.
 
 config ZEPHCORE_UI_CHARGE_BREATH
-	bool "Breathing PWM backlight while charging"
+	bool "PWM backlight charge light"
 	depends on ZEPHCORE_UI_DISPLAY && $(dt_nodelabel_enabled,disp_backlight_pwm)
 	help
-	  While on external power and the cell is not yet full, the PWM
-	  backlight fades in and out with the display off. Not when the
-	  backlight is switched off or outside the bl.start_time ..
+	  While on external power, with the display off, the PWM backlight
+	  breathes; the light key (INPUT_KEY_L) steps it to lit, dark and
+	  back to breathing, and every plug-in starts with the breath. Not
+	  when the backlight is switched off or outside the bl.start_time ..
 	  bl.end_time window. The board's own charge indicator, for boards
 	  with no charge LED.
 

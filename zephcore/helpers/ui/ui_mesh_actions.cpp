@@ -612,7 +612,7 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 	mc_display_backlight_clock(s_rtc_clock->getCurrentTime());
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH)
-	mc_display_backlight_breathe(ui_battery_charging());
+	mc_display_backlight_breathe(ui_external_power_present());
 #endif
 
 	ui_push_radio_state(*s_lora_radio);

@@ -309,13 +309,6 @@ void ui_set_power_source_provider(bool (*provider)(void));
 bool ui_external_power_present(void);
 
 /**
- * On external power and the cell not yet full. Full is the board curve's
- * 100 %, as the charge LEDs read it (every 30 s); once seen it holds until
- * the power goes, so the post-charge sag does not restart the charge.
- */
-bool ui_battery_charging(void);
-
-/**
  * Lazy battery refresh: re-read the ADC only if cached value is stale.
  * Called from the page render path so the ADC fires at most once per
  * 30 s and only when the display is actually being drawn.

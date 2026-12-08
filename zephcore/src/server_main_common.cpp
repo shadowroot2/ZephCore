@@ -924,7 +924,7 @@ static void server_event_loop(void)
 			mc_display_backlight_clock(rtc_clock.getCurrentTime());
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH)
-			mc_display_backlight_breathe(ui_battery_charging());
+			mc_display_backlight_breathe(ui_external_power_present());
 #endif
 
 #ifdef ZEPHCORE_LORA

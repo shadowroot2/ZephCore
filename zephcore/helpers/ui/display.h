@@ -172,11 +172,14 @@ uint8_t mc_display_get_backlight_pct(void);
 void mc_display_set_backlight_window(uint16_t start_min, uint16_t end_min);
 void mc_display_backlight_clock(uint32_t utc_epoch);
 
-/* Charging breath (CONFIG_ZEPHCORE_UI_CHARGE_BREATH): true fades the PWM
- * backlight in and out while the display is off (not when the backlight is
- * switched off or outside the window); false ends it. Polled by the caller;
- * no-op without the option. */
+/* Charge light (CONFIG_ZEPHCORE_UI_CHARGE_BREATH): true runs the PWM
+ * backlight's charge indication while the display is off (not when the
+ * backlight is switched off or outside the window); false ends it and
+ * resets its mode. Polled by the caller; no-op without the option. */
 void mc_display_backlight_breathe(bool on);
+/* The charge light's next mode: breathing -> lit -> dark -> breathing.
+ * False (nothing done) while no charge light is requested. */
+bool mc_display_charge_light_next(void);
 
 /**
  * Rotate the panel 180 degrees, for cases that mount the screen upside down

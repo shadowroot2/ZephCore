@@ -1317,16 +1317,20 @@ shared power-off path; e-paper retains the final frame.
 
 With `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8) a **clock face** covers the page after `clock.timeout`
 seconds without a press (`clock_timeout_s`, default 30, `0` = never; applied at boot on every role): local `HH:MM`
-in the 6x8 font magnified to the panel (`mc_display_text_scaled()`), the count of messages waiting for the app
-(`MSG: N`, companion only) under it, the date `DD.MM.YYYY` centered on the bottom row, the uptime top left and the
-battery percentage top right, preceded on a companion by the BLE state (no icon when BLE is off, the rune while
-advertising, the rune inverted while a BLE client is connected) and, on a board with GNSS, a location pin and the
-satellites in view while the GPS is on (the count is drawn as last pushed, it never triggers a repaint: it moves
-with the minute or any other redraw); the uptime drops its minutes when that row runs short; no top bar or page dots. A new message count
-repaints the face silently with the display off, as it does the Messages page. It is not a page: navigation is unchanged. On
-the face a press with the display off only lights it and a press while it is lit takes the face down (both
-consumed like a wake); every other press restarts the wait. It does not come up while
-navigation is active.
+in the 6x8 font magnified to the panel (`mc_display_text_scaled()`); above it, under the top row, an envelope with the
+count of messages waiting for the app (companion, only while there are any; its row is kept), under it the uptime,
+and the date `DD.MM.YYYY` one row above the bottom in the 6x8 font at 3x. The top row has on the left a battery icon,
+terminal to the right, its inside filled to the charge from the left (`face_battery_draw()`, 30x13, 25 px at
+100 %), followed by the percentage, and in the right corner an icon for each thing that is on: BLE (the rune
+between dots while a BLE client is connected), tracking, geofence (`ui_pages_set_geofence()`), navigation and the
+GPS (the pin filled while there is a fix) with the satellites in view, no number at 0 (drawn as last pushed,
+never a repaint of its own: it moves with the minute or any other redraw); no top bar or page dots. A new message count repaints the face silently with the display off, as it does the Messages page.
+It is not a page: navigation is unchanged. On the face a press with the display off only lights it and a press
+while it is lit takes the face down (both consumed like a wake); every other press restarts the wait. It does not
+come up while navigation is active. While it is up, `ui_set_clock()` schedules a render when the minute turns
+over, so it lags the minute by up to one clock push (companion housekeeping, 5 s; repeater and room server, the
+maintenance wake, up to 60 s). E-paper renders with the display off, so the face stays current after the auto-off
+with the backlight off; other panels render only while on.
 
 A rotary encoder (`gpio-qdec` node, `UI_HAS_WHEEL`, `INPUT_REL_WHEEL`: ThinkNode M8) steps once per detent and
 flips the pages, the Public page included. There a short ENTER enters the list (`feed_focus`, the first row,
@@ -1334,14 +1338,16 @@ Public, highlighted; the hint reads "Push to select" / "Push: open E: back"); th
 turn that pages forward walks up), walks the conversation list, the open conversation's pages
 (`ui_chat_page_before()` towards the newest) and the quick-reply picker, and ENTER goes one level down as the
 hold does elsewhere (`feed_enter()`: conversation, quick replies, the reply sent). The light key steps back up
-(`feed_back()`: picker, conversation, out of the list) while the display is lit. It wakes the display and takes the
-clock face down as a press does. A **light key** (`INPUT_KEY_L`, ThinkNode M8 button E) only lights the display
-and backlight for the auto-off interval (`mc_display_on()`), the clock face included, which stays up; held 1 s (the M3
-and T1000-E long press) on external power (`ui_external_power_present()`) it reboots into the update bootloader as `start dfu` does
-(`light_hold_handler()`, `CONFIG_ZEPHCORE_CLI_DFU`). While it is up, `ui_set_clock()` schedules a render when the minute turns over, so it lags
-the minute by up to one clock push (companion housekeeping, 5 s; repeater and room server, the maintenance wake,
-up to 60 s). E-paper renders with the display off, so the face stays current after the auto-off with the
-backlight off; other panels render only while on.
+(`feed_back()`: picker, conversation, out of the list) while the display is lit. A turn wakes the display and
+takes the clock face down as a press does.
+
+A **light key** (`INPUT_KEY_L`, ThinkNode M8 button E) only lights the display and backlight for the auto-off
+interval (`mc_display_on()`), the clock face included, which stays up. Held 1 s (the M3 and T1000-E long press)
+on external power (`ui_external_power_present()`) it reboots into the UF2 bootloader as `start dfu` does
+(`light_hold_handler()`, `CONFIG_ZEPHCORE_CLI_DFU`). That bootloader stays up with no timeout once the host mounts
+its drive; on the M8 it is left by ejecting the drive, one RESET press, or unplugging USB and plugging it back in
+with E held (eject and replug come from `tools/bootloader_thinknode_m8/dfu-exit.patch`;
+Adafruit/OTAFIX 0.9.2 ignores an eject).
 
 The **Backlight** page and the `bl [on|off]` command are one switch
 (`setBacklightEnabled()` in `helpers/NodePrefs.h`): off moves `bl_timeout_ms` into
@@ -1361,10 +1367,11 @@ it `backlight_set()` keeps the backlight dark, blinks included, while the displa
 the end is earlier, start equal to end is all day, and a clock that is not set leaves it open. The window is
 checked against each clock push (`mc_display_backlight_clock()`, next to `ui_set_clock()` on both role loops),
 so it switches up to one push late. With `CONFIG_ZEPHCORE_UI_CHARGE_BREATH` (ThinkNode M8, which has no charge LED),
-while charging (`ui_battery_charging()`: external power and the cell
-below the board curve's 100 %, the full-charge rule of the M3 and T1000-E charge LEDs, latched until the power
-goes so the post-charge sag does not restart it; polled next to the clock push) a PWM backlight **breathes** with the display off (`mc_display_backlight_breathe()`): a squared
-ramp 0 -> `bl.brightness` -> 0 in 40 ms steps (3.2 s), then 1 s dark. Not while the backlight is switched off or outside
+while on external power (`ui_external_power_present()`, polled next to the clock push, full charge included) a
+PWM backlight **breathes** with the display off (`mc_display_backlight_breathe()`): 0 -> `bl.brightness`
+-> 0 along a squared smoothstep in 40 ms steps, 2.4 s each way, held 1 s at the top and 1 s dark at the bottom. The light key, with the display off, steps
+it to lit at `bl.brightness`, then dark, then breathing again (`mc_display_charge_light_next()`); every plug-in
+starts with the breath. Not while the backlight is switched off or outside
 the window; the display coming on takes it over (`breath_lock`), the auto-off hands it back, and
 `mc_display_off()` (power-off) ends it dark. In the remote help the backlight lines are `help ui.bl`, reached from the
 last line of `ui` on the server roles (their group list is full) and listed among the groups on the companion.

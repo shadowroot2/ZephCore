@@ -157,6 +157,7 @@ struct ui_state {
 	/* Tracking page */
 	bool     tracking_enabled;
 	uint16_t tracking_interval_minutes;
+	bool     geo_enabled;	/* geofence armed (geo on) */
 
 	/* Buzzer page */
 	uint8_t  buzzer_mode;      /* ZEPHCORE_BUZZER_{OFF,ON,VIBRATE} */
@@ -210,6 +211,7 @@ void ui_pages_sos_waiting(void);
 void ui_pages_sos_sent(bool success);
 void ui_pages_sos_clear(void);
 void ui_pages_set_tracking(bool enabled, uint16_t interval_minutes);
+void ui_pages_set_geofence(bool enabled);
 /* How many text rows the PUBLIC feed shows per page (the N/M counter takes
  * the last row).  Used to step the feed cursor by one page. */
 int ui_pages_feed_page_rows(void);

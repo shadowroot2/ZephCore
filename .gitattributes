@@ -23,3 +23,4 @@ zephcore/tools/bootloader_thinknode_m8/gcc15.patch -text
 *.jpg binary
 *.png binary
 *.pdf binary
+zephcore/tools/bootloader_thinknode_m8/dfu-exit.patch -text

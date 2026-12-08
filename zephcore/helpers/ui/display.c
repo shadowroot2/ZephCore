@@ -261,17 +261,22 @@ void mc_display_backlight_blink(uint8_t times)
 }
 
 #if CHARGE_BREATH
-/* Charging breath: while requested and the display is off, the PWM
- * backlight fades in and out (squared ramp up to backlight_pct). Never
- * while the backlight is switched off or outside the day/night window.
- * breath_lock orders the breath writes against the display coming on. */
+/* Charge light: while requested and the display is off, the PWM backlight
+ * breathes (squared ramp up to backlight_pct), stays lit or stays dark —
+ * breath_mode, stepped by mc_display_charge_light_next(), back to the
+ * breath when the request ends. Never while the backlight is switched off
+ * or outside the day/night window. breath_lock orders these writes against
+ * the display coming on. */
 #define BREATH_STEP_MS  40
-#define BREATH_STEPS    40	/* per fade: 1.6 s in, 1.6 s out */
+#define BREATH_STEPS    60	/* per fade: 2.4 s in, 2.4 s out */
 #define BREATH_PAUSE_MS 1000	/* dark between a fade-out and the next fade-in */
+#define BREATH_HOLD_MS  1000	/* lit at the top before the fade-out */
 static struct k_work_delayable breath_work;
 static K_MUTEX_DEFINE(breath_lock);
 static bool breath_requested;
 static uint8_t breath_phase;
+enum { BREATH_MODE_BREATHE, BREATH_MODE_LIT, BREATH_MODE_DARK, BREATH_MODE_COUNT };
+static uint8_t breath_mode;
 
 static bool breath_may_run(void)
 {
@@ -290,12 +295,22 @@ static void breath_handler(struct k_work *work)
 		k_mutex_unlock(&breath_lock);
 		return;
 	}
-	uint32_t i = breath_phase < BREATH_STEPS ? breath_phase : 2U * BREATH_STEPS - breath_phase;
-	uint32_t pulse = (uint32_t)((uint64_t)backlight_pwm.period * backlight_pct * i * i /
-				    (100U * BREATH_STEPS * BREATH_STEPS));
+	if (breath_mode != BREATH_MODE_BREATHE) {
+		backlight_pwm_write(breath_mode == BREATH_MODE_LIT);
+		k_mutex_unlock(&breath_lock);
+		return;
+	}
+	/* Smoothstep s = 3t^2 - 2t^3 (t = i/N, s scaled by N^3), squared for the
+	 * eye: slow out of the dark, easing into the top. */
+	uint64_t i = breath_phase < BREATH_STEPS ? breath_phase : 2U * BREATH_STEPS - breath_phase;
+	uint64_t n3 = (uint64_t)BREATH_STEPS * BREATH_STEPS * BREATH_STEPS;
+	uint64_t s = 3U * BREATH_STEPS * i * i - 2U * i * i * i;
+	uint32_t pulse = (uint32_t)((uint64_t)backlight_pwm.period * backlight_pct / 100U *
+				    s / n3 * s / n3);
 
 	(void)pwm_set_pulse_dt(&backlight_pwm, pulse);
-	k_work_reschedule(&breath_work, K_MSEC(i == 0 ? BREATH_PAUSE_MS : BREATH_STEP_MS));
+	k_work_reschedule(&breath_work, K_MSEC(i == 0 ? BREATH_PAUSE_MS :
+					       i == BREATH_STEPS ? BREATH_HOLD_MS : BREATH_STEP_MS));
 	breath_phase = (uint8_t)((breath_phase + 1U) % (2U * BREATH_STEPS));
 	k_mutex_unlock(&breath_lock);
 }
@@ -310,11 +325,13 @@ static void breath_kick(void)
 	}
 }
 
-/* Ends the breath with the backlight dark; request cleared. */
+/* Ends the charge light with the backlight dark; request cleared, the next
+ * one starts with the breath. */
 static void breath_stop(void)
 {
 	k_mutex_lock(&breath_lock, K_FOREVER);
 	breath_requested = false;
+	breath_mode = BREATH_MODE_BREATHE;
 	k_work_cancel_delayable(&breath_work);
 	if (!backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
 		(void)pwm_set_pulse_dt(&backlight_pwm, 0);
@@ -339,6 +356,23 @@ void mc_display_backlight_breathe(bool on)
 	breath_kick();
 #else
 	ARG_UNUSED(on);
+#endif
+}
+
+bool mc_display_charge_light_next(void)
+{
+#if CHARGE_BREATH
+	if (!disp_initialized || !breath_requested) {
+		return false;
+	}
+	k_mutex_lock(&breath_lock, K_FOREVER);
+	breath_mode = (uint8_t)((breath_mode + 1U) % BREATH_MODE_COUNT);
+	breath_phase = 0;
+	k_work_reschedule(&breath_work, K_NO_WAIT);
+	k_mutex_unlock(&breath_lock);
+	return true;
+#else
+	return false;
 #endif
 }
 

@@ -1482,14 +1482,21 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* The light key (KEY_L): a press lights the display and its backlight
 	 * for the auto-off interval and does nothing else; the clock face
-	 * stays up. On an encoder board's entered feed it steps back. Held on
-	 * external power it enters DFU (light_hold_handler). */
+	 * stays up. On an encoder board's entered feed it steps back; charging
+	 * with the display off, it steps the charge light. Held on external
+	 * power it enters DFU (light_hold_handler). */
 	if (code == INPUT_KEY_L) {
 #ifdef CONFIG_ZEPHCORE_CLI_DFU
 		if (evt->value) {
 			k_work_reschedule(&light_hold_work, K_MSEC(LIGHT_HOLD_DFU_MS));
 		} else {
 			k_work_cancel_delayable(&light_hold_work);
+		}
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+		/* Charging, display off: it steps the charge light instead. */
+		if (evt->value && !mc_display_is_on() && mc_display_charge_light_next()) {
+			return;
 		}
 #endif
 #if UI_HAS_WHEEL && !defined(ZEPHCORE_UI_SERVER)
