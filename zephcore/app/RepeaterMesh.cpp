@@ -1490,11 +1490,6 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
    * Set unconditionally: a stale value would shrink the next reply. */
   _cli.setReplyHeaderUsed(hdr_used);
 
-  if (repeater_cli_ota_command(command)) {
-    strcpy(reply, "Unknown command");
-    return;
-  }
-
   // ZEPHCORE: remote help is one bounded response per category. The complete
   // catalogue is local-only because it cannot fit in one mesh CLI packet.
   if (sender_timestamp != 0) {

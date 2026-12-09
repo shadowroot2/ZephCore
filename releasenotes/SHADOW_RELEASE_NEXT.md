@@ -57,6 +57,15 @@ changes it.
 `set bat.alert.threshold` now takes 2800 to 4200 mV. `0` no longer means "no alerts": use `bat.alert off`; a stored `0` loads as `bat.alert off`,
 and a stored value outside the range moves to its nearest end.
 
+## Repeaters update over BLE again
+
+`start ota` works on repeaters and bridges again, over USB and over LoRa. On nRF52 it reboots
+into the Adafruit bootloader's BLE DFU, and nRF Connect / nRF DFU on the phone uploads
+`<board>-repeater-<commit>.zip`, which every nRF52 build now puts next to the UF2. The firmware
+needs no Bluetooth for this. ESP32 repeaters built with WiFi OTA get their `start ota` / `stop ota`
+back too. Not yet checked on hardware: whether the bootloader returns to the firmware by itself
+when no phone connects; until then send `start ota` over LoRa with care.
+
 ## Repeaters: auto-shutdown without the notice
 
 On repeaters, bridges and room servers `set autoshutdown.threshold` now goes down to 2500 mV

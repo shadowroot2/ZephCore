@@ -22,6 +22,11 @@ case $format in
 		[[ -f $src ]] || { echo "missing $src" >&2; exit 1; }
 		cp "$src" "${out}.uf2"
 		echo "${out}.uf2"
+		# nRF52: the Adafruit bootloader's BLE DFU package for `start ota`.
+		if [[ -f ${build_dir}/zephyr/zephyr.zip ]]; then
+			cp "${build_dir}/zephyr/zephyr.zip" "${out}.zip"
+			echo "${out}.zip"
+		fi
 		;;
 	esp-sysbuild)
 		[[ -n $chip ]] || { echo "chip is required for esp-sysbuild" >&2; exit 2; }

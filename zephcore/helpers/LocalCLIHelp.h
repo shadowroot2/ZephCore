@@ -411,6 +411,12 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"stats-charge\r\n"
 		"clear stats\r\n"
 		"start dfu\r\n"
+#if defined(CONFIG_SOC_SERIES_NRF52) || IS_ENABLED(CONFIG_ZEPHCORE_WIFI_OTA)
+		"start ota\r\n"
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_WIFI_OTA)
+		"stop ota\r\n"
+#endif
 		"reboot\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
@@ -507,8 +513,11 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if defined(CONFIG_SOC_SERIES_NRF52) || defined(CONFIG_SOC_RP2040)
 		"start dfu\r\n"
 #endif
+#if defined(CONFIG_SOC_SERIES_NRF52) || IS_ENABLED(CONFIG_ZEPHCORE_WIFI_OTA)
+		"start ota\r\n"
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_WIFI_OTA)
-		"start ota\r\nstop ota\r\n"
+		"stop ota\r\n"
 #endif
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0

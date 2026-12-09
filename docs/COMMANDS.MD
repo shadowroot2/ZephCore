@@ -304,6 +304,8 @@ help
    ├─ get dc.restarts (кроме SX127x)
    ├─ get bootloader.ver
    ├─ start dfu (при поддержке)
+   ├─ start ota (nRF52, ESP32 с WiFi OTA)
+   ├─ stop ota (ESP32 с WiFi OTA)
    ├─ reboot
    └─ shutdown y (при CONFIG_POWEROFF)
 ```

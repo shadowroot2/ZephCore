@@ -47,6 +47,12 @@
 #define REPEATER_HELP_HAS_CHARGE_WAIT 1
 #define REPEATER_HELP_HAS_AUTO_SHUTDOWN 1
 #endif
+/* `start ota`: the bootloader's BLE DFU on nRF52, the WiFi OTA server where built. */
+#if !defined(__ZEPHYR__) || defined(CONFIG_SOC_SERIES_NRF52) || defined(CONFIG_ZEPHCORE_WIFI_OTA)
+#define REPEATER_HELP_HAS_OTA 1
+#else
+#define REPEATER_HELP_HAS_OTA 0
+#endif
 #define REPEATER_HELP_HAS_LEDS (REPEATER_HELP_HAS_RADIO_LED || REPEATER_HELP_HAS_HB_LED)
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY)
 #define REPEATER_HELP_HAS_DISPLAY 1
@@ -66,11 +72,6 @@
 #define REMOTE_HELP_STRING(name, value) \
 	static const char name[] = value; \
 	static_assert(sizeof(name) <= REPEATER_REMOTE_HELP_CAP)
-
-static inline bool repeater_cli_ota_command(const char *line)
-{
-	return strncmp(line, "start ota", 9) == 0 || strncmp(line, "stop ota", 8) == 0;
-}
 
 static inline const char *repeater_remote_cli_help(const char *line, bool bridge_ble = true)
 {
@@ -264,6 +265,12 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"get bootloader.ver\n"
 #if defined(CONFIG_ZEPHCORE_CLI_DFU)
 		"start dfu\n"
+#endif
+#if REPEATER_HELP_HAS_OTA
+		"start ota\n"
+#endif
+#if defined(CONFIG_ZEPHCORE_WIFI_OTA)
+		"stop ota\n"
 #endif
 		"reboot"
 #if defined(CONFIG_POWEROFF)

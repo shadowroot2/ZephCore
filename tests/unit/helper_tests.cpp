@@ -262,10 +262,6 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
         CHECK(std::strlen(reply) < 158);
     }
     CHECK(repeater_remote_cli_help("help unknown") == nullptr);
-	CHECK(repeater_cli_ota_command("start ota"));
-	CHECK(repeater_cli_ota_command("stop ota"));
-	CHECK(repeater_cli_ota_command("start ota now"));
-	CHECK(!repeater_cli_ota_command("start dfu"));
 	CHECK(std::strstr(repeater_remote_cli_help("help"), "| bridge | bridge.cfg |") != nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help bridge"), "get bridge.mac") != nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help bridge"), "set bridge.key") == nullptr);
@@ -344,8 +340,7 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
     CHECK(std::strstr(repeater_remote_cli_help("help find"), "flood.") == nullptr);
     CHECK(repeater_remote_cli_help("help mesh.2") == nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help access"), "setperm") != nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "start ota") == nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "stop ota") == nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "start ota") != nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help"), "| bat |") != nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help"), "batt") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help power"), "bat.alert.threshold") == nullptr);
