@@ -882,6 +882,7 @@ Autonomous operation features:
 - **Node state**: ACL, regions, transport keys, `FwdFilter`, time sync and neighbours live in a `RepeaterShared` that the role passes in, with the packet manager; the forwarder's two sides share one
 - **Temporary radio params**: `tempradio` command applies freq/bw/sf/cr via `LoRaRadio::setRadioOverride()` (does not mutate `_prefs`); auto-revert timer calls `clearRadioOverride()` to fall back to saved prefs
 - **WiFi+MQTT uplink** (ESP32, `CONFIG_ZEPHCORE_REPEATER_UPLINK`): `RepeaterUplink.cpp` reports packets observer-style while still repeating; configured via `set uplink.*` CLI
+- **No Bluetooth; BLE update by the bootloader**: `boards/common/repeater.conf` sets `CONFIG_BT=n`, so the image carries no BLE host, controller or DFU service, and nothing in it drives the nRF52 RADIO (it stays in its reset state, off). `start ota` on nRF52 writes GPREGRET 0xA8 and resets; the Adafruit bootloader runs BLE DFU with its own stack and takes `<board>-<role>-<commit>.zip`. The radio is on only while the bootloader is.
 
 ### 6.3.1 ForwarderMesh
 
