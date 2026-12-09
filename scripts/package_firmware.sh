@@ -24,8 +24,9 @@ case $format in
 		echo "${out}.uf2"
 		# nRF52: the Adafruit bootloader's BLE DFU package for `start ota`.
 		if [[ -f ${build_dir}/zephyr/zephyr.zip ]]; then
-			cp "${build_dir}/zephyr/zephyr.zip" "${out}.zip"
-			echo "${out}.zip"
+			zip_out="firmware/${stem}-${role_tag}-OTA-${commit}.zip"
+			cp "${build_dir}/zephyr/zephyr.zip" "$zip_out"
+			echo "$zip_out"
 		fi
 		;;
 	esp-sysbuild)

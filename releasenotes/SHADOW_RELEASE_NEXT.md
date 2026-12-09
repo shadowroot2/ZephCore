@@ -61,7 +61,7 @@ and a stored value outside the range moves to its nearest end.
 
 `start ota` works on repeaters and bridges again, over USB and over LoRa. On nRF52 it reboots
 into the Adafruit bootloader's BLE DFU, and nRF Connect / nRF DFU on the phone uploads
-`<board>-repeater-<commit>.zip`, which every nRF52 build now puts next to the UF2. The firmware
+`<board>-repeater-OTA-<commit>.zip`, which every nRF52 build now puts next to the UF2. The firmware
 needs no Bluetooth for this. ESP32 repeaters built with WiFi OTA get their `start ota` / `stop ota`
 back too. Not yet checked on hardware: whether the bootloader returns to the firmware by itself
 when no phone connects; until then send `start ota` over LoRa with care.
