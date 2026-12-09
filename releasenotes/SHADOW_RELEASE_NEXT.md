@@ -54,8 +54,7 @@ The default `bat.alert.threshold` of repeaters and room servers is now the batte
 A node that already saved its battery settings keeps its threshold; `set bat.alert.threshold`
 changes it.
 
-`set bat.alert.threshold` now takes the battery's empty voltage (the 0% point of the curve) to
-4200 mV. `0` no longer means "no alerts": use `bat.alert off`; a stored `0` loads as `bat.alert off`,
+`set bat.alert.threshold` now takes 2800 to 4200 mV. `0` no longer means "no alerts": use `bat.alert off`; a stored `0` loads as `bat.alert off`,
 and a stored value outside the range moves to its nearest end.
 
 ## Repeaters: auto-shutdown without the notice

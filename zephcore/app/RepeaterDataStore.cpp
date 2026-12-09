@@ -115,11 +115,10 @@ bool RepeaterDataStore::loadBatteryPrefs(RepeaterBatteryPrefs& prefs) {
 	if (!legacy && !version2) {
 		/* 0 used to mean "no alerts"; a value outside the battery's range moves
 		 * to the nearest end of it. */
-		const uint16_t min_mv = battery_alert_min_mv(&battery_curve_default);
 		if (record.threshold_mv == 0) {
 			prefs.enabled = false;
-		} else if (record.threshold_mv < min_mv) {
-			prefs.threshold_mv = min_mv;
+		} else if (record.threshold_mv < BATTERY_ALERT_MIN_MV) {
+			prefs.threshold_mv = BATTERY_ALERT_MIN_MV;
 		} else if (record.threshold_mv > BATTERY_ALERT_MAX_MV) {
 			prefs.threshold_mv = BATTERY_ALERT_MAX_MV;
 		} else {
@@ -136,7 +135,7 @@ bool RepeaterDataStore::loadBatteryPrefs(RepeaterBatteryPrefs& prefs) {
 
 bool RepeaterDataStore::saveBatteryPrefs(const RepeaterBatteryPrefs& prefs) {
 	if (prefs.interval_hours < 1 || prefs.interval_hours > 168 ||
-	    prefs.threshold_mv < battery_alert_min_mv(&battery_curve_default) ||
+	    prefs.threshold_mv < BATTERY_ALERT_MIN_MV ||
 	    prefs.threshold_mv > BATTERY_ALERT_MAX_MV) return false;
 	if (!validAlertGroup(prefs.group_name, sizeof(prefs.group_name), prefs.group_private)) return false;
 	if (!_initialized && !begin()) return false;

@@ -312,7 +312,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set autoshutdown.threshold <mV> (" STRINGIFY(AUTO_SHUTDOWN_FLOOR_MV) "..4200)\r\n"
 #endif
 		"get/set bat.alert.interval <hours> (1..168, default 12)\r\n"
-		"get/set bat.alert.threshold <mV> (battery empty..4200, default empty +10%)\r\n"
+		"get/set bat.alert.threshold <mV> (2800..4200, default battery empty +10%)\r\n"
 		CLI_BACKLIGHT_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 		"get/set bridge.peer <MAC> [public|random]\r\n"
@@ -479,7 +479,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set autoshutdown.threshold <mV> (" STRINGIFY(AUTO_SHUTDOWN_FLOOR_MV) "..4200)\r\n"
 #endif
 		"get/set bat.alert.interval <hours> (1..168, default 12)\r\n"
-		"get/set bat.alert.threshold <mV> (battery empty..4200, default empty +10%)\r\n"
+		"get/set bat.alert.threshold <mV> (2800..4200, default battery empty +10%)\r\n"
 		CLI_BACKLIGHT_HELP
 		"get/set cad.ceiling (5-59 s)\r\n"
 		CLI_CLOCK_FACE_HELP

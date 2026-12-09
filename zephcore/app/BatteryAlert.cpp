@@ -332,7 +332,6 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 		   (command[23] == ' ' || command[23] == '\0')) {
 		const char* value = command + 23;
 		while (*value == ' ' || *value == '\t') ++value;
-		const unsigned min_mv = battery_alert_min_mv(&battery_curve_default);
 		unsigned mv = 0;
 		bool valid = *value >= '0' && *value <= '9';
 		while (*value >= '0' && *value <= '9') {
@@ -340,9 +339,9 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 			if (mv > BATTERY_ALERT_MAX_MV) { valid = false; break; }
 		}
 		while (*value == ' ' || *value == '\t') ++value;
-		if (!valid || *value || mv < min_mv) {
+		if (!valid || *value || mv < BATTERY_ALERT_MIN_MV) {
 			snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3, "ERR: set bat.alert.threshold <mV>: %u..%u",
-				 min_mv, BATTERY_ALERT_MAX_MV);
+				 BATTERY_ALERT_MIN_MV, BATTERY_ALERT_MAX_MV);
 			return true;
 		}
 		updated.threshold_mv = mv;
