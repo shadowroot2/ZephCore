@@ -14,12 +14,12 @@
 | `thinknode_m3` | `thinknode_m3` | companion | UF2 |
 | `thinknode_m3_mama` | `thinknode_m3` + `mama.conf` | companion | UF2 |
 | `thinknode_m5` | `thinknode_m5/esp32s3/procpu` | companion | merged/update BIN |
-| `thinknode_m6` | `thinknode_m6` | repeater, bridge | UF2 |
+| `thinknode_m6` | `thinknode_m6` | repeater, room-server, bridge | UF2 |
 | `t1000_e` | `t1000_e` | companion | UF2 |
 | `lilygo_techo` | `lilygo_techo` | companion 433 | UF2 |
 | `heltec_t114` | `heltec_t114` | companion | UF2 |
-| `rak4631` | `rak4631` | repeater | UF2 |
-| `xiao_nrf52840` | `xiao_nrf52840` | repeater | UF2 |
+| `rak4631` | `rak4631` | repeater, room-server | UF2 |
+| `xiao_nrf52840` | `xiao_nrf52840` | repeater, room-server | UF2 |
 | `wio_tracker_l1` | `wio_tracker_l1` (Wio Tracker L1 Pro) | room-server | UF2 |
 | `rpi_pico` | `rpi_pico/rp2040/w` (Pico W) | room-server | UF2 |
 | `heltec_v3` | `heltec_wifi_lora32_v3/esp32s3/procpu` | companion, repeater, bridge | merged/update BIN |
