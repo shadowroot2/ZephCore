@@ -18,6 +18,7 @@
 | `heltec_t114` | `heltec_t114` | companion | UF2 |
 | `rak4631` | `rak4631` | repeater | UF2 |
 | `xiao_nrf52840` | `xiao_nrf52840` | repeater | UF2 |
+| `wio_tracker_l1` | `wio_tracker_l1` (Wio Tracker L1 Pro) | repeater | UF2 |
 | `heltec_v3` | `heltec_wifi_lora32_v3/esp32s3/procpu` | companion, repeater, bridge | merged/update BIN |
 
 ## Постоянный состав
