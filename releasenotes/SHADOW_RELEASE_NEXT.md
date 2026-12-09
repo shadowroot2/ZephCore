@@ -179,6 +179,19 @@ With navigation off, the NAV page draws the point's coordinates in the largest m
 that fits both rows across the screen and between the distance row and `ПОЕХАЛИ!`; a 128x64 OLED has no room for it
 and keeps the page font.
 
+## Boards without a screen carry no screen code
+
+T1000-E, ThinkNode M3 and the headless repeaters no longer build the page state, the render and splash timers,
+the radio and GPS pushes to pages, or the actions only a screen raises (GEO, waypoints, NAV save and GO!, BLE
+and offgrid toggles, the joystick settings): about 2.5 KB of flash and 700 bytes of RAM back on the T1000-E
+and the M3.
+
+## Joystick boards link again
+
+Wio Tracker L1, L1 1W, GAT562-30S and ThinkNode M9 failed to link since the 1.18.3 port: the companion seeds and
+forgets conversations through `ui_seed_chat()` / `ui_forget_chat()`, which only the button UI and the headless
+stubs defined. The joystick UI, which has no feed, now has them as no-ops.
+
 ## Repeater and room server screens in Russian
 
 The STATUS page reads `РЕПИТЕР` on a repeater and now `СЕРВЕР` on a room server (it said REPEATER on both),

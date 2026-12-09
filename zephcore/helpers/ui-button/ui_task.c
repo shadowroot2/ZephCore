@@ -111,7 +111,9 @@ static struct ui_state local_ui_state;
 
 /* ========== State ========== */
 static bool ui_initialized;
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 static bool splash_active;
+#endif
 #if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #define HEADLESS_GESTURE_ARM_WINDOW_MS 3000
 #if IS_ENABLED(CONFIG_ZEPHCORE_HEADLESS_SOS_ADVERT_GESTURE)
@@ -176,6 +178,7 @@ static void gps_switch_read(void)
 #endif
 }
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 /* Render work - debounced display update */
 static struct k_work_delayable render_work;
 /* Splash timeout work */
@@ -187,6 +190,7 @@ static struct k_work_delayable advert_defer_work;
 static struct k_work_delayable feed_defer_work;
 #define FEED_DOUBLE_MS 500U
 #endif /* !ZEPHCORE_UI_SERVER */
+#endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
 /* ZEPHCORE: GPS HOME press timing and the 5 s navigation repaint. */
 #define HOME_HOLD_MS 1000U
 /* Save confirm window runs from the hold trigger while the finger is still
@@ -204,8 +208,10 @@ static struct k_work_delayable feed_defer_work;
 #define HOME_HOLD_DELAY_MS ((ENTER_FROM_HOLD) ? \
 	(HOME_SAVE_HOLD_MS - LONGPRESS_DELAY_MS) : HOME_HOLD_MS)
 #ifndef ZEPHCORE_UI_SERVER
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 static bool nav_refresh_on;
 static struct k_work_delayable nav_refresh_work;
+#endif
 /* T1000-E style SOS: tap arms a window, hold in the window starts SOS. */
 #define SOS_ARM_WINDOW_MS 3000U
 static uint32_t sos_arm_until;
@@ -219,7 +225,9 @@ static struct k_work_delayable home_defer_work;
 #endif
 
 static void schedule_render(void);
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 static void schedule_render_auto(void);
+#endif
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 #ifndef ZEPHCORE_UI_SERVER
@@ -546,7 +554,7 @@ static void home_defer_handler(struct k_work *work)
 #endif /* !ZEPHCORE_UI_SERVER */
 #endif
 
-#ifndef ZEPHCORE_UI_SERVER
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 static void nav_refresh_work_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -555,11 +563,9 @@ static void nav_refresh_work_handler(struct k_work *work)
 	}
 	/* Repaint only while the NAV page is up — with or without navigation.
 	 * Off-screen the data still refreshes on return. */
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (ui_pages_current() == UI_PAGE_GPS_HOME) {
 		ui_request_render();
 	}
-#endif
 	k_work_reschedule(&nav_refresh_work, K_MSEC(HOME_NAV_REFRESH_MS));
 }
 
@@ -680,6 +686,7 @@ static bool headless_single_action_claim_sos(void)
 
 /* ========== Work Handlers ========== */
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 static void render_work_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -688,7 +695,6 @@ static void render_work_handler(struct k_work *work)
 		return;
 	}
 
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* EPD: render even when backlight is off — content is always visible.
 	 * OLED: only render when display is on (screen is black when off). */
 	if ((mc_display_is_on() || mc_display_is_epd()) && !splash_active) {
@@ -702,8 +708,8 @@ static void render_work_handler(struct k_work *work)
 			k_work_reschedule(&render_work, K_MSEC(flash_ms + 20));
 		}
 	}
-#endif
 }
+#endif
 
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 /* Clock face: covers the page after clock_face_timeout_ms without a press
@@ -778,12 +784,12 @@ void ui_set_clock_face_timeout_s(uint16_t seconds)
 }
 #endif
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 static void splash_work_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
 	splash_active = false;
 
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	mc_display_epd_full_reset();
 
 	/* The splash handoff takes the frontlight with it; a backlight of
@@ -803,11 +809,9 @@ static void splash_work_handler(struct k_work *work)
 	clock_face_arm();
 #endif
 	k_work_reschedule(&render_work, K_NO_WAIT);
-#endif
 }
 
-static void set_app_connected(bool connected);
-
+/* The ADVERT page's single press, once no second press came. */
 static void advert_defer_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -817,11 +821,12 @@ static void advert_defer_handler(struct k_work *work)
 	buzzer_play(MELODY_BEEP_2);
 #endif
 	mesh_send_zerohop_advert();
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	ui_pages_advert_sent(false);
-#endif
 	schedule_render();
 }
+#endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
+
+static void set_app_connected(bool connected);
 
 static void schedule_render(void)
 {
@@ -841,11 +846,13 @@ void ui_request_render(void)
 
 void ui_request_render_now(void)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* No debounce: gesture feedback on E-Paper must not wait behind
 	 * the coalescing delay. */
 	if (ui_initialized) {
 		k_work_reschedule(&render_work, K_NO_WAIT);
 	}
+#endif
 }
 
 /* ========== Button Action Functions ========== */
@@ -971,13 +978,12 @@ static void feed_page_prev(void)
 }
 #endif /* CONFIG_ZEPHCORE_UI_DISPLAY && !ZEPHCORE_UI_SERVER */
 
-#ifndef ZEPHCORE_UI_SERVER
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 static void feed_defer_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
 	/* Single-press timeout: step forward on the list, in the chat or
 	 * on the quick-reply picker. */
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (ui_pages_current() != UI_PAGE_PUBLIC) {
 		return;
 	}
@@ -988,9 +994,8 @@ static void feed_defer_handler(struct k_work *work)
 	} else {
 		chat_list_next();
 	}
-#endif
 }
-#endif /* !ZEPHCORE_UI_SERVER */
+#endif
 
 static void action_page_enter(void)
 {
@@ -1376,6 +1381,7 @@ static void action_wifi_toggle(void)
 #endif
 #endif /* !ZEPHCORE_UI_SERVER */
 
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) || defined(CONFIG_ZEPHCORE_CLI_DFU)
 static void play_dfu_enter_melody(void)
 {
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
@@ -1386,6 +1392,7 @@ static void play_dfu_enter_melody(void)
 	buzzer_stop();
 #endif
 }
+#endif
 
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && defined(CONFIG_ZEPHCORE_CLI_DFU)
 /* The light key held LIGHT_HOLD_DFU_MS on external power: the firmware-update
@@ -1831,11 +1838,11 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 	mc_display_reset_auto_off();
 #endif
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* Dismiss splash screen on any button press */
 	if (splash_active) {
 		k_work_cancel_delayable(&splash_work);
 		splash_active = false;
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 		mc_display_epd_full_reset();
 
 #ifdef ZEPHCORE_UI_SERVER
@@ -1846,10 +1853,10 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 		clock_face_arm();
 #endif
-#endif
 		schedule_render();
 		return;
 	}
+#endif
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* This is the action the wake-up press resolved to — swallow it so the
@@ -2075,14 +2082,14 @@ int ui_init(void)
 {
 	int ret;
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	k_work_init_delayable(&render_work, render_work_handler);
 	k_work_init_delayable(&splash_work, splash_work_handler);
 	k_work_init_delayable(&advert_defer_work, advert_defer_handler);
 #ifndef ZEPHCORE_UI_SERVER
 	k_work_init_delayable(&feed_defer_work, feed_defer_handler);
-#endif /* !ZEPHCORE_UI_SERVER */
-#ifndef ZEPHCORE_UI_SERVER
 	k_work_init_delayable(&nav_refresh_work, nav_refresh_work_handler);
+#endif
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	k_work_init_delayable(&clock_face_work, clock_face_work_handler);
@@ -2147,7 +2154,7 @@ int ui_init(void)
 	LOG_INF("UI initialized");
 
 	/* Suppress unused variable warning when both display and buzzer are disabled */
-	(void)ret;
+	ARG_UNUSED(ret);
 
 	return 0;
 }
@@ -2206,7 +2213,7 @@ static void ui_feed_add(const char *chat_name, uint8_t kind, const char *text,
 	}
 	ui_request_render();
 #else
-	(void)chat_name; (void)kind; (void)text; (void)ts; (void)own;
+	ARG_UNUSED(chat_name); (void)kind; (void)text; (void)ts; (void)own;
 #endif
 }
 
@@ -2218,7 +2225,7 @@ void ui_seed_chat(const char *name, uint8_t kind)
 	}
 	(void)ui_chat_ensure(&get_state()->chats, name, kind);
 #else
-	(void)name; (void)kind;
+	ARG_UNUSED(name); (void)kind;
 #endif
 }
 
@@ -2240,7 +2247,7 @@ void ui_forget_chat(const char *name)
 	}
 	ui_request_render();
 #else
-	(void)name;
+	ARG_UNUSED(name);
 #endif
 }
 
@@ -2248,7 +2255,7 @@ void ui_notify_contact_msg(uint8_t path_len, const char *from_name,
 			   const char *text, uint32_t ts, uint16_t msg_count,
 			   uint8_t kind)
 {
-	(void)path_len;
+	ARG_UNUSED(path_len);
 	ui_feed_add(from_name, kind, text, ts, false);
 	ui_set_msg_count(msg_count);
 	ui_notify(UI_EVENT_CONTACT_MSG);
@@ -2258,7 +2265,7 @@ void ui_notify_channel_msg(const char *channel_name, const char *text,
 			   uint32_t ts, uint8_t path_len, uint16_t msg_count,
 			   uint8_t kind)
 {
-	(void)path_len;
+	ARG_UNUSED(path_len);
 	/* The mesh already prefixes the sender: sendGroupMessage(). */
 	ui_feed_add(channel_name, kind, text, ts, false);
 	ui_set_msg_count(msg_count);
@@ -2276,7 +2283,7 @@ void ui_push_own_msg(const char *chat_name, bool is_group, const char *text,
 	ui_feed_add(chat_name, is_group ? UI_CHAT_KIND_GROUP
 					: UI_CHAT_KIND_DIRECT, text, ts, true);
 #else
-	(void)chat_name; (void)is_group; (void)text; (void)ts;
+	ARG_UNUSED(chat_name); (void)is_group; (void)text; (void)ts;
 #endif
 }
 
@@ -2292,7 +2299,7 @@ void ui_own_msg_mark(const char *chat_name, uint32_t ts, uint8_t mark,
 	}
 	ui_request_render_now();
 #else
-	(void)chat_name; (void)ts; (void)mark; (void)heard;
+	ARG_UNUSED(chat_name); (void)ts; (void)mark; (void)heard;
 #endif
 }
 
@@ -2300,7 +2307,7 @@ void ui_own_msg_mark(const char *chat_name, uint32_t ts, uint8_t mark,
 bool ui_send_try_match_ack(uint32_t ack, uint8_t out_pubkey[6])
 {
 	/* No feed to stamp: a headless button board waits for no ACK. */
-	(void)ack; (void)out_pubkey;
+	ARG_UNUSED(ack); (void)out_pubkey;
 	return false;
 }
 #endif
@@ -2434,6 +2441,7 @@ static void set_app_connected(bool connected)
 void ui_set_radio_params(uint32_t freq_hz, uint8_t sf, uint16_t bw_khz_x10,
 			 uint8_t cr, int8_t tx_power, int16_t noise_floor)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 	bool changed = s->lora_freq_hz != freq_hz || s->lora_sf != sf ||
 		       s->lora_bw_khz_x10 != bw_khz_x10 || s->lora_cr != cr ||
@@ -2450,12 +2458,21 @@ void ui_set_radio_params(uint32_t freq_hz, uint8_t sf, uint16_t bw_khz_x10,
 	if (changed) {
 		schedule_render_auto();
 	}
+#else
+	ARG_UNUSED(freq_hz);
+	ARG_UNUSED(sf);
+	ARG_UNUSED(bw_khz_x10);
+	ARG_UNUSED(cr);
+	ARG_UNUSED(tx_power);
+	ARG_UNUSED(noise_floor);
+#endif
 }
 
 void ui_set_radio_runtime(uint8_t sync_word,
 			  uint16_t preamble_len, bool rx_duty_cycle,
 			  bool radio_ready, bool in_rx, bool tx_active)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 	bool changed = s->lora_sync_word != sync_word ||
 		       s->lora_preamble_len != preamble_len ||
@@ -2474,32 +2491,43 @@ void ui_set_radio_runtime(uint8_t sync_word,
 	if (changed) {
 		schedule_render_auto();
 	}
+#else
+	ARG_UNUSED(sync_word);
+	ARG_UNUSED(preamble_len);
+	ARG_UNUSED(rx_duty_cycle);
+	ARG_UNUSED(radio_ready);
+	ARG_UNUSED(in_rx);
+	ARG_UNUSED(tx_active);
+#endif
 }
 
 void ui_set_radio_stats(uint32_t packets_rx, uint32_t packets_tx,
 			uint32_t packets_err)
 {
-	struct ui_state *s = get_state();
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+	struct ui_state *s = get_state();
 	bool activity_changed = packets_rx != s->lora_packets_rx ||
 				packets_tx != s->lora_packets_tx;
-#endif
 
 	s->lora_packets_rx = packets_rx;
 	s->lora_packets_tx = packets_tx;
 	s->lora_packets_err = packets_err;
 
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (ui_initialized && activity_changed && mc_display_has_color() &&
 	    ui_pages_current() == UI_PAGE_TRAFFIC) {
 		schedule_render();
 	}
+#else
+	ARG_UNUSED(packets_rx);
+	ARG_UNUSED(packets_tx);
+	ARG_UNUSED(packets_err);
 #endif
 }
 
 void ui_set_gps_data(bool has_fix, uint8_t sats,
 			 int32_t lat_e7, int32_t lon_e7, int32_t alt_mm)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 
 	s->gps_has_fix = has_fix;
@@ -2507,18 +2535,31 @@ void ui_set_gps_data(bool has_fix, uint8_t sats,
 	s->gps_lat_e7 = lat_e7;
 	s->gps_lon_e7 = lon_e7;
 	s->gps_alt_mm = alt_mm;
+#else
+	ARG_UNUSED(has_fix);
+	ARG_UNUSED(sats);
+	ARG_UNUSED(lat_e7);
+	ARG_UNUSED(lon_e7);
+	ARG_UNUSED(alt_mm);
+#endif
 }
 
 void ui_set_battery(uint16_t mv, uint8_t pct)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 
 	s->battery_mv = mv;
 	s->battery_pct = pct;
+#else
+	ARG_UNUSED(mv);
+	ARG_UNUSED(pct);
+#endif
 }
 
 void ui_set_clock(uint32_t epoch)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 	static enum time_sync_source last_src = TIME_SYNC_NONE;
 
@@ -2554,10 +2595,14 @@ void ui_set_clock(uint32_t epoch)
 		schedule_render();
 	}
 #endif
+#else
+	ARG_UNUSED(epoch);
+#endif
 }
 
 void ui_set_tz(int16_t minutes)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 
 	if (s->tz_offset_min == minutes) {
@@ -2568,10 +2613,14 @@ void ui_set_tz(int16_t minutes)
 	/* EPD only redraws on demand, so a timezone change would otherwise not
 	 * appear until something else forced a repaint. */
 	schedule_render();
+#else
+	ARG_UNUSED(minutes);
+#endif
 }
 
 void ui_add_recent(const char *name, int16_t rssi, uint32_t age_s)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 
 	/* Shift entries down if full */
@@ -2586,49 +2635,53 @@ void ui_add_recent(const char *name, int16_t rssi, uint32_t age_s)
 	}
 
 	/* Add new entry at top — sanitize UTF-8 to Latin-1 for display font */
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	utf8_to_latin1(s->recent[0].name, name, sizeof(s->recent[0].name));
-#else
-	strncpy(s->recent[0].name, name, sizeof(s->recent[0].name) - 1);
-	s->recent[0].name[sizeof(s->recent[0].name) - 1] = '\0';
-#endif
 	s->recent[0].rssi = rssi;
 	s->recent[0].age_s = age_s;
+#else
+	ARG_UNUSED(name);
+	ARG_UNUSED(rssi);
+	ARG_UNUSED(age_s);
+#endif
 }
 
 void ui_clear_recent(void)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 
 	s->recent_count = 0;
 	memset(s->recent, 0, sizeof(s->recent));
+#endif
 }
 
 void ui_set_node_name(const char *name)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 
 	if (name) {
 		strncpy(s->node_name, name, sizeof(s->node_name) - 1);
 		s->node_name[sizeof(s->node_name) - 1] = '\0';
 	}
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	ui_pages_set_node_name(name);
+#else
+	ARG_UNUSED(name);
 #endif
 }
 
 void ui_set_gps_available(bool available)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 	bool changed = s->gps_available != available;
 
 	s->gps_available = available;
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (changed && ui_initialized) {
 		ui_pages_gps_available_changed();
 	}
 #else
-	ARG_UNUSED(changed);
+	ARG_UNUSED(available);
 #endif
 }
 
@@ -2662,49 +2715,59 @@ bool ui_gps_switch_is_on(void)
 
 void ui_set_gps_enabled(bool enabled)
 {
-	struct ui_state *s = get_state();
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+	struct ui_state *s = get_state();
 	bool changed = s->gps_enabled != enabled;
-#endif
 
 	s->gps_enabled = enabled;
 
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (ui_initialized && changed && ui_pages_current() == UI_PAGE_GPS) {
 		schedule_render();
 	}
+#else
+	ARG_UNUSED(enabled);
 #endif
 }
 
 void ui_set_gps_state(uint8_t state, uint32_t last_fix_age_s, uint32_t next_search_s)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 
 	s->gps_state = state;
 	s->gps_last_fix_age_s = last_fix_age_s;
 	s->gps_next_search_s = next_search_s;
+#else
+	ARG_UNUSED(state);
+	ARG_UNUSED(last_fix_age_s);
+	ARG_UNUSED(next_search_s);
+#endif
 }
 
 void ui_set_ble_enabled(bool enabled)
 {
-	struct ui_state *s = get_state();
-
-	s->ble_enabled = enabled;
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+	get_state()->ble_enabled = enabled;
+#endif
 	ui_led_set_ble_enabled(enabled);
 }
 
 void ui_set_link_transports(uint8_t mask)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 
 	if (s->link_transports == mask) {
 		return;
 	}
 	s->link_transports = mask;
+#endif
 	ui_led_set_ble_connected((mask & UI_LINK_BLE) != 0);
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (ui_initialized) {
 		schedule_render();
 	}
+#endif
 }
 
 void ui_set_wifi(uint8_t state, const char *ssid, const char *ip, uint16_t port)
@@ -2769,25 +2832,34 @@ void ui_set_buzzer_mode(uint8_t mode)
 
 void ui_set_bridge_enabled(bool enabled)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 
 	if (s->bridge_enabled == enabled) return;
 	s->bridge_enabled = enabled;
 	if (!enabled) s->bridge_connected = false;
 	schedule_render();
+#else
+	ARG_UNUSED(enabled);
+#endif
 }
 
 void ui_set_bridge_connected(bool connected)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 
 	if (s->bridge_connected == connected) return;
 	s->bridge_connected = connected;
 	schedule_render();
+#else
+	ARG_UNUSED(connected);
+#endif
 }
 
 void ui_set_bridge_status(const char *status)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 	const char *next = status ? status : "off";
 
@@ -2795,10 +2867,14 @@ void ui_set_bridge_status(const char *status)
 	strncpy(s->bridge_status, next, sizeof(s->bridge_status) - 1);
 	s->bridge_status[sizeof(s->bridge_status) - 1] = '\0';
 	schedule_render();
+#else
+	ARG_UNUSED(status);
+#endif
 }
 
 void ui_set_bridge_addresses(const char *local, const char *peer)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 	const char *next_local = local ? local : "недоступен";
 	const char *next_peer = peer ? peer : "не задан";
@@ -2810,10 +2886,15 @@ void ui_set_bridge_addresses(const char *local, const char *peer)
 	strncpy(s->bridge_peer_mac, next_peer, sizeof(s->bridge_peer_mac) - 1);
 	s->bridge_peer_mac[sizeof(s->bridge_peer_mac) - 1] = '\0';
 	schedule_render();
+#else
+	ARG_UNUSED(local);
+	ARG_UNUSED(peer);
+#endif
 }
 
 void ui_set_bridge_metrics(uint8_t priority, uint32_t forwarded, uint32_t skipped)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 
 	if (s->bridge_priority == priority && s->bridge_forwarded == forwarded &&
@@ -2822,11 +2903,17 @@ void ui_set_bridge_metrics(uint8_t priority, uint32_t forwarded, uint32_t skippe
 	s->bridge_forwarded = forwarded;
 	s->bridge_skipped = skipped;
 	schedule_render();
+#else
+	ARG_UNUSED(priority);
+	ARG_UNUSED(forwarded);
+	ARG_UNUSED(skipped);
+#endif
 }
 
 #ifndef ZEPHCORE_UI_SERVER
 void ui_set_offgrid_mode(bool enabled)
 {
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	struct ui_state *s = get_state();
 	bool changed = s->offgrid_enabled != enabled;
 
@@ -2834,9 +2921,13 @@ void ui_set_offgrid_mode(bool enabled)
 	if (changed) {
 		schedule_render_auto();
 	}
+#else
+	ARG_UNUSED(enabled);
+#endif
 }
 #endif /* !ZEPHCORE_UI_SERVER */
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 /* Schedule a redraw for an automatic (non-interactive) state update, e.g. a
  * live radio value changing. Skips EPD panels, which only repaint on real
  * events to avoid ~2s flashes. */
@@ -2846,7 +2937,6 @@ static void schedule_render_auto(void)
 		return;
 	}
 
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* EPD displays: skip periodic housekeeping renders.
 	 * Each full e-paper refresh takes ~2s and causes visible flashing.
 	 * All meaningful events (messages, BLE, GPS fix, button presses)
@@ -2858,8 +2948,8 @@ static void schedule_render_auto(void)
 	}
 
 	schedule_render();
-#endif
 }
+#endif
 
 /* ========== LED heartbeat overrides (ui_common.c weak functions) ========== */
 

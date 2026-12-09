@@ -103,6 +103,16 @@ enum ui_clk_format_item {
 
 /* ========== Page State (set by main app) ========== */
 struct ui_state {
+	/* Read by the button handling of a board without a display too. */
+	uint16_t msg_count;
+	bool     app_connected;    /* an app is connected, on any transport */
+	bool     gps_switch_present;
+	bool     gps_switch_on;
+	uint8_t  buzzer_mode;      /* ZEPHCORE_BUZZER_{OFF,ON,VIBRATE} */
+	bool     leds_disabled;    /* true = LEDs off */
+
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+	/* What only the pages show. */
 	/* Global / top bar */
 	char     node_name[24];    /* device node name for top bar */
 	uint16_t battery_mv;
@@ -112,8 +122,6 @@ struct ui_state {
 				    * only -- rtc_epoch itself is never shifted */
 
 	/* Messages page */
-	uint16_t msg_count;
-	bool     app_connected;    /* an app is connected, on any transport */
 	uint8_t  link_transports;  /* UI_LINK_* bits: which transports have one */
 
 	/* Recently heard */
@@ -179,8 +187,6 @@ struct ui_state {
 	/* GPS page */
 	bool     gps_available;    /* true = GNSS hardware detected at boot */
 	bool     gps_enabled;      /* GPS hardware on/off */
-	bool     gps_switch_present;
-	bool     gps_switch_on;
 	bool     gps_has_fix;
 	uint8_t  gps_satellites;
 	int32_t  gps_lat_e7;      /* latitude, 1e-7 degrees */
@@ -206,10 +212,8 @@ struct ui_state {
 	uint32_t geo_save_at;	/* uptime ms it changed */
 
 	/* Buzzer page */
-	uint8_t  buzzer_mode;      /* ZEPHCORE_BUZZER_{OFF,ON,VIBRATE} */
 
 	/* LEDs page */
-	bool     leds_disabled;    /* true = LEDs off */
 	bool     bridge_enabled;   /* true = repeater bridge backhaul active */
 	bool     bridge_connected; /* true = bridge transport link is ready */
 	char     bridge_local_mac[24];	/* a MAC, or "недоступен" (UTF-8) */
@@ -255,6 +259,7 @@ struct ui_state {
 	bool nav_active;
 	bool nav_focus;		/* UI_HAS_WHEEL: the NAV page is entered */
 	uint32_t home_wrong_way_until; /* "Wrong WAY!" while uptime < this (0=idle) */
+#endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
 };
 
 /**

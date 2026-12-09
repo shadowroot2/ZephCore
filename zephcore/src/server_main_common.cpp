@@ -926,7 +926,9 @@ static void server_event_loop(void)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH)
 			mc_display_backlight_breathe(ui_external_power_present());
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 			ui_set_external_power(ui_external_power_present());
+#endif
 
 #ifdef ZEPHCORE_LORA
 			/* Refresh live radio state (noise floor, TX power

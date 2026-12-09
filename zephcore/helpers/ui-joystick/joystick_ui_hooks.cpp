@@ -326,6 +326,9 @@ extern "C" void ui_set_tz(int16_t) {}
 extern "C" void ui_add_recent(const char *, int16_t, uint32_t) {}
 extern "C" void ui_set_node_name(const char *) {}
 extern "C" void ui_clear_recent(void) {}
+/* No feed on the joystick UI: its conversations come from the contact list. */
+extern "C" void ui_seed_chat(const char *, uint8_t) {}
+extern "C" void ui_forget_chat(const char *) {}
 extern "C" void ui_set_gps_available(bool) {}
 extern "C" void ui_set_gps_switch(bool, bool) {}
 extern "C" bool ui_gps_switch_present(void) { return false; }

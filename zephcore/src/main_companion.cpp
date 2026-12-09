@@ -2518,10 +2518,12 @@ static bool companion_tracking_set_enabled(bool enabled, char *reply, bool silen
  * and the last GPS user out powers the GPS down. */
 static bool companion_geo_set_enabled(bool enabled, char *reply, bool silent);
 
-/* The geofence for the UI: the toggle, the zone, and where a fresh fix puts
- * the node in it (as `geo` reports it). Pushed on every change and fix. */
+/* The geofence for the GEO screen: the toggle, the zone, and where a fresh
+ * fix puts the node in it (as `geo` reports it). Pushed on every change and
+ * fix; nothing without a display. */
 static void companion_geo_ui_update(void)
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	int8_t zone = UI_GEO_ZONE_NOFIX;
 	int32_t dist = 0;
 	struct gps_position pos = {};
@@ -2539,8 +2541,10 @@ static void companion_geo_ui_update(void)
 	ui_set_geofence((companion_geo.flags & GEO_FLAG_ENABLED) != 0,
 			companion_mesh.prefs.geo_radius_m, companion_mesh.prefs.geo_lat_e7,
 			companion_mesh.prefs.geo_lon_e7, zone, dist);
+#endif
 }
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 extern "C" void companion_geo_toggle_from_ui(void)
 {
 	char reply[CLI_REPLY_SIZE];
@@ -2548,6 +2552,7 @@ extern "C" void companion_geo_toggle_from_ui(void)
 	companion_geo_set_enabled((companion_geo.flags & GEO_FLAG_ENABLED) == 0, reply, false);
 	LOG_INF("%s (button)", reply);
 }
+#endif
 
 static bool companion_geo_set_enabled(bool enabled, char *reply, bool silent)
 {
@@ -2606,7 +2611,7 @@ static bool companion_geo_set_enabled(bool enabled, char *reply, bool silent)
 	return true;
 }
 
-#else
+#elif IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 extern "C" void companion_geo_toggle_from_ui(void) {}
 #endif
 
@@ -2668,11 +2673,13 @@ static void companion_home_start_save(bool geo_point)
 	}
 	gps_set_poll_interval_sec(0);
 	gps_enable(true);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	if (geo_point) {
 		ui_set_geo_save(UI_GEO_SAVE_WAITING);
 	}
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
-	else {
+	if (!geo_point) {
 		ui_pages_set_home_status(HOME_STATUS_WAITING);
 	}
 #endif
@@ -2726,11 +2733,13 @@ static void companion_home_save_process(void)
 		companion_home.save_active = false;
 		companion_geo.flags &= (uint8_t)~GEO_FLAG_SAVE_IS_GEO;
 		companion_home_restore_gps();
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		if (geo_point) {
 			ui_set_geo_save(UI_GEO_SAVE_SAVED);
 		}
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
-		else {
+		if (!geo_point) {
 			ui_pages_set_home_status(HOME_STATUS_SAVED);
 		}
 #endif
@@ -2748,11 +2757,13 @@ static void companion_home_save_process(void)
 		companion_home.save_active = false;
 		companion_geo.flags &= (uint8_t)~GEO_FLAG_SAVE_IS_GEO;
 		companion_home_restore_gps();
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		if (geo_point) {
 			ui_set_geo_save(UI_GEO_SAVE_NOFIX);
 		}
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
-		else {
+		if (!geo_point) {
 			ui_pages_set_home_status(HOME_STATUS_NOFIX);
 		}
 #endif
@@ -3020,6 +3031,8 @@ static void companion_ota_unpark(void)
 }
 #endif /* CONFIG_ZEPHCORE_BLE_OTA */
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+/* The NAV page's save and GO!. */
 extern "C" void companion_home_save_from_ui(void)
 {
 #if ZEPHCORE_HAS_GPS
@@ -3051,7 +3064,9 @@ extern "C" void companion_nav_toggle_from_ui(void)
 #endif
 #endif
 }
+#endif
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 /* Walk the ten waypoints by steps (negative: back), round and round. */
 extern "C" void companion_wp_cycle_from_ui(int steps)
 {
@@ -3062,6 +3077,7 @@ extern "C" void companion_wp_cycle_from_ui(int steps)
 	ARG_UNUSED(steps);
 #endif
 }
+#endif
 
 extern "C" bool companion_home_get_point(double *lat, double *lon, bool *saved,
 					const char **name, int *index)
@@ -4623,6 +4639,7 @@ static bool geo_save_cli(char *reply, const char *name)
 	return true;
 }
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 /* The GEO page's hold: set geo.center from the next fix. */
 extern "C" void companion_geo_save_from_ui(void)
 {
@@ -4630,10 +4647,13 @@ extern "C" void companion_geo_save_from_ui(void)
 
 	geo_save_cli(reply, "geo.center");
 	LOG_INF("%s (button)", reply);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	if (strncmp(reply, "ERROR", 5) == 0) {
 		ui_set_geo_save(UI_GEO_SAVE_BUSY);
 	}
+#endif
 }
+#endif
 
 static bool handle_geo_cli(const char *line, char *reply, bool silent)
 {
@@ -4784,7 +4804,7 @@ static bool handle_geo_cli(const char *line, char *reply, bool silent)
 	return false;
 }
 
-#else
+#elif IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 extern "C" void companion_geo_save_from_ui(void) {}
 #endif
 

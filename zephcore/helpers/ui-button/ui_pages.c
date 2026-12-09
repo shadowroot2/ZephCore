@@ -537,13 +537,6 @@ static void fmt_compact_count(char *buf, size_t len, uint32_t value)
 	}
 }
 
-#if MC_DISPLAY_COLOR_PANEL
-static bool use_compact_color_home(void)
-{
-	return mc_display_has_color() && DISP_W <= 180 && DISP_H <= 100;
-}
-#endif
-
 /* Short label for the current LoRa radio state, shared across pages. */
 static const char *radio_state_label(void)
 {
@@ -552,6 +545,7 @@ static const char *radio_state_label(void)
 	       state.lora_radio_ready ? "ГОТОВ" : "ЖДЁТ";
 }
 
+#ifndef ZEPHCORE_UI_SERVER
 /* The transport the app is connected on (BLE first when several are), for the
  * home page. Meaningful only while state.app_connected. */
 static const char *link_label(void)
@@ -559,24 +553,6 @@ static const char *link_label(void)
 	return (state.link_transports & UI_LINK_BLE) ? "BLE" :
 	       (state.link_transports & UI_LINK_TCP) ? "WiFi" :
 	       (state.link_transports & UI_LINK_USB) ? "USB" : "App";
-}
-
-#if MC_DISPLAY_COLOR_PANEL
-/* The home page's link badge: "<transport> OK" while an app is connected,
- * else whether BLE is advertising or off. */
-static const char *link_badge(char *buf, size_t len)
-{
-	if (state.app_connected) {
-		snprintf(buf, len, "%s OK", link_label());
-		return buf;
-	}
-	return state.ble_enabled ? "BLE ADV" : "BLE OFF";
-}
-
-static uint16_t link_badge_color(void)
-{
-	return state.app_connected ? UI_COLOR_OK :
-	       state.ble_enabled ? UI_COLOR_WARN : UI_COLOR_DISABLED;
 }
 #endif
 

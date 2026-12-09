@@ -1291,6 +1291,16 @@ Hardware buttons → Zephyr input subsystem → Longpress filter → Multi-tap f
         → render_work (50ms OLED / 200ms EPD debounce) → CFB framebuffer → display
 ```
 
+A button board without a display (`CONFIG_ZEPHCORE_UI_DISPLAY` off: T1000-E, ThinkNode M3, the headless
+repeaters) compiles `ui_task.c` for its gestures and LEDs only: no render, splash, NAV-refresh or double-press
+timers, and the `ui_*` setters that only feed pages (radio, clock, GPS data, heard list, node name, bridge,
+offgrid) have empty bodies. `struct ui_state` keeps for it only what the buttons read (`msg_count`,
+`app_connected`, `gps_switch_*`, `buzzer_mode`, `leds_disabled`); the rest is under `CONFIG_ZEPHCORE_UI_DISPLAY`,
+as are the GEO, waypoint and USB-presence pushes of the companion, the housekeeping tick's page data,
+`ui_push_radio_state()`, and the mesh-thread actions only a screen raises (NAV save and GO!, BLE and offgrid
+toggles, BLE OTA, the joystick UI's brightness, rotation, screen-off, wake-on-message, path-hash and GPS-duty
+saves). `ZEPHCORE_UI_BACKLIGHT_DEFAULT_PCT` depends on the display.
+
 Color TFT panels (T114, T096, Wireless Tracker) are wrapped as 1bpp displays for CFB via the `zephcore,mono-tft` shim (`display_mono_tft.c`).
 
 E-paper (SSD16xx): the auto-off keeps the image and puts the controller in deep sleep (`ssd16xx_deep_sleep()`, patch 0009); a frame drawn while off wakes it and it sleeps again after. Upstream's `GxEPDDisplay::turnOff()` hibernate (#3793).
@@ -1315,8 +1325,7 @@ geofence toggle, radius, centre and the zone the last fresh fix puts the node in
 `companion_geo_ui_update()` on every fix and change — a distance alone repaints only that page; a press toggles
 geo, a hold — the NAV page's hold — saves the centre through the point-save pipeline as `set geo.center`,
 `ui_set_geo_save()` showing its progress; both UIs take `ui_set_geofence()`/`ui_set_geo_save()` from
-`ui_task.h` — the joystick UI keeps a snapshot for its Tools -> Geofence screen, a headless build has weak
-no-ops), SOS,
+`ui_task.h` — the joystick UI keeps a snapshot for its Tools -> Geofence screen, a build without a display compiles the calls out), SOS,
 Buzzer (if buzzer present; a watch, `UI_WATCH`, has it as CLOCK -> Alerts), Backlight (e-paper
 frontlight boards; CLOCK on a watch),
 LEDs (boards with an LED), Sensors, Offgrid, DFU (nRF52: reboot to the

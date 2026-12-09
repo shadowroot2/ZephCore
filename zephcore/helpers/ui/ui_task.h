@@ -148,7 +148,8 @@ void ui_set_radio_stats(uint32_t packets_rx, uint32_t packets_tx,
  * The geofence for the GEO screen (and the clock face icon): the toggle, the
  * zone, and where the last fresh fix puts the node — UI_GEO_ZONE_*, the
  * distance to the centre valid with a fix. Pushed by the companion on every
- * fix and change; both UIs implement it, a headless build ignores it.
+ * fix and change on a board with a display (both UIs implement it); a
+ * displayless build does not compile the calls.
  */
 #define UI_GEO_ZONE_NOFIX   (-1)
 #define UI_GEO_ZONE_INSIDE  0
