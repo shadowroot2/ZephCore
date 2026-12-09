@@ -910,7 +910,7 @@ Build with `boards/common/forwarder.conf` plus a conf that adds `lora1` (rak4631
 
 ### 6.4 RoomServerMesh
 
-Headless store-and-forward shared message room (BBS). Clients log in with the admin or guest password and post messages; the server pushes each new post to every other logged-in client (per-client sync cursor + ACK). Reuses the repeater's ACL, region filtering, and USB CLI, and its composition root: `main_room_server.cpp` hands `server_main_common.cpp` a `ServerRole`, so the room runs the repeater's deadline-driven loop, where the post push engine is one more deadline (`RoomServerMesh::msUntilNextPush()`). Build with `boards/common/room_server.conf`.
+Headless store-and-forward shared message room (BBS). Clients log in with the admin or guest password and post messages; the server pushes each new post to every other logged-in client (per-client sync cursor + ACK). Reuses the repeater's ACL, region filtering, and USB CLI, and its composition root: `main_room_server.cpp` hands `server_main_common.cpp` a `ServerRole`, so the room runs the repeater's deadline-driven loop, where the post push engine is one more deadline (`RoomServerMesh::msUntilNextPush()`). The post ring is `CONFIG_ZEPHCORE_MAX_UNSYNCED_POSTS` slots (128, RAM only); `room.posts` keeps the newest 1..that many (`helpers/RoomPosts.h` compacts the ring when it shrinks). Build with `boards/common/room_server.conf`.
 
 ### 6.5 ObserverMesh
 

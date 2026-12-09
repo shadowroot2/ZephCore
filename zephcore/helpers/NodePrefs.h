@@ -367,6 +367,7 @@ struct NodePrefs {
 	/* `autoshutdown.threshold`: the cutoff `autoshutdown on` applies; equals
 	 * auto_shutdown_mv while it is on (AUTO_SHUTDOWN_FLOOR_MV–4200). */
 	uint16_t auto_shutdown_threshold_mv;
+	uint8_t room_posts;             // room server `room.posts`: posts kept, 0 = the build's capacity
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* Quick replies for the message feed: short canned phrases sent

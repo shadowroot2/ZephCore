@@ -507,7 +507,11 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set loop.detect\r\nget/set meshtimesync\r\nget/set multi.acks\r\n"
 		"get/set name\r\nget/set owner.info\r\nget/set path.hash.mode\r\n"
 		"get/set prv.key\r\nget/set radio\r\nget/set radio.fem.rxgain\r\n"
-		"get/set radio.rxgain\r\nget/set repeat\r\nget/set rxduty\r\n"
+		"get/set radio.rxgain\r\nget/set repeat\r\n"
+#ifdef CONFIG_ZEPHCORE_MAX_UNSYNCED_POSTS
+		"get/set room.posts (1.." STRINGIFY(CONFIG_ZEPHCORE_MAX_UNSYNCED_POSTS) ")\r\n"
+#endif
+		"get/set rxduty\r\n"
 		"get/set tx\r\nget/set tz.offset (hours)\r\n"
 		"stats-packets\r\nstats-radio\r\nstats-core\r\nstats-charge\r\nclear stats\r\n"
 #if defined(CONFIG_SOC_SERIES_NRF52) || defined(CONFIG_SOC_RP2040)

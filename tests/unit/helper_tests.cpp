@@ -35,6 +35,7 @@
 #include <TrackingMessage.h>
 #include <JoinToken.h>
 #include <AlertGroup.h>
+#include <RoomPosts.h>
 #include <GeoFence.h>
 #include <RepeaterCLIHelp.h>
 #undef CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE
@@ -651,6 +652,33 @@ TEST(join_token, "UNIT-TRACK-005", "A join token round-trips the group name and 
 	CHECK(tracking_key_parse(hex, key3) == true);
 	CHECK(std::memcmp(key, key3, 16) == 0);
 	CHECK(tracking_key_parse("abcd", key3) == false);
+}
+struct FakePost {
+	uint32_t post_timestamp;
+	int id;
+	void clear() { post_timestamp = 0; id = 0; }
+};
+TEST(room_posts_compact, "UNIT-ROOM-001", "room.posts keeps the newest posts, oldest first, and frees the rest") {
+	FakePost p[8] = {};
+	/* A full ring of 8, written past the end: slot 3 holds the oldest. */
+	for (int i = 0; i < 8; i++) {
+		p[(i + 3) % 8] = FakePost{(uint32_t)(100 + i), i};
+	}
+	CHECK(room_posts_compact(p, 8, 5) == 0);
+	for (int i = 0; i < 5; i++) {
+		CHECK(p[i].id == 3 + i);  /* the newest five, oldest first */
+	}
+	for (int i = 5; i < 8; i++) {
+		CHECK(p[i].post_timestamp == 0);
+	}
+	/* Growing keeps them and writes after the last one. */
+	CHECK(room_posts_compact(p, 8, 8) == 5);
+	CHECK(p[4].id == 7 && p[5].post_timestamp == 0);
+	/* Fewer posts than the limit: all stay. */
+	FakePost q[4] = {};
+	q[2] = FakePost{50, 1};
+	CHECK(room_posts_compact(q, 4, 3) == 1);
+	CHECK(q[0].id == 1 && q[2].post_timestamp == 0);
 }
 TEST(alert_group_form, "UNIT-ALERTGRP-001", "The alerts group is \"#name\" when public and the bare name when private") {
 	char out[ALERT_GROUP_NAME_SIZE], long_name[32];

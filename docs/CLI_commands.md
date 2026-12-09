@@ -15,7 +15,7 @@ The text CLI of every ZephCore role. Commands are sent over USB serial (CDC-ACM)
 - `app/RepeaterMesh.cpp` — repeater-specific commands (`setperm`, `get acl`, `region`, `discover.neighbors`)
 - `helpers/CommonCLI.cpp` `handleRegionCmd()` — the `region` sub-CLI (as upstream); the `region load` line reader stays in each role
 - `app/RepeaterUplink.cpp` — `get`/`set uplink.*` (ESP32 uplink builds only)
-- `app/RoomServerMesh.cpp` — room-server-specific commands (`room.post`)
+- `app/RoomServerMesh.cpp` — room-server-specific commands (`room.post`, `room.posts`)
 - `app/ForwarderMesh.cpp`, `helpers/ForwarderPolicy.cpp`, `helpers/ForwarderRules.cpp` — the forwarder's side routing and `fwd`
 - `app/PowerPolicy.cpp` — `autoshutdown [on|off]` and `get|set autoshutdown.threshold`, shared by the companion and the server roles; `shutdown.alert [on|off]` on the server roles; `chargewait [on|off]` and `get|set chargewait.threshold` on the repeaters
 - `src/main_companion.cpp`, `app/CompanionWifi.cpp` — companion-only commands (`v.*`, `autoshutdown.emergency`, `help`, `wifi.*`)
@@ -128,6 +128,7 @@ Every clock set (these commands, GPS, the app, mesh time sync, SNTP) is also wri
 | Command | Description |
 |---------|-------------|
 | `room.post <message>` | Post a message to the shared room as the server itself (system post). Pushed to clients like any other post. |
+| `get\|set room.posts <n>` | *(ZephCore only)* How many of the newest posts the room keeps in RAM, 1 to the build's capacity `CONFIG_ZEPHCORE_MAX_UNSYNCED_POSTS` (default and capacity **128**; upstream keeps 32). The RAM for the capacity (about 188 bytes a post) is reserved whatever the setting. Lowering it drops the oldest posts at once; no reboot. `get` replies `room.posts: 128 (max 128)`. Kept in `prefs.json` (`zc.room_posts`, 0 = the capacity). USB and remote CLI. Posts are still lost on reboot. |
 | `set repeat on` | Replies `ERR - repeat now deprecated`, as upstream (1.18.0): a room server never forwards other nodes' packets. `set repeat off` and `get repeat` are the common commands |
 
 ---

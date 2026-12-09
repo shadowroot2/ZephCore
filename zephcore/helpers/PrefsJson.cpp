@@ -308,6 +308,7 @@ protected:
 		def("gps_set", _p->gps_enabled_set);
 		def("twin", _p->twin_guard);
 		def("aoff_em", _p->auto_shutdown_emergency);
+		def("room_posts", _p->room_posts);
 		def("cw_on", _p->chargewait_on);
 		def("cw_mv", _p->chargewait_mv);
 		def("cw_act", _p->chargewait_active);

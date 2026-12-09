@@ -1,4 +1,5 @@
 #include "RoomServerMesh.h"
+#include <helpers/RoomPosts.h>
 
 // ZEPHCORE: platform includes and helpers.
 #include <mesh/Utils.h>
@@ -104,7 +105,7 @@ void RoomServerMesh::storePost(const mesh::Identity& author, const char* postDat
   strncpy(posts[next_post_idx].text, postData, MAX_POST_TEXT_LEN);
   posts[next_post_idx].text[MAX_POST_TEXT_LEN] = '\0';
   posts[next_post_idx].post_timestamp = getRTCClock()->getCurrentTimeUnique();
-  next_post_idx = (next_post_idx + 1) % MAX_UNSYNCED_POSTS;
+  next_post_idx = (next_post_idx + 1) % postLimit();  // ZEPHCORE: room.posts
 
   next_push = futureMillis(PUSH_NOTIFY_DELAY_MILLIS);
   _num_posted++;
@@ -1055,6 +1056,21 @@ void RoomServerMesh::handleCommand(uint32_t sender_timestamp, char* command, cha
       Serial.printf("\n");
     }
     reply[0] = 0;
+  } else if (strcmp(command, "get room.posts") == 0) {  // ZEPHCORE
+    snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3, "room.posts: %d (max %d)", postLimit(), MAX_UNSYNCED_POSTS);
+  } else if (strncmp(command, "set room.posts ", 15) == 0) {  // ZEPHCORE
+    const char* arg = command + 15;
+    char* end = nullptr;
+    long n = strtol(arg, &end, 10);
+    while (end && (*end == ' ' || *end == '\t')) end++;
+    if (arg[0] < '0' || arg[0] > '9' || !end || *end || n < 1 || n > MAX_UNSYNCED_POSTS) {
+      snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3, "ERR: room.posts 1..%d", MAX_UNSYNCED_POSTS);
+    } else {
+      _prefs.room_posts = (uint8_t)n;
+      savePrefs();
+      next_post_idx = room_posts_compact(posts, MAX_UNSYNCED_POSTS, (int)n);
+      snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3, "OK - room.posts %ld", n);
+    }
   } else if (memcmp(command, "room.post", 9) == 0) {
     char* msg = command + 9;
     while (*msg == ' ') msg++;

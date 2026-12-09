@@ -57,6 +57,13 @@ changes it.
 `set bat.alert.threshold` now takes 2800 to 4200 mV. `0` no longer means "no alerts": use `bat.alert off`; a stored `0` loads as `bat.alert off`,
 and a stored value outside the range moves to its nearest end.
 
+## Room server keeps 128 posts, `room.posts` sets fewer
+
+A room server now keeps the newest 128 posts instead of 32, so a member who was away gets more of
+what they missed. `get/set room.posts <1..128>` keeps fewer: lowering it drops the oldest at once,
+no reboot, over USB or LoRa. The RAM for 128 posts (about 24 KB) is reserved either way. Posts are
+still kept in RAM only and lost on reboot.
+
 ## Repeaters update over BLE again
 
 `start ota` works on repeaters and bridges again, over USB and over LoRa. On nRF52 it reboots
