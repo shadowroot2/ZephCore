@@ -206,7 +206,8 @@ bool server_power_command(const char *line, char *reply, size_t cap)
 
 static bool power_notify_shutdown(uint16_t battery_mv)
 {
-	if (!server_role || !server_role->send_shutdown_notice ||
+	if (!server_role || !server_role->prefs->auto_shutdown_emergency ||
+	    !server_role->send_shutdown_notice ||
 	    !server_role->send_shutdown_notice(battery_mv)) {
 		return false;
 	}

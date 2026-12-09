@@ -1527,9 +1527,11 @@ config ZEPHCORE_AUTO_SHUTDOWN_MIN_MILLIVOLTS
 	default 3200 if ZEPHCORE_BATTERY_LIPO
 	default 2800
 	help
-	  Floor of `autoshutdown.threshold` and `chargewait.threshold`. A cutoff
-	  saved below it rises to it at boot and stays on. A board whose cell
-	  should not go that low sets its own in board.conf.
+	  Floor of the companion's `autoshutdown.threshold` and of
+	  `chargewait.threshold`; the server roles' `autoshutdown.threshold` goes
+	  down to 2500 mV whatever this is. A cutoff saved below the floor rises
+	  to it at boot and stays on. A board whose cell should not go that low
+	  sets its own in board.conf.
 
 config ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
 	int "Low-battery auto-shutdown threshold (mV, 0 = disabled)"

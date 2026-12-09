@@ -821,6 +821,14 @@ restart-reason message partially compensates) and bounded by
   once per discharge cycle; re-arms on external power, recovery above
   threshold + 150 mV, or threshold change.
 
+**Alerts group** (server roles, `app/BatteryAlert.cpp`): the low-battery alert, the
+daily `bat.stats` report and the power notices go to `alerts.group`, public
+(`#name`, key = SHA-256 of the name) or private (bare name and a 16-byte key,
+`battery_prefs` record v5). `alerts join` takes a ZJ1 slip (`helpers/JoinToken.h`,
+the format of `tracking join`; `helpers/AlertGroup.h` turns it into the stored
+form) and switches the group at once; after any change the node posts
+`alerts join <slip>` to the new group. The key commands are local only.
+
 **Wait for charge** (`chargewait [on|off]`, `get|set chargewait.threshold`; repeater and
 repeater bridge where auto-shutdown is built): `PowerPolicy` reuses the
 auto-shutdown sampling (30 s, three readings in a row, no start on external

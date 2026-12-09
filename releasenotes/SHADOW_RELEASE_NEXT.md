@@ -45,6 +45,47 @@ With `bat.stats on`, every repeater and room server sent its `🔋 Заряд:` 
 `alerts.group` in the same second after local 00:00, so the reports collided on the air. Each node
 now sends at a random moment within the first 5 minutes after midnight.
 
+## Low-battery alert threshold follows the battery
+
+The default `bat.alert.threshold` of repeaters and room servers is now the battery's empty voltage
+(the 0% point of the board's discharge curve) plus 10%, instead of a flat 3250 mV on nRF52 and
+3500 mV elsewhere: 3410 mV on the generic curve and on T1000-E, ThinkNode M1/M3/M5/M9, XIAO;
+3520 mV on ThinkNode M6 and Heltec T114; 3289 mV on RAK WisMesh Tag; 3065 mV on SenseCAP Solar.
+A node that already saved its battery settings keeps its threshold; `set bat.alert.threshold`
+changes it.
+
+`set bat.alert.threshold` now takes the battery's empty voltage (the 0% point of the curve) to
+4200 mV. `0` no longer means "no alerts": use `bat.alert off`; a stored `0` loads as `bat.alert off`,
+and a stored value outside the range moves to its nearest end.
+
+## Repeaters: auto-shutdown without the notice
+
+On repeaters, bridges and room servers `set autoshutdown.threshold` now goes down to 2500 mV
+whatever the cell profile (it was 2800 mV, 3200 mV with the LiPo profile); the default stays.
+The companion keeps the board's floor.
+
+`shutdown.alert off` makes a repeater or room server power off at once on low battery,
+without posting `Отключение!` to `alerts.group`; `on` (the default) keeps the notice. Bare, it
+shows the state. It works over USB and over LoRa, on builds that have `autoshutdown`.
+
+## Repeater alerts group: private, joined by a slip
+
+`alerts.group`, where repeaters and room servers send the low-battery alert, the daily charge
+statistics and the power notices, can now be a private group with its own key instead of a public
+`#hashtag`, and other nodes join it with one command, as `tracking join` on a companion.
+
+- `set alerts.private 1` makes the current group private and mints a random key (the reply shows
+  it); `set alerts.private 0` returns to the public `#name`. `get/set alerts.group.key` reads or
+  sets the key (32 hex chars). `get alerts.group` shows `(public)` or `(private)`.
+- A bare `alerts join` prints `alerts join ZJ1…` for the current group. On another node,
+  `alerts join ZJ1…` shows the name and a key mask (`0f3c…4f60`), and `alerts join y` switches the
+  group at once, no reboot. `alerts join` works over LoRa too; the key commands are USB only.
+- After any change of the group the node posts `alerts join ZJ1…` to the new group: copy it from
+  the chat and run it on the other nodes. A node that joins posts it too, which confirms the join.
+- To read a private group on the phone, add a private channel with the same name and key in the app.
+- The setting lives in `battery_prefs`, now record version 5. Firmware from before this change does
+  not read it and falls back to the defaults (`#repeaters`, alerts on, statistics off).
+
 ## Backlight switch in the CLI
 
 `bl off` and `bl on` turn the display backlight off and back on from USB, the

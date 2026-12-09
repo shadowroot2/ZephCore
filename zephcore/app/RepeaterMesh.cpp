@@ -1537,7 +1537,7 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
     return;
   }
 
-  if (_battery.handleCommand(command, reply, _board)) {
+  if (_battery.handleCommand(command, reply, _board, *getRNG(), sender_timestamp != 0)) {
 #if ZC_HAS_CHARGE_WAIT
     if (strcmp(command, "bat") == 0) {  // ZEPHCORE: `bat` also shows the wait for charge
       char state[48];

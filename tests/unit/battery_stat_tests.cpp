@@ -5,6 +5,7 @@
  */
 
 #include <BatteryStat.h>
+#include <BatteryAlertDefaults.h>
 #include "test.h"
 
 #include <cstring>
@@ -92,4 +93,18 @@ TEST(battery_stat_today, "UNIT-BATSTAT-004",
 	CHECK(stat.today(text, sizeof(text)));
 	CHECK(std::string(text) == "[00-04] 3.30V -> 3.30V\n[04-08] 3.29V -> 3.28V");
 	CHECK(!stat.reportPending());
+}
+
+TEST(battery_alert_default, "UNIT-BATSTAT-005",
+     "The alert threshold spans the curve's empty voltage to 4200 mV and defaults to empty plus 10%") {
+	static const uint16_t sensecap[2] = {4200, 2786};
+	static const uint16_t two_cells[2] = {4200, 3100};
+	const battery_curve_t sensecap_curve = {sensecap, 2, 1};
+	const battery_curve_t two_cell_curve = {two_cells, 2, 2};
+
+	CHECK(battery_alert_min_mv(&battery_curve_default) == 3100);
+	CHECK(battery_alert_min_mv(&sensecap_curve) == 2786);
+	CHECK(battery_alert_default_mv(&battery_curve_default) == 3410);
+	CHECK(battery_alert_default_mv(&sensecap_curve) == 3065);
+	CHECK(battery_alert_default_mv(&two_cell_curve) == 6820);
 }

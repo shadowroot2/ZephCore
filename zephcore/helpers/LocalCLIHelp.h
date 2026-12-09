@@ -8,7 +8,6 @@
 #include <string.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/sys/util.h>
-#include <helpers/BatteryAlertDefaults.h>
 #include <helpers/CompanionCLIHelp.h>
 #include <helpers/pm_sleep_guard.h>
 #include <helpers/ChargeWaitPolicy.h>
@@ -117,7 +116,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 		"get/set autoshutdown.emergency\r\n"
-		"get/set autoshutdown.threshold <mV> (" STRINGIFY(AUTO_SHUTDOWN_MIN_MV) "..4200)\r\n"
+		"get/set autoshutdown.threshold <mV> (" STRINGIFY(AUTO_SHUTDOWN_FLOOR_MV) "..4200)\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		CLI_BACKLIGHT_HELP
@@ -191,6 +190,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"ver\r\n"
 		"board\r\n"
 		"bat (V, %, uptime, alert settings)\r\n"
+		"alerts join [<token>|y]\r\n"
 		"bat.alert [on|off] (default on)\r\n"
 		"bat.stats [on|off] (default off)\r\n"
 #if ZC_HAS_CHARGE_WAIT
@@ -306,12 +306,13 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set advert.loc\r\n"
 		"get/set af\r\n"
 		"get/set alerts.group <name> (default #repeaters)\r\n"
+		"get/set alerts.group.key <32-hex>\r\nget/set alerts.private 0|1\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"get/set autoshutdown.threshold <mV> (" STRINGIFY(AUTO_SHUTDOWN_MIN_MV) "..4200)\r\n"
+		"get/set autoshutdown.threshold <mV> (" STRINGIFY(AUTO_SHUTDOWN_FLOOR_MV) "..4200)\r\n"
 #endif
 		"get/set bat.alert.interval <hours> (1..168, default 12)\r\n"
-		"get/set bat.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
+		"get/set bat.alert.threshold <mV> (battery empty..4200, default empty +10%)\r\n"
 		CLI_BACKLIGHT_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 		"get/set bridge.peer <MAC> [public|random]\r\n"
@@ -414,6 +415,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 		"autoshutdown [on|off]\r\n"
+		"shutdown.alert [on|off]\r\n"
 #endif
 		"shutdown y\r\n"
 		"erase\r\n"
@@ -422,6 +424,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 	static const char room_server[] =
 		"CLI room server:\r\n"
 		"ver\r\nboard\r\nbat (V, %, uptime, alert settings)\r\n"
+		"alerts join [<token>|y]\r\n"
 		"bat.alert [on|off] (default on)\r\n"
 		"bat.stats [on|off] (default off)\r\n"
 		"uptime\r\nadvert\r\nadvert.zerohop\r\n"
@@ -469,13 +472,14 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"set probe.interval\r\n"
 		"get/set adc.multiplier\r\nget/set advert.interval\r\nget/set advert.loc\r\n"
 		"get/set af\r\nget/set alerts.group <name> (default #repeaters)\r\n"
+		"get/set alerts.group.key <32-hex>\r\nget/set alerts.private 0|1\r\n"
 		"get/set allow.read.only\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"get/set autoshutdown.threshold <mV> (" STRINGIFY(AUTO_SHUTDOWN_MIN_MV) "..4200)\r\n"
+		"get/set autoshutdown.threshold <mV> (" STRINGIFY(AUTO_SHUTDOWN_FLOOR_MV) "..4200)\r\n"
 #endif
 		"get/set bat.alert.interval <hours> (1..168, default 12)\r\n"
-		"get/set bat.alert.threshold <mV> (0..5000, default " STRINGIFY(ZEPHCORE_BATTERY_ALERT_DEFAULT_MV) "; 0=no alerts)\r\n"
+		"get/set bat.alert.threshold <mV> (battery empty..4200, default empty +10%)\r\n"
 		CLI_BACKLIGHT_HELP
 		"get/set cad.ceiling (5-59 s)\r\n"
 		CLI_CLOCK_FACE_HELP
@@ -509,6 +513,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 		"autoshutdown [on|off]\r\n"
+		"shutdown.alert [on|off]\r\n"
 #endif
 		"reboot\r\nerase\r\nhelp";
 

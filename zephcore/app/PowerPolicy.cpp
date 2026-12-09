@@ -308,6 +308,33 @@ bool PowerPolicy::handleCommand(const char *line, char *reply, size_t cap)
 		return true;
 	}
 #if HAS_AUTO_SHUTDOWN
+#if !defined(CONFIG_ZEPHCORE_ROLE_COMPANION)
+	/* The server roles' `Отключение!` notice in alerts.group (the companion has
+	 * its own `autoshutdown.emergency` over the same pref). */
+	if (cw_arg_is(line, "shutdown.alert")) {
+		snprintf(reply, cap, "shutdown.alert: %s",
+			 _prefs->auto_shutdown_emergency ? "on" : "off");
+		return true;
+	}
+	if (strncmp(line, "shutdown.alert ", 15) == 0) {
+		const char *arg = line + 15;
+
+		if (cw_arg_is(arg, "on")) {
+			_prefs->auto_shutdown_emergency = 1;
+		} else if (cw_arg_is(arg, "off")) {
+			_prefs->auto_shutdown_emergency = 0;
+		} else {
+			snprintf(reply, cap, "ERROR: on or off");
+			return true;
+		}
+		if (_hooks.prefs_dirty) {
+			_hooks.prefs_dirty();
+		}
+		snprintf(reply, cap, "OK - shutdown.alert %s",
+			 _prefs->auto_shutdown_emergency ? "on" : "off");
+		return true;
+	}
+#endif
 	if (cw_arg_is(line, "autoshutdown")) {
 		if (_prefs->auto_shutdown_mv == 0) {
 			snprintf(reply, cap, "autoshutdown: off (%u mV)", _prefs->auto_shutdown_threshold_mv);
@@ -351,8 +378,8 @@ bool PowerPolicy::handleCommand(const char *line, char *reply, size_t cap)
 		long v = strtol(arg, &end, 10);
 
 		if (arg[0] < '0' || arg[0] > '9' || !cw_rest_blank(end) ||
-		    v < AUTO_SHUTDOWN_MIN_MV || v > 4200) {
-			snprintf(reply, cap, "ERROR: %u-4200 mV", AUTO_SHUTDOWN_MIN_MV);
+		    v < AUTO_SHUTDOWN_FLOOR_MV || v > 4200) {
+			snprintf(reply, cap, "ERROR: %u-4200 mV", AUTO_SHUTDOWN_FLOOR_MV);
 			return true;
 		}
 		_prefs->auto_shutdown_threshold_mv = (uint16_t)v;

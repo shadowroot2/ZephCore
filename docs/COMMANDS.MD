@@ -168,8 +168,10 @@ help
 │  ├─ get/set guest.password
 │  └─ setperm <permissions> <pubkey>
 ├─ alerts
+│  ├─ alerts join
 │  ├─ bat.alert [on|off]
 │  ├─ bat.stats [on|off]
+│  ├─ shutdown.alert [on|off] (при проверке батареи)
 │  ├─ get/set alerts.group
 │  ├─ get/set bat.alert.interval
 │  └─ get/set bat.alert.threshold
@@ -335,7 +337,7 @@ help
 `set repeat` на платах с off-grid режимом тоже выполняется удалённо и сразу переводит узел на off-grid частоту. `leds [on|off]` и `bl [on|off]` работают удалённо, но в `help ui` не перечислены.
 
 Максимальный размер группы: 158 байт с NUL. `rf` LR2021 — 135/158, `rf.adv` — 97/158,
-`mesh` — 135/158, `cad` — 147/158 (SX127x — 20/158), `stat` — 126/158, список групп — 158/158 (подсказка в конце — `help <grp>`), `flood` — 100/158, `gps` — 141/158, `ui` — 153/158, `bat` — 129/158, `alerts` — 114/158, `bridge` BLE — 88/158, ESP-NOW — 53/158, `bridge.cfg` — 88/158.
+`mesh` — 135/158, `cad` — 147/158 (SX127x — 20/158), `stat` — 126/158, список групп — 158/158 (подсказка в конце — `help <grp>`), `flood` — 100/158, `gps` — 141/158, `ui` — 153/158, `bat` — 129/158, `alerts` — 149/158 (без автоотключения — 125/158), `bridge` BLE — 88/158, ESP-NOW — 53/158, `bridge.cfg` — 88/158.
 
 ### Вид `help mesh` и `help flood` на устройстве
 

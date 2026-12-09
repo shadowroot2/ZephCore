@@ -13,6 +13,7 @@
 #include <zephyr/fs/fs.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/logging/log.h>
+#include <stddef.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -75,6 +76,12 @@ bool RepeaterDataStore::saveIdentity(const mesh::LocalIdentity& id) {
 	return zephcore_identity_save(path, id);
 }
 
+/* A public group is "#name", a private one the bare name. */
+static bool validAlertGroup(const char* group, size_t size, bool is_private) {
+	if (!memchr(group, 0, size) || group[0] == 0 || (group[0] == '#') == is_private) return false;
+	return !strchr(group, '\r') && !strchr(group, '\n');
+}
+
 bool RepeaterDataStore::loadBatteryPrefs(RepeaterBatteryPrefs& prefs) {
 	prefs = RepeaterBatteryPrefs{};
 	struct fs_file_t file;
@@ -85,31 +92,53 @@ bool RepeaterDataStore::loadBatteryPrefs(RepeaterBatteryPrefs& prefs) {
 		char group[32];
 		uint32_t threshold_mv;
 		uint32_t stat;
+		uint32_t priv;
+		uint8_t key[16];
 	} record = {};
 	ssize_t n = fs_read(&file, &record, sizeof(record));
 	fs_close(&file);
 	const bool legacy = n == 12 && record.magic == 0x42504631;
 	const bool version2 = n == 44 && record.magic == 0x42504632;
 	const bool version3 = n == 48 && record.magic == 0x42504633;
-	if (!legacy && !version2 && !version3 && (n != sizeof(record) || record.magic != 0x42504634)) return false;
+	const bool version4 = n == (ssize_t)offsetof(decltype(record), priv) && record.magic == 0x42504634;
+	const bool version5 = n == sizeof(record) && record.magic == 0x42504635;
+	if (!legacy && !version2 && !version3 && !version4 && !version5) return false;
 	if (record.enabled > 1 || record.hours < 1 || record.hours > 168 || record.threshold_mv > 5000) return false;
-	if (n == sizeof(record) && record.stat > 1) return false;
+	if ((version4 || version5) && record.stat > 1) return false;
+	if (version5 && record.priv > 1) return false;
 	if (!legacy) {
-		if (!memchr(record.group, 0, sizeof(record.group)) || record.group[0] != '#' ||
-		    strchr(record.group, '\r') || strchr(record.group, '\n')) return false;
+		if (!validAlertGroup(record.group, sizeof(record.group), version5 && record.priv)) return false;
 		memcpy(prefs.group_name, record.group, sizeof(prefs.group_name));
 	}
 	prefs.enabled = record.enabled != 0;
 	prefs.interval_hours = record.hours;
-	if (!legacy && !version2) prefs.threshold_mv = record.threshold_mv;
-	if (n == sizeof(record)) prefs.stat_enabled = record.stat != 0;
+	if (!legacy && !version2) {
+		/* 0 used to mean "no alerts"; a value outside the battery's range moves
+		 * to the nearest end of it. */
+		const uint16_t min_mv = battery_alert_min_mv(&battery_curve_default);
+		if (record.threshold_mv == 0) {
+			prefs.enabled = false;
+		} else if (record.threshold_mv < min_mv) {
+			prefs.threshold_mv = min_mv;
+		} else if (record.threshold_mv > BATTERY_ALERT_MAX_MV) {
+			prefs.threshold_mv = BATTERY_ALERT_MAX_MV;
+		} else {
+			prefs.threshold_mv = record.threshold_mv;
+		}
+	}
+	if (version4 || version5) prefs.stat_enabled = record.stat != 0;
+	if (version5 && record.priv) {
+		prefs.group_private = true;
+		memcpy(prefs.group_key, record.key, sizeof(prefs.group_key));
+	}
 	return true;
 }
 
 bool RepeaterDataStore::saveBatteryPrefs(const RepeaterBatteryPrefs& prefs) {
-	if (prefs.interval_hours < 1 || prefs.interval_hours > 168 || prefs.threshold_mv > 5000) return false;
-	if (!memchr(prefs.group_name, 0, sizeof(prefs.group_name)) || prefs.group_name[0] != '#' ||
-	    strchr(prefs.group_name, '\r') || strchr(prefs.group_name, '\n')) return false;
+	if (prefs.interval_hours < 1 || prefs.interval_hours > 168 ||
+	    prefs.threshold_mv < battery_alert_min_mv(&battery_curve_default) ||
+	    prefs.threshold_mv > BATTERY_ALERT_MAX_MV) return false;
+	if (!validAlertGroup(prefs.group_name, sizeof(prefs.group_name), prefs.group_private)) return false;
 	if (!_initialized && !begin()) return false;
 	static const char path[] = "/lfs/repeater/battery_prefs";
 	static const char tmp[] = "/lfs/repeater/battery_prefs.tmp";
@@ -121,9 +150,12 @@ bool RepeaterDataStore::saveBatteryPrefs(const RepeaterBatteryPrefs& prefs) {
 		char group[32];
 		uint32_t threshold_mv;
 		uint32_t stat;
-	} record = {0x42504634, prefs.enabled ? 1U : 0U, prefs.interval_hours, {}, prefs.threshold_mv,
-		    prefs.stat_enabled ? 1U : 0U};
+		uint32_t priv;
+		uint8_t key[16];
+	} record = {0x42504635, prefs.enabled ? 1U : 0U, prefs.interval_hours, {}, prefs.threshold_mv,
+		    prefs.stat_enabled ? 1U : 0U, prefs.group_private ? 1U : 0U, {}};
 	memcpy(record.group, prefs.group_name, sizeof(record.group));
+	if (prefs.group_private) memcpy(record.key, prefs.group_key, sizeof(record.key));
 	ssize_t n = fs_write(&file, &record, sizeof(record));
 	int synced = fs_sync(&file);
 	int closed = fs_close(&file);

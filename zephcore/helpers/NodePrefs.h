@@ -300,7 +300,7 @@ struct NodePrefs {
 	uint8_t display_brightness;     // 0 = default (100%), else 10–100
 	uint8_t wake_on_msg;            // 0 = don't wake display on message, 1 = wake (default)
 	uint16_t screen_off_secs;       // 0 = default (Kconfig), else 5–300
-	uint16_t auto_shutdown_mv;      // low-batt auto-shutdown threshold; 0 = off, else AUTO_SHUTDOWN_MIN_MV–4200
+	uint16_t auto_shutdown_mv;      // low-batt auto-shutdown threshold; 0 = off, else AUTO_SHUTDOWN_FLOOR_MV–4200
 	/* 1 = auto_shutdown_mv is a choice made after the default moved from
 	 * 3300 to 3200 mV; a stored 3300 without it is the old default and
 	 * becomes 3200 once (PrefsJson, the legacy loader). */
@@ -365,7 +365,7 @@ struct NodePrefs {
 	uint8_t chargewait_buzzer;
 	uint32_t chargewait_since;      // RTC seconds when the wait began, 0 = unknown
 	/* `autoshutdown.threshold`: the cutoff `autoshutdown on` applies; equals
-	 * auto_shutdown_mv while it is on (AUTO_SHUTDOWN_MIN_MV–4200). */
+	 * auto_shutdown_mv while it is on (AUTO_SHUTDOWN_FLOOR_MV–4200). */
 	uint16_t auto_shutdown_threshold_mv;
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
@@ -547,6 +547,13 @@ static inline uint8_t saneEnum(uint8_t v, uint8_t max) { return (v <= max) ? v :
 #else
 #define AUTO_SHUTDOWN_MIN_MV 2800
 #endif
+/* The lowest `autoshutdown.threshold`: the board's floor on the companion,
+ * 2500 mV on the server roles whatever the cell profile. */
+#ifdef CONFIG_ZEPHCORE_ROLE_COMPANION
+#define AUTO_SHUTDOWN_FLOOR_MV AUTO_SHUTDOWN_MIN_MV
+#else
+#define AUTO_SHUTDOWN_FLOOR_MV 2500
+#endif
 /* The default `autoshutdown.threshold`; the floor on the server roles. */
 #define AUTO_SHUTDOWN_ON_MV (AUTO_SHUTDOWN_DEFAULT_MV > 0 ? AUTO_SHUTDOWN_DEFAULT_MV : AUTO_SHUTDOWN_MIN_MV)
 /* `chargewait.threshold` until one is set (the board's, Kconfig); same
@@ -561,8 +568,8 @@ static inline uint8_t saneEnum(uint8_t v, uint8_t max) { return (v <= max) ? v :
 static inline void auto_shutdown_sync_threshold(NodePrefs *p) {
 	if (p->auto_shutdown_mv != 0) {
 		p->auto_shutdown_threshold_mv = p->auto_shutdown_mv;
-	} else if (p->auto_shutdown_threshold_mv < AUTO_SHUTDOWN_MIN_MV) {
-		p->auto_shutdown_threshold_mv = AUTO_SHUTDOWN_MIN_MV;
+	} else if (p->auto_shutdown_threshold_mv < AUTO_SHUTDOWN_FLOOR_MV) {
+		p->auto_shutdown_threshold_mv = AUTO_SHUTDOWN_FLOOR_MV;
 	} else if (p->auto_shutdown_threshold_mv > 4200) {
 		p->auto_shutdown_threshold_mv = AUTO_SHUTDOWN_ON_MV;
 	}
@@ -785,8 +792,8 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	/* 0 = off.  Above the cell range it powers the node off the moment it
 	 * boots, the one that looks like a dead device; a cutoff saved under the
 	 * floor rises to it and stays on. */
-	if (p->auto_shutdown_mv != 0 && p->auto_shutdown_mv < AUTO_SHUTDOWN_MIN_MV) {
-		p->auto_shutdown_mv = AUTO_SHUTDOWN_MIN_MV;
+	if (p->auto_shutdown_mv != 0 && p->auto_shutdown_mv < AUTO_SHUTDOWN_FLOOR_MV) {
+		p->auto_shutdown_mv = AUTO_SHUTDOWN_FLOOR_MV;
 	} else if (p->auto_shutdown_mv > 4200) {
 		p->auto_shutdown_mv = AUTO_SHUTDOWN_DEFAULT_MV;
 	}

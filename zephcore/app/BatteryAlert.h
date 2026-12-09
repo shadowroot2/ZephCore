@@ -18,16 +18,20 @@ class BatteryAlert {
 public:
 	void begin(RepeaterDataStore* store, mesh::RTCClock& rtc);
 
-	/* `bat` and `get|set battery.*`; false when the command is not ours. */
-	bool handleCommand(const char* command, char* reply, mesh::MainBoard& board);
+	/* `bat`, `get|set battery.*` and the alerts group (`alerts join`,
+	 * `alerts.group`, `alerts.private`, `alerts.group.key`); false when the
+	 * command is not ours. `remote`: it came over the mesh, where the group
+	 * key commands are refused. */
+	bool handleCommand(const char* command, char* reply, mesh::MainBoard& board,
+			   mesh::RNG& rng, bool remote);
 
-	/* True while the alert check or the statistics run; msUntilCheck() is then
-	 * the nearest deadline. */
-	bool armed() const { return alertArmed() || prefs_.stat_enabled; }
+	/* True while the alert check or the statistics run, or the join notice
+	 * waits; msUntilCheck() is then the nearest deadline. */
+	bool armed() const { return alertArmed() || prefs_.stat_enabled || join_notice_; }
 	uint32_t msUntilCheck() const;
 
-	/* Takes one sample when due. True: a message must go out now (an alert or
-	 * the daily statistics), `data` holds the plaintext (timestamp, flags, text)
+	/* Takes one sample when due. True: a message must go out now (the join
+	 * notice after a group change, an alert or the daily statistics), `data` holds the plaintext (timestamp, flags, text)
 	 * of `len` bytes for `channel`. tz_minutes is the local UTC offset. */
 	bool poll(mesh::MainBoard& board, mesh::RTCClock& rtc, mesh::RNG& rng, const char* node_name,
 		  int16_t tz_minutes, mesh::GroupChannel& channel, uint8_t* data, size_t& len);
@@ -48,7 +52,9 @@ public:
 	static constexpr size_t DATA_SIZE = 5 + 160 + 1;
 
 private:
-	bool alertArmed() const { return prefs_.enabled && prefs_.threshold_mv != 0; }
+	bool alertArmed() const { return prefs_.enabled; }
+	bool groupCommand(const char* command, char* reply, mesh::RNG& rng, bool remote);
+	bool saveGroup(const char* name, bool is_private, const uint8_t* key);
 	bool pollAlert(mesh::MainBoard& board, mesh::RTCClock& rtc, const char* node_name,
 		       mesh::GroupChannel& channel, uint8_t* data, size_t& len);
 	void sampleStat(uint64_t now, mesh::MainBoard& board, mesh::RTCClock& rtc, mesh::RNG& rng,
@@ -65,4 +71,16 @@ private:
 	uint64_t stat_at_ = 0;
 	uint64_t stat_send_at_ = 0;
 	bool stat_in_flight_ = false;
+	/* After a group change: `alerts join <slip>` to the new group, so the other
+	 * nodes can be pointed at it. */
+	bool join_notice_ = false;
+	uint64_t join_notice_at_ = 0;
+	bool join_in_flight_ = false;
+	/* The group an `alerts join <token>` offered, until `alerts join y`. */
+	struct {
+		bool pending;
+		bool is_private;
+		char name[32];
+		uint8_t key[16];
+	} join_ = {};
 };

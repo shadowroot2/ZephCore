@@ -72,7 +72,8 @@ TEST(pjson_server_roundtrip, "UNIT-PJSON-002", "Server prefs survive prefs.json 
     CHECK(serverPrefsFromJson(t2, thr) && t2.auto_shutdown_mv == 0 && t2.auto_shutdown_threshold_mv == 3600);
     MemStream badthr("{zc:{auto_off_mv:0,aoff_set:1,aoff_thr:100}}");
     NodePrefs t3 = defaults();
-    CHECK(serverPrefsFromJson(t3, badthr) && t3.auto_shutdown_threshold_mv == AUTO_SHUTDOWN_ON_MV);
+    // Under the floor it rises to it: 2500 mV on the server roles, any cell profile.
+    CHECK(serverPrefsFromJson(t3, badthr) && t3.auto_shutdown_threshold_mv == 2500);
     // A wait for charge survives a reboot with what it has to restore.
     NodePrefs w = defaults();
     w.chargewait_on = 1; w.chargewait_mv = 3550; w.chargewait_active = 1;

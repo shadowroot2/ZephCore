@@ -34,6 +34,7 @@
 #include <SendFeedbackIndex.h>
 #include <TrackingMessage.h>
 #include <JoinToken.h>
+#include <AlertGroup.h>
 #include <GeoFence.h>
 #include <RepeaterCLIHelp.h>
 #undef CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE
@@ -352,8 +353,8 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	                  "bat\nchargewait [on|off]\nautoshutdown [on|off]\nget/set adc.multiplier\n"
 	                  "get/set autoshutdown.threshold\nget/set chargewait.threshold") == 0);
 	CHECK(std::strcmp(repeater_remote_cli_help("help alerts"),
-	                  "bat.alert [on|off]\nbat.stats [on|off]\nget/set alerts.group\n"
-	                  "get/set bat.alert.interval\nget/set bat.alert.threshold") == 0);
+	                  "alerts join\nbat.alert [on|off]\nbat.stats [on|off]\nshutdown.alert [on|off]\n"
+	                  "get/set alerts.group\nget/set bat.alert.interval\nget/set bat.alert.threshold") == 0);
 	CHECK(std::strstr(repeater_remote_cli_help("help power"), "chargewait") == nullptr);
 	CHECK(repeater_remote_cli_help("help batt") == nullptr);
 	CHECK(repeater_remote_cli_help("help battery") == nullptr);
@@ -655,6 +656,57 @@ TEST(join_token, "UNIT-TRACK-005", "A join token round-trips the group name and 
 	CHECK(tracking_key_parse(hex, key3) == true);
 	CHECK(std::memcmp(key, key3, 16) == 0);
 	CHECK(tracking_key_parse("abcd", key3) == false);
+}
+TEST(alert_group_form, "UNIT-ALERTGRP-001", "The alerts group is \"#name\" when public and the bare name when private") {
+	char out[ALERT_GROUP_NAME_SIZE], long_name[32];
+
+	CHECK(alert_group_form("repeaters", 9, false, out));
+	CHECK(std::strcmp(out, "#repeaters") == 0);
+	CHECK(alert_group_form("#repeaters", 10, false, out));
+	CHECK(std::strcmp(out, "#repeaters") == 0);
+	CHECK(alert_group_form("#repeaters", 10, true, out));
+	CHECK(std::strcmp(out, "repeaters") == 0);
+	/* 31 bytes in all: a public name leaves one byte for its '#'. */
+	memset(long_name, 'x', 31);
+	long_name[31] = '\0';
+	CHECK(alert_group_form(long_name, 31, true, out));
+	CHECK(std::strcmp(out, long_name) == 0);
+	CHECK(!alert_group_form(long_name, 31, false, out));
+	CHECK(alert_group_form(long_name, 30, false, out));
+	CHECK(std::strlen(out) == 31);
+	CHECK(!alert_group_form("", 0, false, out));
+	CHECK(!alert_group_form("#", 1, true, out));
+	CHECK(!alert_group_form("a\nb", 3, false, out));
+}
+TEST(alert_group_token, "UNIT-ALERTGRP-002", "A join token becomes the group it names, in its stored form") {
+	char token[128], out[ALERT_GROUP_NAME_SIZE];
+	uint8_t key[16], key2[16];
+
+	for (int i = 0; i < 16; i++) {
+		key[i] = (uint8_t)(i * 5 + 3);
+	}
+	CHECK(join_token_encode("ретрансляторы", key, token, sizeof(token)) > 0);
+	CHECK(alert_group_from_token(token, out, key2) == 1);
+	CHECK(std::strcmp(out, "ретрансляторы") == 0);
+	CHECK(std::memcmp(key, key2, 16) == 0);
+	/* A crafted private "#name" slip keeps no '#'. */
+	CHECK(join_token_encode("#repeaters", key, token, sizeof(token)) > 0);
+	CHECK(alert_group_from_token(token, out, key2) == 1);
+	CHECK(std::strcmp(out, "repeaters") == 0);
+	/* A public slip is the "#name" form, with or without the '#' in it. */
+	CHECK(join_token_encode("#repeaters", NULL, token, sizeof(token)) > 0);
+	CHECK(alert_group_from_token(token, out, key2) == 2);
+	CHECK(std::strcmp(out, "#repeaters") == 0);
+	CHECK(join_token_encode("repeaters", NULL, token, sizeof(token)) > 0);
+	CHECK(alert_group_from_token(token, out, key2) == 2);
+	CHECK(std::strcmp(out, "#repeaters") == 0);
+	/* A 31-byte public name has no room for its '#'. */
+	char long_name[32];
+	memset(long_name, 'x', 31);
+	long_name[31] = '\0';
+	CHECK(join_token_encode(long_name, NULL, token, sizeof(token)) > 0);
+	CHECK(alert_group_from_token(token, out, key2) == 0);
+	CHECK(alert_group_from_token("ZJ1", out, key2) == 0);
 }
 TEST(tracking_tick_plan, "UNIT-TRACK-004", "A walk reports at once, a standstill heartbeats every third interval") {
 	struct tracking_tick_state s = {};
