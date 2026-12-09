@@ -128,7 +128,7 @@ Every clock set (these commands, GPS, the app, mesh time sync, SNTP) is also wri
 | Command | Description |
 |---------|-------------|
 | `room.post <message>` | Post a message to the shared room as the server itself (system post). Pushed to clients like any other post. |
-| `get\|set room.posts <n>` | *(ZephCore only)* How many of the newest posts the room keeps in RAM, 1 to the build's capacity `CONFIG_ZEPHCORE_MAX_UNSYNCED_POSTS` (default and capacity **128**; upstream keeps 32). The RAM for the capacity (about 188 bytes a post) is reserved whatever the setting. Lowering it drops the oldest posts at once; no reboot. `get` replies `room.posts: 128 (max 128)`. Kept in `prefs.json` (`zc.room_posts`, 0 = the capacity). USB and remote CLI. Posts are still lost on reboot. |
+| `get\|set room.posts <n>` | *(ZephCore only)* How many of the newest posts the room keeps in RAM, 1 to the build's capacity `CONFIG_ZEPHCORE_MAX_UNSYNCED_POSTS` (capacity **128**, default **32** as upstream). The RAM for the capacity (about 188 bytes a post) is reserved whatever the setting. Lowering it drops the oldest posts at once; no reboot. `get` replies `room.posts: 32 (max 128)`. Kept in `prefs.json` (`zc.room_posts`, 0 = the default). USB and remote CLI. Posts are still lost on reboot. |
 | `set repeat on` | Replies `ERR - repeat now deprecated`, as upstream (1.18.0): a room server never forwards other nodes' packets. `set repeat off` and `get repeat` are the common commands |
 
 ---

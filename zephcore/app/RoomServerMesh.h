@@ -42,6 +42,9 @@
   #define MAX_UNSYNCED_POSTS    128
 #endif
 
+// ZEPHCORE: `room.posts` until one is set, as upstream's buffer.
+#define ROOM_POSTS_DEFAULT  (MAX_UNSYNCED_POSTS < 32 ? MAX_UNSYNCED_POSTS : 32)
+
 #ifndef SERVER_RESPONSE_DELAY
   #define SERVER_RESPONSE_DELAY   300
 #endif
@@ -120,7 +123,8 @@ class RoomServerMesh : public mesh::Mesh, public CommonCLICallbacks {
   uint8_t getUnsyncedCount(ClientInfo* client);
   // ZEPHCORE: `room.posts`, the posts kept (1..MAX_UNSYNCED_POSTS).
   int postLimit() const {
-    return (_prefs.room_posts == 0 || _prefs.room_posts > MAX_UNSYNCED_POSTS) ? MAX_UNSYNCED_POSTS : _prefs.room_posts;
+    if (_prefs.room_posts == 0) return ROOM_POSTS_DEFAULT;
+    return _prefs.room_posts > MAX_UNSYNCED_POSTS ? MAX_UNSYNCED_POSTS : _prefs.room_posts;
   }
   bool processAck(const uint8_t *data);
   mesh::Packet* createSelfAdvert();

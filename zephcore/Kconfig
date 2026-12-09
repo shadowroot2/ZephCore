@@ -372,7 +372,8 @@ config ZEPHCORE_MAX_UNSYNCED_POSTS
 	help
 	  Capacity of the room server's circular post buffer, about 188 bytes
 	  of RAM a post, reserved whatever `room.posts` is set to. `room.posts`
-	  keeps 1 to this many; when full, the oldest post is overwritten.
+	  keeps 1 to this many (32 until set); when full, the oldest post is
+	  overwritten.
 	  At most 255: a keep-alive ACK carries the unsynced count in one byte.
 	  Upstream MeshCore keeps 32.
 
