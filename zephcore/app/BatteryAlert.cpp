@@ -21,6 +21,9 @@ static constexpr uint32_t BATTERY_CHECK_MS = 30000;
 static constexpr uint32_t STAT_SAMPLE_MS = 300000;
 static constexpr uint32_t STAT_CLOCK_RETRY_MS = 60000;
 static constexpr uint32_t STAT_RETRY_MS = 10000;
+/* The daily report leaves at a random point this long after local midnight,
+ * so nodes with synchronised clocks do not all transmit in the same second. */
+static constexpr uint32_t STAT_SEND_SPREAD_MS = 300000;
 static constexpr uint32_t CLOCK_VALID_FROM = 1577836800U;
 
 void BatteryAlert::formatUptime(uint64_t uptime_ms, char* out, size_t out_len)
@@ -241,7 +244,7 @@ char* BatteryAlert::envelope(mesh::RTCClock& rtc, mesh::GroupChannel& channel, u
 }
 
 void BatteryAlert::sampleStat(uint64_t now, mesh::MainBoard& board, mesh::RTCClock& rtc,
-			      int16_t tz_minutes)
+			      mesh::RNG& rng, int16_t tz_minutes)
 {
 	const uint32_t utc = rtc.getCurrentTime();
 	const uint16_t mv = board.getBattMilliVolts();
@@ -250,18 +253,22 @@ void BatteryAlert::sampleStat(uint64_t now, mesh::MainBoard& board, mesh::RTCClo
 		return;
 	}
 	const uint32_t local = (uint32_t)((int64_t)utc + (int64_t)tz_minutes * 60);
+	const bool pending = stat_.reportPending();
 	stat_.sample(local, mv);
+	if (!pending && stat_.reportPending()) {
+		stat_send_at_ = now + rng.nextInt(0, STAT_SEND_SPREAD_MS);
+	}
 	const uint32_t to_midnight_ms = (BatteryStat::DAY_SECONDS - local % BatteryStat::DAY_SECONDS) * 1000U;
 	stat_at_ = now + (to_midnight_ms < STAT_SAMPLE_MS ? to_midnight_ms : STAT_SAMPLE_MS);
 }
 
-bool BatteryAlert::poll(mesh::MainBoard& board, mesh::RTCClock& rtc, const char* node_name,
+bool BatteryAlert::poll(mesh::MainBoard& board, mesh::RTCClock& rtc, mesh::RNG& rng, const char* node_name,
 			int16_t tz_minutes, mesh::GroupChannel& channel, uint8_t* data, size_t& len)
 {
 	stat_in_flight_ = false;
 	if (prefs_.stat_enabled) {
 		const uint64_t now = k_uptime_get();
-		if (now >= stat_at_) sampleStat(now, board, rtc, tz_minutes);
+		if (now >= stat_at_) sampleStat(now, board, rtc, rng, tz_minutes);
 		if (stat_.reportPending() && now >= stat_send_at_) {
 			char prefix[40];
 			snprintf(prefix, sizeof(prefix), "%.31s: ", node_name);

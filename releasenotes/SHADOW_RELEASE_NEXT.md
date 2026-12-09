@@ -39,6 +39,12 @@ slow walk that used to be filtered out as "standstill" now reports and counts.
 - Deferred buffer: 24 points, up from 16 — about two hours of track at the 5-minute minimum report
   interval. A point no neighbour repeated still waits and goes out later as `🕓 HH:MM 📍 <link>`.
 
+## Daily battery statistics no longer collide at midnight
+
+With `bat.stats on`, every repeater and room server sent its `🔋 Заряд:` report to
+`alerts.group` in the same second after local 00:00, so the reports collided on the air. Each node
+now sends at a random moment within the first 5 minutes after midnight.
+
 ## Backlight switch in the CLI
 
 `bl off` and `bl on` turn the display backlight off and back on from USB, the

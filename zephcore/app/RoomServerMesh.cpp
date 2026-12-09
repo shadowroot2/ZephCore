@@ -1090,7 +1090,7 @@ void RoomServerMesh::batteryAlertTick() {
   mesh::GroupChannel channel;
   uint8_t data[BatteryAlert::DATA_SIZE];
   size_t len;
-  if (!_battery.poll(_board, *getRTCClock(), _prefs.node_name,
+  if (!_battery.poll(_board, *getRTCClock(), *getRNG(), _prefs.node_name,
                      tz_offset_minutes(_prefs.tz_offset), channel, data, len)) return;
   mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, len);
   if (!pkt) {

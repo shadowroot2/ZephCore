@@ -29,7 +29,7 @@ public:
 	/* Takes one sample when due. True: a message must go out now (an alert or
 	 * the daily statistics), `data` holds the plaintext (timestamp, flags, text)
 	 * of `len` bytes for `channel`. tz_minutes is the local UTC offset. */
-	bool poll(mesh::MainBoard& board, mesh::RTCClock& rtc, const char* node_name,
+	bool poll(mesh::MainBoard& board, mesh::RTCClock& rtc, mesh::RNG& rng, const char* node_name,
 		  int16_t tz_minutes, mesh::GroupChannel& channel, uint8_t* data, size_t& len);
 
 	/* The message from poll() was queued. */
@@ -51,7 +51,8 @@ private:
 	bool alertArmed() const { return prefs_.enabled && prefs_.threshold_mv != 0; }
 	bool pollAlert(mesh::MainBoard& board, mesh::RTCClock& rtc, const char* node_name,
 		       mesh::GroupChannel& channel, uint8_t* data, size_t& len);
-	void sampleStat(uint64_t now, mesh::MainBoard& board, mesh::RTCClock& rtc, int16_t tz_minutes);
+	void sampleStat(uint64_t now, mesh::MainBoard& board, mesh::RTCClock& rtc, mesh::RNG& rng,
+			int16_t tz_minutes);
 	char* envelope(mesh::RTCClock& rtc, mesh::GroupChannel& channel, uint8_t* data) const;
 
 	RepeaterDataStore* store_ = nullptr;
