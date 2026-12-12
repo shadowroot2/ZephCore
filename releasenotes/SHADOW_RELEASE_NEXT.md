@@ -64,6 +64,11 @@ that, so a member who was away can get more of what they missed. Lowering it dro
 once, no reboot, over USB or LoRa. The RAM for 128 posts (about 24 KB) is reserved either way. Posts are
 still kept in RAM only and lost on reboot.
 
+## T-Echo pages turn faster
+
+On the T-Echo a single press now turns the page 200 ms sooner: the button waits 300 ms instead of
+500 ms for a second press (two presses go back a page), so a double press has to be a little quicker.
+
 ## OTA page on nRF52 boards with a screen
 
 Every nRF52 board with a display, client or server, gets an OTA page; the menu now ends OTA, DFU, power off. It reads `BLE OTA`,
