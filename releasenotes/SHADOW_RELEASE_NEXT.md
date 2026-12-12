@@ -67,7 +67,7 @@ still kept in RAM only and lost on reboot.
 ## OTA page on nRF52 boards with a screen
 
 Every nRF52 board with a display, client or server, gets an OTA page; the menu now ends OTA, DFU, power off. It reads `BLE OTA`,
-`Войти в OTA`; press twice (`Нажми подтвердить` in between), the buzzer plays three notes said like "O-T-A" (G, E, a long high C; DFU is a plain C-E-G rise), and the node does what `start ota` does:
+`Войти в OTA`; press twice (`Нажми подтвердить` in between), the buzzer plays three notes said like "o-TE-a" (D, A, E: up then down; DFU is a plain C-E-G rise), and the node does what `start ota` does:
 it reboots into the bootloader's BLE DFU and leaves `OTA MODE` on the screen. No USB cable needed. On
 the phone, nRF Connect / nRF DFU uploads `<board>-<role>-OTA-<commit>.zip`. Joystick boards (Wio
 Tracker L1 1W, GAT562) get a `BLE OTA` item in System → Device, confirmed with a second ENTER. ESP32
