@@ -166,10 +166,10 @@ help
 ├─ access
 │  ├─ alerts join [<token>|y]
 │  ├─ password <value>
+│  ├─ setperm <permissions> <pubkey>
 │  ├─ get/set alerts.group.key
 │  ├─ get/set alerts.private
-│  ├─ get/set guest.password
-│  └─ setperm <permissions> <pubkey>
+│  └─ get/set guest.password
 ├─ alerts
 │  ├─ bat.alert [on|off]
 │  ├─ bat.stats [on|off]

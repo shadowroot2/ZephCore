@@ -352,9 +352,8 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	                  "bat.alert [on|off]\nbat.stats [on|off]\nshutdown.alert [on|off]\n"
 	                  "get/set alerts.group\nget/set bat.alert.interval\nget/set bat.alert.threshold") == 0);
 	CHECK(std::strcmp(repeater_remote_cli_help("help access"),
-	                  "alerts join [<token>|y]\npassword <value>\n"
-	                  "get/set alerts.group.key\nget/set alerts.private\nget/set guest.password\n"
-	                  "setperm <permissions> <pubkey>") == 0);
+	                  "alerts join [<token>|y]\npassword <value>\nsetperm <permissions> <pubkey>\n"
+	                  "get/set alerts.group.key\nget/set alerts.private\nget/set guest.password") == 0);
 	CHECK(std::strstr(repeater_remote_cli_help("help power"), "chargewait") == nullptr);
 	CHECK(repeater_remote_cli_help("help batt") == nullptr);
 	CHECK(repeater_remote_cli_help("help battery") == nullptr);
