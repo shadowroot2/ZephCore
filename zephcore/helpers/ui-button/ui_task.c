@@ -1403,15 +1403,22 @@ static void action_wifi_toggle(void)
 #endif /* !ZEPHCORE_UI_SERVER */
 
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY) || defined(CONFIG_ZEPHCORE_CLI_DFU)
-static void play_dfu_enter_melody(void)
+static void play_update_melody(const char *melody)
 {
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	buzzer_play(MELODY_DFU_ENTER);
+	buzzer_play(melody);
 	while (buzzer_is_playing()) {
 		k_sleep(K_MSEC(50));
 	}
 	buzzer_stop();
+#else
+	(void)melody;
 #endif
+}
+
+static void play_dfu_enter_melody(void)
+{
+	play_update_melody(MELODY_DFU_ENTER);
 }
 #endif
 
@@ -1451,7 +1458,7 @@ static void action_ble_toggle(void)
 static void action_enter_ota(void)
 {
 	LOG_INF("update action: BLE OTA");
-	play_dfu_enter_melody();
+	play_update_melody(MELODY_OTA_ENTER);
 	mesh_reboot_to_ota_dfu();
 }
 #endif

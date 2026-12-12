@@ -1154,7 +1154,7 @@ void JoystickUITask::rebootToOTA()
 {
 	LOG_INF("joystick update action: BLE OTA");
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	buzzer_play(MELODY_DFU_ENTER);
+	buzzer_play(MELODY_OTA_ENTER);
 	while (buzzer_is_playing()) {
 		k_sleep(K_MSEC(50));
 	}
