@@ -68,7 +68,7 @@ still kept in RAM only and lost on reboot.
 
 The companion's USB text CLI cut every line at 127 characters, so `set prv.key` with its 128 hex
 digits arrived short and answered `Error, bad key`. A line now holds 255 characters, as in the
-repeater, room server and observer CLIs.
+repeater, room server and observer CLIs. Verified on hardware (2026-12-13): a full key set over USB is accepted.
 
 ## T-Echo pages turn faster
 
