@@ -57,6 +57,14 @@ extern "C" {
 #define UI_UPDATE_AVAILABLE 0
 #endif
 
+/* BLE OTA page: the nRF52 bootloader's BLE DFU, what `start ota` does there. */
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && defined(CONFIG_SOC_SERIES_NRF52) && \
+    (defined(CONFIG_ZEPHCORE_ROLE_COMPANION) || defined(ZEPHCORE_UI_SERVER))
+#define UI_UPDATE_OTA 1
+#else
+#define UI_UPDATE_OTA 0
+#endif
+
 /* UI notification events (from mesh/BLE layer) */
 enum ui_event {
 	UI_EVENT_NONE = 0,
@@ -116,7 +124,7 @@ void ui_notify(enum ui_event event);
 void ui_request_render(void); /* ZEPHCORE: explicit event-driven repaint */
 void ui_request_render_now(void); /* ZEPHCORE: skip the repaint debounce */
 void ui_home_refresh_set(bool on); /* ZEPHCORE: 5 s repaint while navigating */
-void ui_show_dfu_mode(void);
+void ui_show_dfu_mode(const char *text);
 
 /**
  * Update the message count shown on the messages page.

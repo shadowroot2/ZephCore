@@ -64,6 +64,15 @@ that, so a member who was away can get more of what they missed. Lowering it dro
 once, no reboot, over USB or LoRa. The RAM for 128 posts (about 24 KB) is reserved either way. Posts are
 still kept in RAM only and lost on reboot.
 
+## OTA page on nRF52 boards with a screen
+
+Every nRF52 board with a display, client or server, gets an OTA page; the menu now ends OTA, DFU, power off. It reads `BLE OTA`,
+`Войти в OTA`; press twice (`Нажми подтвердить` in between) and the node does what `start ota` does:
+it reboots into the bootloader's BLE DFU and leaves `OTA MODE` on the screen. No USB cable needed. On
+the phone, nRF Connect / nRF DFU uploads `<board>-<role>-OTA-<commit>.zip`. Joystick boards (Wio
+Tracker L1 1W, GAT562) get a `BLE OTA` item in System → Device, confirmed with a second ENTER. ESP32
+clients keep their BLE OTA on the DFU page.
+
 ## Repeaters update over BLE again
 
 `start ota` works on repeaters and bridges again, over USB and over LoRa. On nRF52 it reboots

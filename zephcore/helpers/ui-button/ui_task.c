@@ -894,6 +894,9 @@ static void action_bridge_toggle(void);
 static void action_ble_toggle(void);
 #endif /* !ZEPHCORE_UI_SERVER */
 static void action_enter_dfu(void);
+#if UI_UPDATE_OTA
+static void action_enter_ota(void);
+#endif
 #endif
 #ifndef ZEPHCORE_UI_SERVER
 #ifdef CONFIG_ZEPHCORE_COMPANION_WIFI
@@ -1212,6 +1215,24 @@ static void action_page_enter(void)
 		break;
 	}
 
+#if UI_UPDATE_OTA
+	case UI_PAGE_OTA: {
+		/* Double press, as DFU; BLE needs no USB. */
+		struct ui_state *st_ota = get_state();
+		uint32_t now_ota = k_uptime_get_32();
+
+		if (st_ota->ota_confirm_time != 0 &&
+			(now_ota - st_ota->ota_confirm_time) <= CONFIG_ZEPHCORE_UI_CONFIRM_WINDOW_MS) {
+			st_ota->ota_confirm_time = 0;
+			action_enter_ota();
+		} else {
+			st_ota->ota_confirm_time = now_ota;
+			schedule_render();
+		}
+		break;
+	}
+#endif
+
 	case UI_PAGE_SHUTDOWN: {
 		/* Double-press confirmation (CONFIRM_WINDOW_MS window) */
 		struct ui_state *st = get_state();
@@ -1425,6 +1446,15 @@ static void action_ble_toggle(void)
 	schedule_render();
 }
 #endif /* !ZEPHCORE_UI_SERVER */
+
+#if UI_UPDATE_OTA
+static void action_enter_ota(void)
+{
+	LOG_INF("update action: BLE OTA");
+	play_dfu_enter_melody();
+	mesh_reboot_to_ota_dfu();
+}
+#endif
 
 static void action_enter_dfu(void)
 {

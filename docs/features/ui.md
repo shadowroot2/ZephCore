@@ -211,8 +211,8 @@
 - Repeater, room server и bridge получают экраны LEDS и BACKLIGHT; BACKLIGHT только на плате с экраном и собственным питанием подсветки (`disp_pwr_enable`).
 - Порядок button UI bridge: статус → RADIO → BRIDGE → BRG INFO → BACKLIGHT (если есть) → LEDS → выключение.
 - На repeater и room server 5 нажатий отправляют flood advert, тап GPS и аппаратный переключатель GPS выполняют `gps on` / `gps off`; запрос ставится в очередь из потока UI и выполняется в основном потоке.
-- Обычный repeater и room server не получают страницы и транспорт bridge. Их button UI: статус → RADIO → BACKLIGHT (если есть) → LEDS → выключение → DFU (nRF52 и ESP32-S3; два нажатия подтверждают, действие как у `start dfu`).
-- Порядок страниц companion: MSG → TRACKING → NAV → GEO (при GPS) → SOS → GPS → BUZZER (если есть) → LEDS → ADVERT → RECENT → RADIO → TRAFFIC → BLE → WiFi (если есть) → OFFGRID → Power off → Enter DFU (если есть). Экран SENSORS (батарея и env-сенсоры) убран из навигации.
+- Обычный repeater и room server не получают страницы и транспорт bridge. Их button UI: статус → RADIO → BACKLIGHT (если есть) → LEDS → OTA (только nRF52 с экраном; два нажатия подтверждают, действие как у `start ota`) → DFU (nRF52 и ESP32-S3; два нажатия подтверждают, действие как у `start dfu`) → выключение.
+- Порядок страниц companion: MSG → TRACKING → NAV → GEO (при GPS) → SOS → GPS → BUZZER (если есть) → LEDS → ADVERT → RECENT → RADIO → TRAFFIC → BLE → WiFi (если есть) → OFFGRID → OTA (только nRF52 с экраном) → DFU (если есть) → выключение. Экран SENSORS (батарея и env-сенсоры) убран из навигации.
 - Счётчики обновляются при обслуживании состояния UI, не обязательно синхронно с физической пересылкой каждого пакета.
 
 ## 3. Светодиодная индикация
@@ -287,6 +287,13 @@
   `Please connect USB` всплывающим сообщением. Проверка есть там, где плата
   видит USB (nRF52 по VBUS или пин `charge-usb-detect`); остальные входят в
   DFU, как раньше.
+- Страница **OTA** (только платы nRF52 с экраном, любая роль; перед DFU и выключением): заголовок `OTA`,
+  строка `BLE OTA`, подсказка `Войти в OTA`; первое нажатие — `Нажми подтвердить`,
+  второе в течение окна подтверждения делает то же, что `start ota`: перезагрузка в
+  BLE DFU загрузчика Adafruit, на экране остаётся кадр `OTA MODE`. USB не нужен,
+  работает и от батареи. Дальше nRF Connect / nRF DFU заливает `-OTA-<commit>.zip`.
+  В джойстиковом меню (System → Device) — пункт `BLE OTA`, подтверждение
+  повторным ENTER (`BLE OTA?`).
 - Вход в DFU сопровождается отдельной мелодией (восходящей), отличной от
   мелодии выключения; звучит и при входе длинным нажатием с USB.
 - После вывода и завершения отрисовки `DFU MODE` отключается подсветка.

@@ -140,6 +140,7 @@ public:
 	bool isLedsDisabled() const { return _prefs && _prefs->leds_disabled != 0; }
 	void toggleLeds();
 	void rebootToDFU();
+	void rebootToOTA();
 	void shutdown(bool restart = false);
 	void playCountdownAlarm();
 

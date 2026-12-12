@@ -32,17 +32,19 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(ui_led, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
 
-void ui_show_dfu_mode(void)
+/* The frame left on screen while the bootloader runs: "DFU MODE" or "OTA MODE". */
+void ui_show_dfu_mode(const char *text)
 {
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && defined(CONFIG_SOC_FAMILY_NORDIC_NRF)
 	mc_display_on();
 	mc_display_clear();
-	const char *text = "DFU MODE";
 	int x = ((int)mc_display_width() - (int)strlen(text) * mc_display_font_width()) / 2;
 	int y = ((int)mc_display_height() - mc_display_font_height()) / 2;
 	mc_display_text(x < 0 ? 0 : x, y < 0 ? 0 : y, text, false);
 	mc_display_finalize();
 	mc_display_backlight_off();
+#else
+	(void)text;
 #endif
 }
 

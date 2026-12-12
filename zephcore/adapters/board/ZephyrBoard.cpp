@@ -497,7 +497,7 @@ void ZephyrBoard::powerOff()
 
 extern "C" void zephcore_reboot_to_bootloader(void)
 {
-	ui_show_dfu_mode();
+	ui_show_dfu_mode("DFU MODE");
 	zephcore_persist_before_off();
 #ifdef NRF52_GPREGRET
 	/* Write magic value to GPREGRET0 - enter UF2 bootloader mode.
@@ -556,6 +556,7 @@ bool ZephyrBoard::startOTAUpdate(const char *id, char reply[])
 {
 #ifdef NRF52_GPREGRET
 	/* Write magic value to GPREGRET0 - enter BLE OTA DFU mode */
+	ui_show_dfu_mode("OTA MODE");
 	zephcore_persist_before_off();
 	nrf_power_gpregret_set(NRF_POWER, 0, BOOTLOADER_DFU_OTA_MAGIC);
 	sprintf(reply, "OK - rebooting to BLE DFU (name: %s)", id ? id : "DfuTarg");

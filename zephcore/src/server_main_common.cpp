@@ -674,6 +674,7 @@ extern "C" void mesh_set_leds_disabled(bool disabled)
 #define UI_ACTION_GPS_OFF       BIT(3)
 #define UI_ACTION_DFU           BIT(4)
 #define UI_ACTION_BL_STEP       BIT(5)
+#define UI_ACTION_OTA           BIT(6)
 static atomic_t pending_ui_actions;
 
 static void post_ui_action(atomic_val_t action)
@@ -695,6 +696,12 @@ extern "C" void mesh_send_zerohop_advert(void)
 extern "C" void mesh_reboot_to_dfu(void)
 {
 	post_ui_action(UI_ACTION_DFU);
+}
+
+/* The OTA page: `start ota` on the main thread. */
+extern "C" void mesh_reboot_to_ota_dfu(void)
+{
+	post_ui_action(UI_ACTION_OTA);
 }
 
 /* The BACKLIGHT page: on/off, or a brightness step on a PWM backlight. */
@@ -824,6 +831,11 @@ static void server_event_loop(void)
 				char dfu[] = "start dfu";
 
 				server_role->handle_command(dfu, reply);
+			}
+			if (actions & UI_ACTION_OTA) {
+				char ota[] = "start ota";
+
+				server_role->handle_command(ota, reply);
 			}
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 			if (actions & UI_ACTION_BL_STEP) {

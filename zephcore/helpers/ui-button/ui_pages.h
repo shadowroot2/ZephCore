@@ -55,6 +55,7 @@ enum ui_page {
 	UI_PAGE_SENSORS,        /* Environment sensor data */
 	UI_PAGE_OFFGRID,        /* Offgrid mode (client repeat) toggle */
 	UI_PAGE_DFU,            /* BLE DFU bootloader entry */
+	UI_PAGE_OTA,            /* nRF52 bootloader BLE OTA, as `start ota` */
 	UI_PAGE_TRACKING,       /* Periodic #tracks location reporting */
 	UI_PAGE_SOS,            /* Send SOS group message */
 	UI_PAGE_GPS_HOME,       /* ZEPHCORE: saved point + navigation */
@@ -251,6 +252,7 @@ struct ui_state {
 	bool     sos_send_failed;    /* last SOS queue attempt failed */
 	uint32_t offgrid_confirm_time; /* uptime ms when offgrid toggle confirm started (0=idle) */
 	uint32_t dfu_confirm_time;   /* uptime ms when DFU confirm started (0=idle) */
+	uint32_t ota_confirm_time;   /* uptime ms when OTA confirm started (0=idle) */
 	bool     ext_power;          /* last ui_set_external_power() */
 	uint32_t shutdown_confirm_time; /* uptime ms when shutdown confirm started (0=idle) */
 	int home_status;             /* HOME_STATUS_* */

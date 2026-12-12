@@ -205,10 +205,13 @@ static const enum ui_page active_pages[] = {
 #if ZEPHCORE_HAS_LEDS
 	UI_PAGE_LEDS,
 #endif
-	UI_PAGE_SHUTDOWN,
+#if UI_UPDATE_OTA
+	UI_PAGE_OTA,
+#endif
 #if UI_UPDATE_AVAILABLE
 	UI_PAGE_DFU,
 #endif
+	UI_PAGE_SHUTDOWN,
 };
 #else
 static const enum ui_page active_pages[] = {
@@ -245,10 +248,13 @@ static const enum ui_page active_pages[] = {
 	UI_PAGE_WIFI,
 #endif
 	UI_PAGE_OFFGRID,
-	UI_PAGE_SHUTDOWN,
+#if UI_UPDATE_OTA
+	UI_PAGE_OTA,
+#endif
 #if UI_UPDATE_AVAILABLE
 	UI_PAGE_DFU,
 #endif
+	UI_PAGE_SHUTDOWN,
 };
 #endif
 
@@ -705,6 +711,7 @@ static const char *tiny_page_title(enum ui_page p)
 	case UI_PAGE_OFFGRID:   return "OFFGRID";
 #endif /* !ZEPHCORE_UI_SERVER */
 	case UI_PAGE_DFU:       return "DFU";
+	case UI_PAGE_OTA:       return "OTA";
 #if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 	case UI_PAGE_BRIDGE:    return "МОСТ";
 	case UI_PAGE_BRIDGE_INFO:return "МОСТ ИНФО";
@@ -2728,6 +2735,32 @@ static void render_dfu_color(void)
 }
 #endif /* MC_DISPLAY_COLOR_PANEL */
 
+#if UI_UPDATE_OTA
+/* The OTA page: `start ota` over the bootloader's BLE DFU, on battery too. */
+static void render_ota(void)
+{
+	if (state.ota_confirm_time != 0 &&
+		(k_uptime_get_32() - state.ota_confirm_time) > CONFIG_ZEPHCORE_UI_CONFIRM_WINDOW_MS) {
+		state.ota_confirm_time = 0;
+	}
+	const bool pending = state.ota_confirm_time != 0;
+	const char *hint = pending ? "Нажми подтвердить" : "Войти в OTA";
+
+#if MC_DISPLAY_COLOR_PANEL
+	if (mc_display_has_color()) {
+		int y = CONTENT_Y;
+
+		draw_badge(0, y, "OTA", pending ? UI_COLOR_WARN : UI_COLOR_ACTIVE);
+		mc_display_color_text(32, y, "BLE OTA", UI_COLOR_VALUE);
+		draw_centered_color(HINT_Y, hint, pending ? UI_COLOR_WARN : UI_COLOR_VALUE);
+		return;
+	}
+#endif
+	draw_centered(centered_row_above_hint(0, 1), "BLE OTA");
+	draw_centered(HINT_Y, hint);
+}
+#endif
+
 static void render_dfu(void)
 {
 	/* Check if confirmation has expired */
@@ -3172,6 +3205,9 @@ static const page_render_fn renderers[] = {
 	[UI_PAGE_OFFGRID]   = render_offgrid,
 #endif /* !ZEPHCORE_UI_SERVER */
 	[UI_PAGE_DFU]       = render_dfu,
+#if UI_UPDATE_OTA
+	[UI_PAGE_OTA]       = render_ota,
+#endif
 #if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 	[UI_PAGE_BRIDGE]    = render_bridge,
 	[UI_PAGE_BRIDGE_INFO] = render_bridge_info,

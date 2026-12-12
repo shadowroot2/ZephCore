@@ -1317,15 +1317,16 @@ E-paper (SSD16xx): the auto-off keeps the image and puts the controller in deep 
 ### 8.2 Pages (Button UI)
 
 **Repeater and room server** (`ZEPHCORE_UI_SERVER`, `helpers/ui/ui_task.h`): Status, Radio, Backlight
-(boards with a frontlight supply), LEDs (boards with an LED), Shutdown, and DFU on nRF52 and ESP32-S3 (a double press runs
+(boards with a frontlight supply), LEDs (boards with an LED), OTA on nRF52 (see below), DFU on nRF52 and ESP32-S3, and Shutdown last (a double press runs
 `start dfu`; where the board can tell USB from battery, `ui_external_power_known()`, the page without USB shows
 `Подключи USB-кабель` under `DFU MODE` and takes no press (`ui_pages_dfu_needs_usb()`), repainted when the housekeeping tick's
 `ui_set_external_power()` sees the power change; the joystick UI refuses the confirm with an alert; the
-external-power provider is registered only where `hasUsbPowerDetect()`); a bridge adds Bridge and Bridge info after Radio. Everything a companion owns is not
+external-power provider is registered only where `hasUsbPowerDetect()`); OTA (`UI_UPDATE_OTA`) runs `start ota` on a double press,
+no USB needed; a bridge adds Bridge and Bridge info after Radio. Everything a companion owns is not
 compiled in: the messages, feed and quick-reply code (and the `ui_state` they need), the SOS, tracking,
 NAV, off-grid, Bluetooth, WiFi and buzzer-mode pages and their key actions, the SOS hold gesture and the
 Doom easter egg. The button UI of these roles still reaches the mesh only through posted requests: 5 taps
-send a flood advert, the GPS tap and switch run `gps on|off`, the DFU page runs `start dfu`; all are
+send a flood advert, the GPS tap and switch run `gps on|off`, the DFU page runs `start dfu`, the OTA page `start ota`; all are
 applied on the main thread (`MESH_EVENT_UI_ACTION` in `server_main_common.cpp`).
 
 **Companion** (up to 18 pages): Messages, Public, Recent, Radio, Traffic,
@@ -2001,6 +2002,12 @@ capability (`DFU MODE`). ESP32 companions have no update screen in either
 UI. CLI commands and BLE callbacks are unchanged. The nRF board handoff renders
 `DFU MODE`, finalizes the frame and then disables only the backlight. E-Paper
 keeps its final frame; USB/app CLI entry uses the same handoff.
+
+An OTA page comes before DFU (the order ends OTA, DFU, Shutdown) on every nRF52 build with a display, companion and server roles alike
+(`UI_UPDATE_OTA` in `helpers/ui/ui_task.h`; a `BLE OTA` item in the joystick System → Device menu). A
+double press calls `mesh_reboot_to_ota_dfu()`: the companion calls `ZephyrBoard::startOTAUpdate()`, the
+server roles post `UI_ACTION_OTA` and run `start ota` on the main thread. The handoff frame reads
+`OTA MODE` (`ui_show_dfu_mode(text)`). No USB check: the bootloader's DFU is over BLE.
 
 `ZEPHCORE_GPS_SATELLITE_TELEMETRY` restores the self-channel luminosity field
 only on M6 repeater/repeater-bridge. `gps_state_info.satellites` is passed

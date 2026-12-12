@@ -135,6 +135,7 @@ class SystemScreen : public UIScreen {
 	int _selected, _cat_selected;
 	SystemMode _mode;
 	uint32_t _dfu_confirm_time;
+	uint32_t _ota_confirm_time;
 public:
 	SystemScreen(JoystickUITask *task, mesh::RTCClock *rtc);
 	int render(JoystickDisplay &display) override;
