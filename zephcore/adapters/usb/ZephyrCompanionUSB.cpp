@@ -48,7 +48,7 @@ enum usb_rx_state {
 	USB_RX_TEXT,      /* text CLI line mode — accumulate until CR/LF */
 };
 
-#define USB_TEXT_LINE_MAX 128
+#define USB_TEXT_LINE_MAX 256
 
 /* ---- Backend selection ----
  * The chosen `zephcore,companion-uart` node, else the sole cdc-acm-uart. Only
@@ -107,7 +107,7 @@ static bool usb_link_up;
 /* CLI text line callback — fired when a complete line arrives in text mode. */
 static void (*s_cli_line_cb)(const char *line);
 static char usb_text_line[USB_TEXT_LINE_MAX];
-static uint8_t usb_text_len;
+static uint16_t usb_text_len;
 
 /* Banner shown once per text-CLI session, matching the repeater's serial CLI so
  * the flasher.meshcore.io console renders identically. Emitted only after text

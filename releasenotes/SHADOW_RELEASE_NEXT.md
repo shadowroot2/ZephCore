@@ -64,6 +64,12 @@ that, so a member who was away can get more of what they missed. Lowering it dro
 once, no reboot, over USB or LoRa. The RAM for 128 posts (about 24 KB) is reserved either way. Posts are
 still kept in RAM only and lost on reboot.
 
+## `set prv.key` works in the companion's USB CLI
+
+The companion's USB text CLI cut every line at 127 characters, so `set prv.key` with its 128 hex
+digits arrived short and answered `Error, bad key`. A line now holds 255 characters, as in the
+repeater, room server and observer CLIs.
+
 ## T-Echo pages turn faster
 
 On the T-Echo a single press now turns the page 200 ms sooner: the button waits 300 ms instead of

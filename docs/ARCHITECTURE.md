@@ -1269,7 +1269,7 @@ frame (a reply to one app also reaches the other).
 - **`adapters/ble/ZephyrBLE.cpp`** (+ `ble_gatt_layout.cpp`, `ble_dfu.cpp`): BLE NUS. Blocks ESP32 light sleep from
   connect until the link is encrypted (pairing does not survive sleep); an encrypted link and advertising do not
   block it.
-- **`adapters/usb/ZephyrCompanionUSB.cpp`**: USB CDC-ACM, or a plain UART with a `zephcore,companion-uart` chosen node, with the text CLI. Companion builds automatically select the UART backend when that chosen node exists and no native USB OTG companion is declared. This is the Heltec V3 USB-C/CP2102 path; console and shell are removed from the UART by `serial_companion.conf` so they cannot steal its IRQ callbacks.
+- **`adapters/usb/ZephyrCompanionUSB.cpp`**: USB CDC-ACM, or a plain UART with a `zephcore,companion-uart` chosen node, with the text CLI (a line holds up to 255 characters, as on every other role's USB CLI, so `set prv.key` with its 128 hex digits fits). Companion builds automatically select the UART backend when that chosen node exists and no native USB OTG companion is declared. This is the Heltec V3 USB-C/CP2102 path; console and shell are removed from the UART by `serial_companion.conf` so they cannot steal its IRQ callbacks.
 - **`adapters/transport/TcpCompanionTransport.c`**: TCP (port 5000, MeshCore `SerialWifiInterface` framing) on native Linux and on WiFi companions (`app/CompanionWifi.cpp`, `capabilities: wifi: true`)
 - **`adapters/transport/frame_txq.c`**: the TX queue BLE and TCP share (congestion, overflow slot, lossless replies)
 
