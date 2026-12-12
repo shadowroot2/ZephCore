@@ -1087,7 +1087,7 @@ void RoomServerMesh::handleCommand(uint32_t sender_timestamp, char* command, cha
     BatteryAlert::formatUptime((uint64_t)k_uptime_get(), formatted, sizeof(formatted));
     snprintf(reply, sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE,
              "uptime: %s", formatted);
-  } else if (_battery.handleCommand(command, reply, _board, *getRNG(), sender_timestamp != 0)) {
+  } else if (_battery.handleCommand(command, reply, _board, *getRNG())) {
     // ZEPHCORE: bat and battery.* are answered by BatteryAlert.
   } else if (server_power_command(command, reply,
                                   sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE)) {

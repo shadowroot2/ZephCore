@@ -93,10 +93,10 @@ bool BatteryAlert::saveGroup(const char* name, bool is_private, const uint8_t* k
 	return true;
 }
 
-/* `alerts.private` and `alerts.group.key` keep the group's name. Key commands
- * are local only: the key never flies over the air. `alerts join` runs remotely
- * too, as `tracking join` does on a companion. */
-bool BatteryAlert::groupCommand(const char* command, char* reply, mesh::RNG& rng, bool remote)
+/* `alerts.private` and `alerts.group.key` keep the group's name. Every group
+ * command runs remotely too: a remote CLI reply travels inside the admin's
+ * encrypted session, as the `alerts join` slip does. */
+bool BatteryAlert::groupCommand(const char* command, char* reply, mesh::RNG& rng)
 {
 	const size_t cap = CLI_REMOTE_REPLY_SIZE - 3;
 	char name[ALERT_GROUP_NAME_SIZE];
@@ -162,10 +162,6 @@ bool BatteryAlert::groupCommand(const char* command, char* reply, mesh::RNG& rng
 	const bool set_private = strncmp(command, "set alerts.private", 18) == 0 &&
 				 (command[18] == ' ' || command[18] == '\0');
 	if (!set_group && !get_key && !set_key && !set_private) return false;
-	if (remote && (get_key || set_key || set_private || (set_group && prefs_.group_private))) {
-		strcpy(reply, "ERR: group key commands are local only");
-		return true;
-	}
 
 	if (get_key) {
 		if (!prefs_.group_private) {
@@ -244,9 +240,9 @@ bool BatteryAlert::groupCommand(const char* command, char* reply, mesh::RNG& rng
 }
 
 bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoard& board,
-				 mesh::RNG& rng, bool remote)
+				 mesh::RNG& rng)
 {
-	if (groupCommand(command, reply, rng, remote)) return true;
+	if (groupCommand(command, reply, rng)) return true;
 	if (strcmp(command, "bat") == 0) {
 		const uint16_t mv = board.getBattMilliVolts();
 		char charge[24];

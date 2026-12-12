@@ -827,7 +827,7 @@ daily `bat.stats` report and the power notices go to `alerts.group`, public
 `battery_prefs` record v5). `alerts join` takes a ZJ1 slip (`helpers/JoinToken.h`,
 the format of `tracking join`; `helpers/AlertGroup.h` turns it into the stored
 form) and switches the group at once; after any change the node posts
-`alerts join <slip>` to the new group. The key commands are local only.
+`alerts join <slip>` to the new group. Every group command runs remotely too.
 
 **Wait for charge** (`chargewait [on|off]`, `get|set chargewait.threshold`; repeater and
 repeater bridge where auto-shutdown is built): `PowerPolicy` reuses the

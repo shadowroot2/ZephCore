@@ -94,7 +94,7 @@ statistics and the power notices, can now be a private group with its own key in
   sets the key (32 hex chars). `get alerts.group` shows `(public)` or `(private)`.
 - A bare `alerts join` prints `alerts join ZJ1…` for the current group. On another node,
   `alerts join ZJ1…` shows the name and a key mask (`0f3c…4f60`), and `alerts join y` switches the
-  group at once, no reboot. `alerts join` works over LoRa too; the key commands are USB only.
+  group at once, no reboot. Every group command, the key ones included, works over USB and over LoRa; `alerts join [<token>|y]` and the key commands are in `help access`.
 - After any change of the group the node posts `alerts join ZJ1…` to the new group: copy it from
   the chat and run it on the other nodes. A node that joins posts it too, which confirms the join.
 - To read a private group on the phone, add a private channel with the same name and key in the app.

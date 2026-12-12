@@ -146,7 +146,8 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"region\nregion [def|get|put|remove|list|load|save]\n"
 		"region [allowf|denyf|home|default]");
 	REMOTE_HELP_STRING(access,
-		"password <value>\nget/set guest.password\n"
+		"alerts join [<token>|y]\npassword <value>\n"
+		"get/set alerts.group.key\nget/set alerts.private\nget/set guest.password\n"
 		"setperm <permissions> <pubkey>");
 	REMOTE_HELP_STRING(gps,
 #if REPEATER_HELP_HAS_GNSS
@@ -229,7 +230,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 		);
 	REMOTE_HELP_STRING(alerts,
-		"alerts join\nbat.alert [on|off]\nbat.stats [on|off]\n"
+		"bat.alert [on|off]\nbat.stats [on|off]\n"
 #if REPEATER_HELP_HAS_AUTO_SHUTDOWN
 		"shutdown.alert [on|off]\n"
 #endif

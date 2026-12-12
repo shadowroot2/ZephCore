@@ -20,10 +20,9 @@ public:
 
 	/* `bat`, `get|set battery.*` and the alerts group (`alerts join`,
 	 * `alerts.group`, `alerts.private`, `alerts.group.key`); false when the
-	 * command is not ours. `remote`: it came over the mesh, where the group
-	 * key commands are refused. */
+	 * command is not ours. */
 	bool handleCommand(const char* command, char* reply, mesh::MainBoard& board,
-			   mesh::RNG& rng, bool remote);
+			   mesh::RNG& rng);
 
 	/* True while the alert check or the statistics run, or the join notice
 	 * waits; msUntilCheck() is then the nearest deadline. */
@@ -53,7 +52,7 @@ public:
 
 private:
 	bool alertArmed() const { return prefs_.enabled; }
-	bool groupCommand(const char* command, char* reply, mesh::RNG& rng, bool remote);
+	bool groupCommand(const char* command, char* reply, mesh::RNG& rng);
 	bool saveGroup(const char* name, bool is_private, const uint8_t* key);
 	bool pollAlert(mesh::MainBoard& board, mesh::RTCClock& rtc, const char* node_name,
 		       mesh::GroupChannel& channel, uint8_t* data, size_t& len);
