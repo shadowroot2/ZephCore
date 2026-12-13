@@ -1330,6 +1330,7 @@ static bool companion_power_announce_off_stats(uint16_t battery_mv,
 }
 #endif
 
+#if ZEPHCORE_HAS_GPS
 /* Geofence alerts (ADR 0011): out over LoRa only, never queued into the
  * local group feed. */
 static bool companion_send_hidden_group_message(ChannelDetails &channel,
@@ -1339,6 +1340,7 @@ static bool companion_send_hidden_group_message(ChannelDetails &channel,
 	return companion_mesh_ptr->sendGroupMessage(timestamp, channel.channel,
 			companion_mesh_ptr->prefs.node_name, text, (int)strlen(text));
 }
+#endif
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 /* Quick replies trust nothing: a direct message is delivered only on its
@@ -4048,7 +4050,6 @@ static bool handle_reply_cli(const char *line, char *reply)
 }
 #endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
 
-#if ZEPHCORE_HAS_GPS
 /* `line` minus "<cmd><suffix>": the rest (possibly ""), or NULL when it is
  * not that command. A suffix ending in ' ' needs an argument after it. */
 static const char *group_cmd_arg(const char *line, const char *cmd, const char *suffix)
@@ -4396,6 +4397,7 @@ static void companion_group_announce_process(void)
 	save_prefs_to_flash();
 }
 
+#if ZEPHCORE_HAS_GPS
 static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 {
 	if (strcmp(line, "wp") == 0 || strncmp(line, "wp ", 3) == 0) {
