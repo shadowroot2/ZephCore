@@ -1402,34 +1402,6 @@ static void action_wifi_toggle(void)
 #endif
 #endif /* !ZEPHCORE_UI_SERVER */
 
-#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) || defined(CONFIG_ZEPHCORE_CLI_DFU)
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
-static void play_update_melody(const char *melody)
-{
-	buzzer_play(melody);
-	while (buzzer_is_playing()) {
-		k_sleep(K_MSEC(50));
-	}
-	buzzer_stop();
-}
-#endif
-
-static void play_dfu_enter_melody(void)
-{
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	play_update_melody(MELODY_DFU_ENTER);
-#endif
-}
-
-#if UI_UPDATE_OTA
-static void play_ota_enter_melody(void)
-{
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	play_update_melody(MELODY_OTA_ENTER);
-#endif
-}
-#endif
-#endif
 
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && defined(CONFIG_ZEPHCORE_CLI_DFU)
 /* The light key held LIGHT_HOLD_DFU_MS on external power: the firmware-update
@@ -1443,7 +1415,6 @@ static void light_hold_handler(struct k_work *work)
 	ARG_UNUSED(work);
 	if (ui_external_power_present()) {
 		LOG_INF("light key held on external power: DFU");
-		play_dfu_enter_melody();
 		zephcore_reboot_to_bootloader();
 	}
 }
@@ -1467,7 +1438,6 @@ static void action_ble_toggle(void)
 static void action_enter_ota(void)
 {
 	LOG_INF("update action: BLE OTA");
-	play_ota_enter_melody();
 	mesh_reboot_to_ota_dfu();
 }
 #endif
@@ -1487,7 +1457,6 @@ static void action_enter_dfu(void)
 		return;
 	}
 
-	play_dfu_enter_melody();
 
 #if UI_UPDATE_DFU
 	mesh_reboot_to_dfu();
@@ -1785,7 +1754,6 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 	if (code == INPUT_KEY_U) {
 		if (evt->value && ui_external_power_present()) {
 			LOG_INF("update key held on external power: DFU");
-			play_dfu_enter_melody();
 			zephcore_reboot_to_bootloader();
 		}
 		return;
@@ -2007,7 +1975,6 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 #endif
 #if defined(CONFIG_ZEPHCORE_CLI_DFU)
 		if (ui_external_power_present()) {
-			play_dfu_enter_melody();
 			zephcore_reboot_to_bootloader();
 			break;
 		}

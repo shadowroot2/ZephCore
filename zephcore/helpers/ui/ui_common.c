@@ -32,6 +32,22 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(ui_led, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
 
+/* The entry tune of the bootloader about to run: BLE OTA (`ota`) or UF2 DFU,
+ * played to the end before the reset. Every way in calls it (screen, keys,
+ * `start ota`, `start dfu`), so none of them is silent. */
+void ui_play_update_melody(bool ota)
+{
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+	buzzer_play(ota ? MELODY_OTA_ENTER : MELODY_DFU_ENTER);
+	while (buzzer_is_playing()) {
+		k_sleep(K_MSEC(50));
+	}
+	buzzer_stop();
+#else
+	ARG_UNUSED(ota);
+#endif
+}
+
 /* The frame left on screen while the bootloader runs: "DFU MODE" or "OTA MODE". */
 void ui_show_dfu_mode(const char *text)
 {

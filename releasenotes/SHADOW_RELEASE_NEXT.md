@@ -13,6 +13,12 @@ keeps two hours of points.
 ---
 
 
+## `start ota` and `start dfu` play their tune
+
+The bootloader entry tunes (OTA "o-TE-a", DFU rising) played only when the update was started from the screen
+or a key; `start ota` and `start dfu` from USB, the app or LoRa were silent. The tune now belongs to the reboot
+into the bootloader itself, so every way in plays it, once.
+
 ## SOS and alerts groups on the companion, a slip after every join
 
 SOS (with the fall alarm) and the auto-shutdown message no longer go to the fixed `#sos` and `#zephcore`: each

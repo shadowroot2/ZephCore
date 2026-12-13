@@ -125,6 +125,8 @@ void ui_request_render(void); /* ZEPHCORE: explicit event-driven repaint */
 void ui_request_render_now(void); /* ZEPHCORE: skip the repaint debounce */
 void ui_home_refresh_set(bool on); /* ZEPHCORE: 5 s repaint while navigating */
 void ui_show_dfu_mode(const char *text);
+/** The bootloader entry tune (OTA or DFU), blocking until it ends. */
+void ui_play_update_melody(bool ota);
 
 /**
  * Update the message count shown on the messages page.
