@@ -13,6 +13,31 @@ keeps two hours of points.
 ---
 
 
+## ThinkNode M5: BLE OTA works
+
+`start ota` on the M5 companion answered `Err: no OTA in this build`: the board turned the GATT Service
+Changed characteristic off, and the BLE OTA window registers its update service at runtime, which needs it.
+Service Changed is back on, so `start ota` opens the window and nRF Connect Device Manager takes the
+`-update.bin`. Built, not yet run on hardware.
+
+## Heltec V3: low-battery auto-shutdown
+
+The Heltec V3 now carries `autoshutdown` (on at 3300 mV on the companion, off on the repeater and bridge,
+as everywhere). The board cannot tell USB power from the cell, so a V3 on USB with a flat or missing cell
+turns itself off at that reading: use `autoshutdown off` on such a node.
+
+## Help lists `start ota` and `start dfu` only where they work
+
+The companion help (app, LoRa and USB) shows `start ota`/`stop ota` only in a build that can take an update
+over the air (nRF52 bootloader, BLE or WiFi OTA), and `start dfu` only where the chip has a DFU mode to
+reboot into. The Heltec V3 companion has no OTA (too little RAM), so it shows neither OTA line; the local
+build then also skips its `-update.bin`.
+
+## Companions without GPS build again
+
+The `sos.*` and `alerts.*` group commands sat inside the GPS-only block, so every companion built without
+GPS (`nogps`, the Heltec V3 in particular) failed to compile.
+
 ## `start ota` and `start dfu` play their tune
 
 The bootloader entry tunes (OTA "o-TE-a", DFU rising) played only when the update was started from the screen

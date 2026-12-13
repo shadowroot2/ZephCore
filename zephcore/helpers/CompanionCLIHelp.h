@@ -29,6 +29,15 @@
 	DT_HAS_COMPAT_STATUS_OKAY(luatos_air530z))
 #endif
 
+/* `start ota`: the bootloader's BLE DFU on nRF52, the WiFi OTA server or the
+ * BLE OTA window where built. */
+#if !defined(__ZEPHYR__) || defined(CONFIG_SOC_SERIES_NRF52) || \
+	defined(CONFIG_ZEPHCORE_WIFI_OTA) || defined(CONFIG_ZEPHCORE_BLE_OTA)
+#define COMPANION_HELP_HAS_OTA 1
+#else
+#define COMPANION_HELP_HAS_OTA 0
+#endif
+
 /* Fall detection exists where the board wires an accelerometer supply
  * (alias accel-power) or declares an SC7A20; LED commands where it has a
  * heartbeat LED. Host tests
@@ -220,7 +229,13 @@ static inline const char *companion_app_cli_help(const char *line)
 	}
 	if (strcmp(line, "help sys") == 0) {
 		return "ver\nboard\nuptime\ntz\nclock sync\ntime <epoch>\nget dc.restarts\n"
-		       "get bootloader.ver\nget/set tz.offset\nstart ota\nstart dfu\n"
+		       "get bootloader.ver\nget/set tz.offset\n"
+#if COMPANION_HELP_HAS_OTA
+		       "start ota\n"
+#endif
+#if !defined(__ZEPHYR__) || defined(CONFIG_ZEPHCORE_CLI_DFU)
+		       "start dfu\n"
+#endif
 		       "reboot\nshutdown y\nerase";
 	}
 	if (strcmp(line, "help rf") == 0) {

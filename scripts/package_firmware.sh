@@ -47,10 +47,14 @@ case $format in
 			--output "${out}-merged.bin" \
 			--flash-mode "$flash_mode" --flash-freq "$flash_freq" --flash-size "$flash_size" \
 			0x00000 "$boot" "$app_offset" "$app"
-		# -update.bin: signed app as the BLE/WiFi OTA payload (ADR 0011).
-		cp "$app" "${out}-update.bin"
 		echo "${out}-merged.bin"
-		echo "${out}-update.bin"
+		# -update.bin: signed app as the BLE/WiFi OTA payload (ADR 0011),
+		# only when the image can take one; otherwise USB, merged.bin.
+		rm -f "${out}-update.bin"
+		if grep -qE '^CONFIG_ZEPHCORE_(BLE|WIFI)_OTA=y' "${build_dir}/zephcore/zephyr/.config"; then
+			cp "$app" "${out}-update.bin"
+			echo "${out}-update.bin"
+		fi
 		;;
 	*)
 		echo "unknown format: $format" >&2

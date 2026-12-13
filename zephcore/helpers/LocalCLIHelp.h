@@ -169,8 +169,13 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set tx\r\nget/set tz.offset (hours)\r\n"
 		"get/set v.batteryalert\r\nget/set v.contact\r\n"
 		"stats-packets\r\nstats-radio\r\nstats-core\r\nclear stats\r\n"
-		"start ota\r\nstart dfu\r\n"
-#if !defined(CONFIG_SOC_FAMILY_NORDIC_NRF)
+#if COMPANION_HELP_HAS_OTA
+		"start ota\r\n"
+#endif
+#if defined(CONFIG_ZEPHCORE_CLI_DFU)
+		"start dfu\r\n"
+#endif
+#if defined(CONFIG_ZEPHCORE_WIFI_OTA) || defined(CONFIG_ZEPHCORE_BLE_OTA)
 		"stop ota\r\n"
 #endif
 		"reboot\r\n"

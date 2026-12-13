@@ -2,7 +2,9 @@
 
 Единая точка запуска — `scripts/shadow_build.sh`. nRF52-сборки кладут рядом с `.uf2`
 пакет BLE DFU `<профиль>-<роль>-OTA-<commit>.zip` (для `start ota`, если найден
-`adafruit-nrfutil`). Без `--run` скрипт только
+`adafruit-nrfutil`). ESP32-сборки дают `-merged.bin` (USB) и `-update.bin` — последний только
+если в прошивке есть OTA (`CONFIG_ZEPHCORE_BLE_OTA` или `CONFIG_ZEPHCORE_WIFI_OTA`); у Heltec V3 companion
+его нет. Без `--run` скрипт только
 показывает точную команду и ожидаемый артефакт. После подтверждения пользователя
 повторить ту же команду с `--run`.
 
