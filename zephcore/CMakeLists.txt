@@ -250,8 +250,10 @@ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
     # zephcore.yml declares `capabilities: wifi: true`: the ones with the RAM
     # for WiFi and BLE together. Companion only; the servers' WiFi is the
     # uplink / OTA, configured separately.
+    # boards/common/no_wifi.conf opts a build out.
     if(ZEPHCORE_BUILD_ROLE STREQUAL "companion" AND ZEPHCORE_BOARD_WIFI
-       AND NOT "wifi_companion" IN_LIST _user_conf_names)
+       AND NOT "wifi_companion" IN_LIST _user_conf_names
+       AND NOT "no_wifi" IN_LIST _user_conf_names)
         zephcore_add_conf(${_zc}/wifi_companion.conf)
         message(STATUS "  WiFi companion: auto-enabled (board declares wifi)")
     endif()

@@ -4,7 +4,8 @@
 пакет BLE DFU `<профиль>-<роль>-OTA-<commit>.zip` (для `start ota`, если найден
 `adafruit-nrfutil`). ESP32-сборки дают `-merged.bin` (USB) и `-update.bin` — последний только
 если в прошивке есть OTA (`CONFIG_ZEPHCORE_BLE_OTA` или `CONFIG_ZEPHCORE_WIFI_OTA`); у Heltec V3 companion
-его нет. Без `--run` скрипт только
+его нет. Флаги варианта: `433|868`, `nogps` (суффикс `-nogps`), `nowifi` (`boards/common/no_wifi.conf`,
+суффикс `-nowifi`; Heltec V3 companion с GPS собирается только так — с WiFi не влезает в DRAM). Без `--run` скрипт только
 показывает точную команду и ожидаемый артефакт. После подтверждения пользователя
 повторить ту же команду с `--run`.
 

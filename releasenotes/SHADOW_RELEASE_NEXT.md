@@ -20,11 +20,11 @@ Changed characteristic off, and the BLE OTA window registers its update service 
 Service Changed is back on, so `start ota` opens the window and nRF Connect Device Manager takes the
 `-update.bin`. Built, not yet run on hardware.
 
-## Heltec V3: low-battery auto-shutdown
+## Heltec V3 and V4: low-battery auto-shutdown
 
-The Heltec V3 now carries `autoshutdown` (on at 3300 mV on the companion, off on the repeater and bridge,
-as everywhere). The board cannot tell USB power from the cell, so a V3 on USB with a flat or missing cell
-turns itself off at that reading: use `autoshutdown off` on such a node.
+The Heltec V3 and V4 now carry `autoshutdown` (on at 3300 mV on the companion, off on the repeater and
+bridge, as everywhere). Neither board can tell USB power from the cell, so a node on USB with a flat or
+missing cell turns itself off at that reading: use `autoshutdown off` on such a node.
 
 ## Help lists `start ota` and `start dfu` only where they work
 
