@@ -20,7 +20,7 @@
 
 ### BLE CLI: Companion
 
-Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | nav | tracking | geo | wifi | extra | ui | ui.bl | clock | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `ui.bl` — при подсветке, `clock` — при часах-заставке (ThinkNode M8); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
+Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | nav | tracking | geo | wifi | sos | alerts | extra | ui | ui.bl | clock | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `ui.bl` — при подсветке, `clock` — при часах-заставке (ThinkNode M8); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
 
 ```text
 help
@@ -97,9 +97,20 @@ help
 │  ├─ get/set wifi.enabled 0|1
 │  ├─ get/set wifi.pwd <password>
 │  └─ get/set wifi.ssid <name>
+├─ sos
+│  ├─ sos
+│  ├─ sos join [<token>|y]
+│  ├─ get/set sos.group
+│  ├─ get/set sos.group.key
+│  └─ get/set sos.private
+├─ alerts
+│  ├─ alerts join [<token>|y]
+│  ├─ autoshutdown.alert [on|off]
+│  ├─ get/set alerts.group
+│  ├─ get/set alerts.group.key
+│  └─ get/set alerts.private
 ├─ extra
 │  ├─ findme (при buzzer)
-│  ├─ sos
 │  ├─ fall on|off
 │  ├─ get/set fall.sens (1-5)
 │  ├─ get/set v.contact
@@ -126,7 +137,6 @@ help
 │  ├─ bat
 │  ├─ autoshutdown [on|off]
 │  ├─ get/set adc.multiplier
-│  ├─ get/set autoshutdown.emergency
 │  ├─ get/set autoshutdown.threshold
 │  └─ get/set v.batteryalert
 ├─ stat
@@ -208,8 +218,16 @@ help
 │  └─ get tracking.interval
 ├─ wifi
 │  └─ get wifi.status | wifi.ip | wifi.enabled
+├─ sos
+│  ├─ sos
+│  ├─ sos join [<token>|y]
+│  └─ get sos.group
+├─ alerts
+│  ├─ alerts join [<token>|y]
+│  ├─ autoshutdown.alert
+│  └─ get alerts.group
 ├─ extra
-│  ├─ findme (при buzzer) | sos
+│  ├─ findme (при buzzer)
 │  └─ fall on|off | get/set fall.sens (1-5)
 ├─ ui
 │  ├─ buzz [on|off] (при buzzer) | leds [on|off] (при LED)
@@ -226,7 +244,7 @@ help
 ├─ power
 │  ├─ bat | autoshutdown
 │  ├─ get adc.multiplier
-│  └─ get autoshutdown.emergency | autoshutdown.threshold
+│  └─ get autoshutdown.threshold
 ├─ stat
 │  ├─ stats-packets | stats-radio | stats-core
 │  └─ get dc.restarts
@@ -237,7 +255,7 @@ help
    └─ shutdown y
 ```
 
-`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `get bootloader.ver`, `set autoshutdown.emergency`, `get/set display.rotate`, `get/set input.rotate`, `get/set v.contact`, `set wifi.enabled`, `clock sync`, `time <epoch>`, `get/set tz.offset`, `set tracking.interval`, `get/set v.batteryalert`, `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `set tracking.group`, `set tracking.private`, `get/set tracking.group.key`, `offgrid on|off`, `clear stats`, `shutdown` без `y`, `poweroff`, OTA/DFU и `erase`. `shutdown y` удалённо выполняется.
+`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `get bootloader.ver`, `autoshutdown.alert on|off`, `get/set display.rotate`, `get/set input.rotate`, `get/set v.contact`, `set wifi.enabled`, `clock sync`, `time <epoch>`, `get/set tz.offset`, `set tracking.interval`, `get/set v.batteryalert`, `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `set tracking.group`, `set tracking.private`, `get/set tracking.group.key`, `offgrid on|off`, `clear stats`, `shutdown` без `y`, `poweroff`, OTA/DFU и `erase`. `shutdown y` удалённо выполняется.
 
 ### Команды и описание
 
@@ -281,8 +299,8 @@ help
 - `geo save` и `set geo.center` без аргументов — одно и то же: сохраняют текущий GPS-фикс как центр геозоны, со звуковым подтверждением (тот же конвейер, что у `wp save`: ожидание фикса, тайм-аут 5 минут). Доступны и удалённо; запрещено при навигации, сохранении и активном tracking. `geo log` отдаёт время последних входа и выхода: `last in: 22.12.2006 17:44:22; out: 22.12.2006 17:50:03` (местное время по `tz.offset`; `-` пока событий не было) и статистику дня — `today: outside 2ч15м; in 3, out 3` (до часа — только минуты: `outside 8м`; время вне зоны с начала местных суток и счётчики входов/выходов; стартовый отчёт после перезагрузки не считается). Всё переживает перезагрузку.
 - `get geo.center`, `set geo.center <lat>,<lon>` — читает/пишет центр геозоны вручную (`geo.center: 43.24112,76.92730 (saved)` или `(default)`), также со звуком. Пример: `set geo.center 43.241117,76.927301`. Единственная правка координат, доступная из удалённого CLI.
 - `get/set geo.radius <m>` — радиус зоны **в метрах**, одно глобальное значение (`geo.radius: 1000 m (50..50000)`), по умолчанию 1000, диапазон 50–50000. Смена радиуса пере-армит проверку. Локально (USB/BLE).
-- `tracking join [<token>|y]` — присоединение к приватной группе по слепку `ZJ1…` (имя+ключ). Без аргументов — повторно выдать слепок текущей группы (тот же ключ, без ротации) в ответ и в vContact; для публичной группы слепок безключевой. С токеном первый шаг показывает имя группы и маску ключа (для публичной — `Join "#семья" (public)?`) (`Join "семья" (key 0f3c…4f60)? To confirm use tracking join y`), подтверждение `tracking join y` создаёт группу и перезагружает узел — приложение переподключается и видит её. Слепок — скрэмбл с фиксированной маской + CRC-16 + base32: утаивание и контроль опечаток, не шифрование; целиком ключ в vContact не уходит. Работает и удалённо по LoRa — от контакта с правом remote CLI (ответ без аргументов содержит слепок с ключом приватной группы).
-- `tracking [on|off]` — без аргумента отдаёт текущее состояние (`tracking: on (5 min)`); on|off включает/выключает периодическую отправку координат. Замер раз в интервал: сдвиг ≥ 25 м за интервал (замер к замеру) — отчёт движения, меньше — дрейф GPS (только расстояние, скорость не участвует). На стоянке на третий интервал после последнего движения и далее каждый третий уходит `🅿️ 30м` с координатами (сколько не двигаюсь). Короткая стоянка без хартбита открывает следующий отчёт движения префиксом `🅿️ 20м` — длительность простоя; после хартбита — без префикса. Хартбит в отложенные не попадает (не отправился — пропущен); потеря фикса сохраняет состояние (стоял — простой продолжается, шёл — движение) и шлёт одно сообщение `🛰️ Связь со спутниками потеряна...` на каждый случай. При включении через удалённый LoRa CLI запуск, остановка и все периодические отправки выполняются без звука. При выключении в группу tracking отправляется итог маршрута (путь, время в движении и на стоянках, число остановок, средняя и максимальная скорость, точка финиша).
+- `tracking join [<token>|y]` — присоединение к приватной группе по слепку `ZJ1…` (имя+ключ). Без аргументов — повторно выдать слепок текущей группы (тот же ключ, без ротации) в ответ и в vContact; для публичной группы слепок безключевой. С токеном первый шаг показывает имя группы и маску ключа (для публичной — `Join "#семья" (public)?`) (`Join "семья" (key 0f3c…4f60)? To confirm use tracking join y`), подтверждение `tracking join y` создаёт группу и перезагружает узел — приложение переподключается и видит её; после перезагрузки узел присылает слепок новой группы в vContact (в саму группу ничего не уходит), чтобы его можно было переслать остальным (так же у `sos join y` и `alerts join y`). Слепок — скрэмбл с фиксированной маской + CRC-16 + base32: утаивание и контроль опечаток, не шифрование; целиком ключ в vContact не уходит. Работает и удалённо по LoRa — от контакта с правом remote CLI (ответ без аргументов содержит слепок с ключом приватной группы).
+- `tracking [on|off]` — без аргумента отдаёт текущее состояние и группу (`tracking: on (5 min), group #tracks (public)`); on|off включает/выключает периодическую отправку координат. Замер раз в интервал: сдвиг ≥ 25 м за интервал (замер к замеру) — отчёт движения, меньше — дрейф GPS (только расстояние, скорость не участвует). На стоянке на третий интервал после последнего движения и далее каждый третий уходит `🅿️ 30м` с координатами (сколько не двигаюсь). Короткая стоянка без хартбита открывает следующий отчёт движения префиксом `🅿️ 20м` — длительность простоя; после хартбита — без префикса. Хартбит в отложенные не попадает (не отправился — пропущен); потеря фикса сохраняет состояние (стоял — простой продолжается, шёл — движение) и шлёт одно сообщение `🛰️ Связь со спутниками потеряна...` на каждый случай. При включении через удалённый LoRa CLI запуск, остановка и все периодические отправки выполняются без звука. При выключении в группу tracking отправляется итог маршрута (путь, время в движении и на стоянках, число остановок, средняя и максимальная скорость, точка финиша).
 - `fall on|off` — включает/выключает детекцию падения и мониторинг акселерометра (M3, T-1000E); по умолчанию off, значение сохраняется. Падение звучит даже при buzzer off.
 - `leds [on|off]` — без аргумента выводит текущий статус индикации; on|off включает/выключает программную LED-индикацию; зарядная индикация зависит от платы.
 - `buzz [on|off]` — без аргумента выводит текущий режим буззера; on|off включает/выключает обычные звуковые уведомления; исключение — тревога падения.
@@ -308,9 +326,9 @@ help
 - `set adc.multiplier full` — калибрует коэффициент по верхней точке батарейной кривой; применять только при полном заряде.
 - `get/set advert.interval` — читает/задаёт интервал локальных объявлений в минутах (шаг хранения — 2 минуты).
 - `get/set af` — читает/задаёт коэффициент паузы после передачи; связан с dutycycle формулой 100/(af+1).
-- `autoshutdown [on|off]` — без аргумента показывает, включено ли автоматическое выключение и порог; `on`/`off` включает и выключает его.
+- `autoshutdown [on|off]` — без аргумента показывает, включено ли автоматическое выключение, порог, сообщение перед выключением и его группу (`autoshutdown: on, 3200 mV, alert on, group #zephcore (public)`); `on`/`off` включает и выключает его.
 - `get/set autoshutdown.threshold <mV>` — порог автоматического выключения, 2800..4200 мВ (с профилем LiPo, `CONFIG_ZEPHCORE_BATTERY_LIPO` (ThinkNode M1, M3, M8, T1000-E, LilyGo T-Echo) — по умолчанию 3300, от 3200: минимум платы, `CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MIN_MILLIVOLTS`; сохранённый порог ниже него при загрузке поднимается до него); при включённом автовыключении действует сразу. Только сборки с поддержкой автовыключения.
-- `get/set autoshutdown.emergency` — читает/задаёт on|off для аварийного сообщения перед автоматическим выключением.
+- `autoshutdown.alert [on|off]` — без аргумента показывает, отправляется ли сообщение `Отключение!` перед автоматическим выключением и в какую группу (`autoshutdown.alert: on, group #zephcore (public)`, группа — `alerts.group`); `on`/`off` включает и выключает его (само автовыключение не трогает). Удалённо — только чтение.
 - `get/set buzzer off|on|vibrate|sound` — читает/задаёт режим уведомлений: выключено, звук и вибрация, только вибрация, только звук; зависит от оборудования.
 - `get/set display.rotate` — читает/задаёт разворот дисплея на 180°; только поддерживаемые дисплеи.
 - `get/set bl.brightness` — читает/задаёт яркость PWM-подсветки, пока она горит, 1..100 % (по умолчанию 100); принимает и `40%`. Применяется сразу. На странице BACKLIGHT таких плат нажатие перебирает Выкл → 10 → 20 … 100 % → Выкл. Только платы с `disp_backlight_pwm` в devicetree (ThinkNode M8).
@@ -348,6 +366,9 @@ help
 - `get/set radio.rxgain` — читает/задаёт усиленный приём: 0|1.
 - `get/set tracking.group` — читает/задаёт группу для отправки координат; имя с `#` — публичный канал (ключ детерминирован именем), без `#` — приватная группа со своим ключом. Ответ показывает форму: `tracking.group: #семья (public)`. Уже заданный ключ группы сохраняется — перепривязка ключ не ротирует. Ключ дублируется в prefs.json: потерянный канал группы пересоздаётся при первой отправке трека или nav с тем же ключом.
 - `get/set tracking.group.key` — читает/задаёт ключ группы (32 hex-символа); `group is public`, пока группа публичная. Заданный ключ делает группу приватной. Только локально.
+- `sos` в ответе называет и группу, куда уходит SOS: `SOS: GPS search restarted (max 5 min), group #sos (public)`.
+- `sos join [<token>|y]`, `get/set sos.group`, `get/set sos.group.key`, `get/set sos.private` — группа, куда уходят SOS и тревоги падения (по умолчанию `#sos`), устроена как группа tracking: `#имя` — публичная, имя без `#` с ключом — приватная; `set sos.private 1` создаёт ключ и присылает слепок в vContact. Удалённо доступны `sos join …` и `get sos.group`, ключевые команды — только локально. Группа help `sos`.
+- `alerts join [<token>|y]`, `get/set alerts.group`, `get/set alerts.group.key`, `get/set alerts.private` — группа оповещений, куда уходит сообщение `Отключение!` перед автовыключением (`autoshutdown.alert`; по умолчанию `#zephcore`), — так же, как `alerts.*` у репитера. Удалённо — `alerts join …` и `get alerts.group`. Группа help `alerts`.
 - `get/set tracking.private` — 0 = публичная группа `#имя` (ключ из имени), 1 = приватная: ключом служит заданный или сгенерированный (случайные 16 байт, отдаётся в ответе для инвайта). В vContact уходят два сообщения — `🔑 Трекинг-группа "имя"` и отдельно слепок `tracking join ZJ1…` (команда одной строкой, чтобы копировать только её) — их пересылают участникам; сам ключ в vContact не уходит, в группу по LoRa — тоже. Только локально.
 - `get/set tracking.interval` — читает/задаёт интервал отправки координат в минутах.
 - `get/set tx` — читает/задаёт мощность самого радиочипа в dBm, в пределах платы.

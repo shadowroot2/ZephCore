@@ -1314,6 +1314,14 @@ Color TFT panels (T114, T096, Wireless Tracker) are wrapped as 1bpp displays for
 
 E-paper (SSD16xx): the auto-off keeps the image and puts the controller in deep sleep (`ssd16xx_deep_sleep()`, patch 0009); a frame drawn while off wakes it and it sleeps again after. Upstream's `GxEPDDisplay::turnOff()` hibernate (#3793).
 
+Companion groups. The companion posts on its own to three groups, each a `struct companion_group` in
+`main_companion.cpp` over its prefs (name, private flag, key hex): tracking (`tracking.*`, default `#tracks`),
+SOS (`sos.*`, default `#sos`: SOS, fall alarm, their cancel and waiting notices) and alerts (`alerts.*`, default
+`#zephcore`: the auto-shutdown message). `companion_group_cli()` serves `get/set <cmd>.group|.group.key|.private`
+and `<cmd> join [<slip>|y]` for all three; `<cmd> join y` binds the group, sets its `GROUP_ANNOUNCE_*` bit in
+`prefs.group_announce` and reboots, and `companion_group_announce_process()` on the housekeeping tick hands
+the group's slip to vContact once the node is back (never to the group), then clears the bit.
+
 ### 8.2 Pages (Button UI)
 
 **Repeater and room server** (`ZEPHCORE_UI_SERVER`, `helpers/ui/ui_task.h`): Status, Radio, Backlight

@@ -171,6 +171,13 @@ protected:
 		def("track_priv", _p->tracking_private);
 		def("track_key", _p->tracking_group_key_hex,
 		    sizeof(_p->tracking_group_key_hex));
+		def("sos_group", _p->sos_group_name, sizeof(_p->sos_group_name));
+		def("sos_priv", _p->sos_private);
+		def("sos_key", _p->sos_group_key_hex, sizeof(_p->sos_group_key_hex));
+		def("alr_group", _p->alerts_group_name, sizeof(_p->alerts_group_name));
+		def("alr_priv", _p->alerts_private);
+		def("alr_key", _p->alerts_group_key_hex, sizeof(_p->alerts_group_key_hex));
+		def("grp_ann", _p->group_announce);
 		def("nav_int", _p->nav_report_interval_min);
 		def("navt_en", _p->nav_telemetry_enabled);
 		def("navt_int", _p->nav_telemetry_interval_min);

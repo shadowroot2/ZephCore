@@ -68,7 +68,8 @@ get/set nav.telemetry.interval
   (`Join "семья" (key 0f3c…4f60)?`, для публичной — `Join "#семья" (public)?`),
   второй — `tracking join y` — создаёт группу,
   включает `tracking.private` и перезагружает узел (приложение переподключается
-  и видит группу). Маска нужна для сверки голосом; целиком ключ в vContact не
+  и видит группу); после перезагрузки узел присылает слепок группы в vContact
+  (в саму группу ничего не уходит), чтобы его переслали остальным. Маска нужна для сверки голосом; целиком ключ в vContact не
   уходит. Слепок — скрэмбл с фиксированной маской, CRC-16 и base32: утаивание
   и защита от опечаток, не криптографическое шифрование. Только локально.
 - `get/set tracking.group <имя>` — группа отправки. Имя с `#` — публичный канал:
@@ -92,6 +93,29 @@ get/set nav.telemetry.interval
 - Ключ участникам кладёт приложение (companion `setChannel`: имя + 16 байт),
   узел хранит его в канал-таблице. Смена ключа = перевыпуск группы: новый
   ключ нужен всем участникам, старый остаётся у вышедших.
+
+## Группы SOS и оповещений companion (sos, alerts)
+
+```text
+sos join [<token>|y]
+get/set sos.group
+get/set sos.group.key
+get/set sos.private
+alerts join [<token>|y]
+autoshutdown.alert [on|off]
+get/set alerts.group
+get/set alerts.group.key
+get/set alerts.private
+```
+
+- Устроены как группа tracking (`#имя` — публичная, имя без `#` с ключом —
+  приватная, слепок `ZJ1…`, `join y` с перезагрузкой и слепком в vContact после неё).
+- `sos.group` (по умолчанию `#sos`) — SOS, тревога падения и их отмены.
+- `alerts.group` (по умолчанию `#zephcore`) — сообщение `Отключение!` перед
+  автовыключением (`autoshutdown.alert`); имена команд — как `alerts.*` у
+  репитеров.
+- Удалённо по LoRa: `sos join …`, `alerts join …`, `get sos.group`,
+  `get alerts.group`; `set`, `.private` и ключ — только локально.
 
 ## Геозона companion (geo, при GNSS)
 

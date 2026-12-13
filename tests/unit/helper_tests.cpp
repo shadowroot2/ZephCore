@@ -364,8 +364,8 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are categorized and frame bounded") {
     const char *app_commands[] = {
         "help", "?", "help id", "help rf", "help cad", "help mesh", "help gps",
-        "help wifi", "help nav", "help geo", "help extra", "help ui", "help ui.bl", "help power", "help stat",
-        "help sys"
+        "help wifi", "help nav", "help geo", "help sos", "help alerts", "help extra", "help ui",
+        "help ui.bl", "help power", "help stat", "help sys"
     };
     for (const char *command : app_commands) {
         const char *reply = companion_app_cli_help(command);
@@ -419,8 +419,10 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(std::strstr(companion_remote_cli_help("help extra"), "v.contact") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help ui"), "rotate") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help wifi"), "set wifi.enabled") == nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help power"), "set autoshutdown.emergency") == nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help power"), "get autoshutdown.emergency") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help alerts"), "autoshutdown.alert [on|off]") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help alerts"), "autoshutdown.alert") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help alerts"), "autoshutdown.alert [on|off]") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help power"), "autoshutdown.alert") == nullptr);
 	CHECK(std::strcmp(companion_remote_cli_help("help sys"),
 	                  "ver\nboard\nuptime\ntz\nget/set meshtimesync\nreboot\nshutdown y") == 0);
 	CHECK(std::strstr(companion_remote_cli_help("help extra"), "offgrid") == nullptr);
@@ -442,7 +444,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		"nav telemetry", "nav telemetry on", "nav telemetry off",
 		"get nav.telemetry.interval", "set nav.telemetry.interval 10",
 		"get nav.interval", "set nav.interval 2",
-		"set autoshutdown.emergency 1", "get display.rotate", "set display.rotate 1",
+		"autoshutdown.alert on", "autoshutdown.alert off", "get display.rotate", "set display.rotate 1",
 		"get input.rotate", "set input.rotate 1", "get v.contact", "set v.contact on",
 		"set wifi.enabled 0", "get bootloader.ver", "clock sync", "time 1700000000", "get tz.offset", "set tz.offset 5",
 		"get v.batteryalert", "set v.batteryalert 3400",
@@ -452,8 +454,18 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	for (const char *command : local_only) {
 		CHECK(!companion_remote_cli_command_allowed(command));
 	}
+	for (const char *command : {"sos join", "sos join y", "sos join ZJ1abc", "alerts join",
+				    "alerts join y", "get sos.group", "get alerts.group"}) {
+		CHECK(companion_remote_cli_command_allowed(command));
+	}
+	for (const char *command : {"set sos.group #x", "set sos.private 1", "get sos.group.key",
+				    "set alerts.group.key 00", "set alerts.private 1"}) {
+		CHECK(!companion_remote_cli_command_allowed(command));
+	}
+	CHECK(std::strstr(companion_app_cli_help("help sos"), "sos join [<token>|y]") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help alerts"), "get alerts.group") != nullptr);
 	const char *remote_allowed[] = {
-		"get wifi.enabled", "get autoshutdown.emergency", "get freq", "get radio", "get tx",
+		"get wifi.enabled", "autoshutdown.alert", "get freq", "get radio", "get tx",
 		"set af 3", "get adc.multiplier", "autoshutdown", "get autoshutdown.threshold", "reboot",
 		"buzz", "leds", "bl", "bl on", "bl off", "gps", "tracking", "nav", "wp list",
 		"geo", "geo on", "geo off", "geo log", "geo save", "set geo.center", "bat", "get geo.center",

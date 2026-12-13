@@ -197,7 +197,7 @@ static inline const char *companion_app_cli_help(const char *line)
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
 		       " | wifi"
 #endif
-		       " | extra | ui"
+		       " | sos | alerts | extra | ui"
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 		       " | ui.bl"
 #endif
@@ -276,12 +276,19 @@ static inline const char *companion_app_cli_help(const char *line)
 		return "reply get <n> (1..7)\nreply set <n> <text> (max 30 chars)";
 	}
 #endif
+	if (strcmp(line, "help sos") == 0) {
+		return "sos\nsos join [<token>|y]\nget/set sos.group\nget/set sos.group.key\n"
+		       "get/set sos.private";
+	}
+	if (strcmp(line, "help alerts") == 0) {
+		return "alerts join [<token>|y]\nautoshutdown.alert [on|off]\n"
+		       "get/set alerts.group\nget/set alerts.group.key\nget/set alerts.private";
+	}
 	if (strcmp(line, "help extra") == 0) {
 		return ""
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		       "findme\n"
 #endif
-		       "sos\n"
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		       "fall on|off\nget/set fall.sens (1-5)\n"
 #endif
@@ -326,8 +333,7 @@ static inline const char *companion_app_cli_help(const char *line)
 #endif
 	if (strcmp(line, "help power") == 0) {
 		return "bat\nautoshutdown [on|off]\nget/set adc.multiplier\n"
-		       "get/set autoshutdown.emergency\nget/set autoshutdown.threshold\n"
-		       "get/set v.batteryalert";
+		       "get/set autoshutdown.threshold\nget/set v.batteryalert";
 	}
 	return nullptr;
 }
@@ -342,14 +348,14 @@ static inline const char *companion_remote_cli_help(const char *line)
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
 		       " | wifi"
 #endif
-		       " | extra | ui"
+		       " | sos | alerts | extra | ui"
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 		       " | ui.bl"
 #endif
 #if UI_WATCH
 		       " | clock"
 #endif
-		       " | power | stat | sys\nUse: help <group>";
+		       " | power | stat | sys";
 	}
 	if (strcmp(line, "help id") == 0) {
 		return "get role\nget ble.name\nget/set name\nget/set owner.info\nget public.key";
@@ -402,14 +408,22 @@ static inline const char *companion_remote_cli_help(const char *line)
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
 	if (strcmp(line, "help wifi") == 0) return COMPANION_REMOTE_WIFI_HELP;
 #endif
+	if (strcmp(line, "help sos") == 0) {
+		return "sos\nsos join [<token>|y]\nget sos.group";
+	}
+	if (strcmp(line, "help alerts") == 0) {
+		return "alerts join [<token>|y]\nautoshutdown.alert\nget alerts.group";
+	}
 	if (strcmp(line, "help extra") == 0) {
 		return ""
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-		       "findme\n"
+		       "findme"
 #endif
-		       "sos"
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER) && defined(ZEPHCORE_FALL_DETECTOR)
+		       "\n"
+#endif
 #if defined(ZEPHCORE_FALL_DETECTOR)
-		       "\nfall on|off\nget/set fall.sens (1-5)"
+		       "fall on|off\nget/set fall.sens (1-5)"
 #endif
 		       ;
 	}
@@ -452,8 +466,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 	}
 #endif
 	if (strcmp(line, "help power") == 0) {
-		return "bat\nautoshutdown\nget adc.multiplier\n"
-		       "get autoshutdown.emergency\nget autoshutdown.threshold";
+		return "bat\nautoshutdown\nget adc.multiplier\nget autoshutdown.threshold";
 	}
 	if (strcmp(line, "help stat") == 0) {
 		return "stats-packets\nstats-radio\nstats-core\nget dc.restarts";
@@ -482,6 +495,15 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 	if (strcmp(cmd, "tracking join") == 0 || strncmp(cmd, "tracking join ", 14) == 0) {
 		return true;
 	}
+#endif
+	/* The SOS and alerts groups join over the air the same way; their
+	 * names read remotely, the key commands stay local. */
+	if (strcmp(cmd, "sos join") == 0 || strncmp(cmd, "sos join ", 9) == 0 ||
+	    strcmp(cmd, "alerts join") == 0 || strncmp(cmd, "alerts join ", 12) == 0 ||
+	    strcmp(cmd, "get sos.group") == 0 || strcmp(cmd, "get alerts.group") == 0) {
+		return true;
+	}
+#if COMPANION_HAS_GPS
 	/* Point saves over the air — only where the product asks for it
 	 * (the M3-MAMA profile). */
 #if IS_ENABLED(CONFIG_ZEPHCORE_REMOTE_POINT_SAVE_CLI)
@@ -535,7 +557,7 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"get leds.hb", "get leds.radio",
 #endif
 		"get adc.multiplier",
-		"autoshutdown", "get autoshutdown.emergency", "get autoshutdown.threshold", "bat",
+		"autoshutdown", "autoshutdown.alert", "get autoshutdown.threshold", "bat",
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 		"get bl.timeout", "get bl.end_time", "get bl.start_time",
 #endif

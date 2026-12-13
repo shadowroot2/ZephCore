@@ -68,7 +68,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"CLI companion:\r\n"
 		"ver\r\nboard\r\nbat\r\nuptime\r\nadvert\r\nadvert.zerohop\r\n"
 		"clock sync\r\ntz\r\ntime <epoch>\r\n"
-		"sos\r\n"
+		"sos\r\nsos join [<token>|y]\r\nalerts join [<token>|y]\r\n"
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		"fall on|off\r\n"
 #endif
@@ -81,7 +81,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #ifdef CONFIG_ZEPHCORE_GPS_GUARD
 		"gps guard [on|off|accept]\r\ngps fence [<m>]\r\ngps ref\r\n"
 #endif
-		"tracking [on|off]\r\n"
+		"tracking [on|off]\r\ntracking join [<token>|y]\r\n"
 #else
 		"gps setloc|advert\r\n"
 #endif
@@ -113,9 +113,9 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"set cad.reset\r\nset probe.interval\r\n"
 		"get/set adc.multiplier\r\nget/set advert.interval\r\nget/set advert.loc\r\n"
 		"get/set af\r\n"
+		"get/set alerts.group\r\nget/set alerts.group.key\r\nget/set alerts.private\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
-		"get/set autoshutdown.emergency\r\n"
 		"get/set autoshutdown.threshold <mV> (" STRINGIFY(AUTO_SHUTDOWN_FLOOR_MV) "..4200)\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
@@ -161,6 +161,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set owner.info\r\n"
 		"get/set path.hash.mode\r\nget/set prv.key\r\nget/set radio\r\n"
 		"get/set radio.fem.rxgain\r\nget/set radio.rxgain\r\n"
+		"get/set sos.group\r\nget/set sos.group.key\r\nget/set sos.private\r\n"
 #if LOCAL_HELP_HAS_GPS
 		"get/set tracking.group\r\nget/set tracking.group.key\r\n"
 		"get/set tracking.interval\r\nget/set tracking.private\r\n"
@@ -176,6 +177,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
 		"autoshutdown [on|off]\r\n"
+		"autoshutdown.alert [on|off]\r\n"
 #endif
 #if IS_ENABLED(CONFIG_POWEROFF)
 		"shutdown y\r\n"

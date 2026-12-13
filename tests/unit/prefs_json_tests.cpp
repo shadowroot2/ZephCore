@@ -559,3 +559,31 @@ TEST(pjson_date_format, "UNIT-PJSON-024", "date.format: default DD.MM.YYYY, pref
 	CHECK(companionPrefsFromJson(b, bad));
 	CHECK(b.date_iso == 0);
 }
+
+TEST(pjson_sos_alerts_groups, "UNIT-PJSON-027", "sos and alerts groups: defaults #sos / #zephcore, prefs.json, a bad name back to the default") {
+	NodePrefs p = defaults();
+	CHECK(std::strcmp(p.sos_group_name, "#sos") == 0 && p.sos_private == 0);
+	CHECK(std::strcmp(p.alerts_group_name, "#zephcore") == 0 && p.alerts_private == 0);
+	CHECK(p.group_announce == 0);
+
+	std::strcpy(p.sos_group_name, "family");
+	p.sos_private = 1;
+	std::strcpy(p.sos_group_key_hex, "00112233445566778899aabbccddeeff");
+	std::strcpy(p.alerts_group_name, "#base");
+	p.group_announce = GROUP_ANNOUNCE_SOS | GROUP_ANNOUNCE_TRACKING;
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs q = defaults();
+	CHECK(companionPrefsFromJson(q, out));
+	CHECK(std::strcmp(q.sos_group_name, "family") == 0 && q.sos_private == 1);
+	CHECK(std::strcmp(q.sos_group_key_hex, "00112233445566778899aabbccddeeff") == 0);
+	CHECK(std::strcmp(q.alerts_group_name, "#base") == 0 && q.alerts_private == 0);
+	CHECK(q.group_announce == (GROUP_ANNOUNCE_SOS | GROUP_ANNOUNCE_TRACKING));
+
+	MemStream bad("{zc:{sos_group:\"#\",sos_priv:1,alr_group:\"\",alr_priv:5,grp_ann:255}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(std::strcmp(b.sos_group_name, "#sos") == 0 && b.sos_private == 0);
+	CHECK(std::strcmp(b.alerts_group_name, "#zephcore") == 0 && b.alerts_private == 0);
+	CHECK(b.group_announce == GROUP_ANNOUNCE_ALL);
+}

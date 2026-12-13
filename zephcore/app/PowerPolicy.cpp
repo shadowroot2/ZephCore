@@ -310,7 +310,7 @@ bool PowerPolicy::handleCommand(const char *line, char *reply, size_t cap)
 #if HAS_AUTO_SHUTDOWN
 #if !defined(CONFIG_ZEPHCORE_ROLE_COMPANION)
 	/* The server roles' `Отключение!` notice in alerts.group (the companion has
-	 * its own `autoshutdown.emergency` over the same pref). */
+	 * its own `autoshutdown.alert` over the same pref). */
 	if (cw_arg_is(line, "shutdown.alert")) {
 		snprintf(reply, cap, "shutdown.alert: %s",
 			 _prefs->auto_shutdown_emergency ? "on" : "off");

@@ -327,6 +327,18 @@ struct NodePrefs {
 	char tracking_group_name[32];
 	uint8_t tracking_private;          /* ZEPHCORE: the group carries a custom key */
 	char tracking_group_key_hex[33];   /* ZEPHCORE: the key, so the channel can be rebuilt */
+	/* ZEPHCORE: the SOS group (default #sos) and the alerts group, which
+	 * takes the auto-shutdown message (default #zephcore); each like the
+	 * tracking group: "#name" public, a bare name private with its key. */
+	char sos_group_name[32];
+	uint8_t sos_private;
+	char sos_group_key_hex[33];
+	char alerts_group_name[32];
+	uint8_t alerts_private;
+	char alerts_group_key_hex[33];
+	/* ZEPHCORE: groups joined (`<group> join y`) whose join slip is still
+	 * to be posted to them after the restart: GROUP_ANNOUNCE_* bits. */
+	uint8_t group_announce;
 	uint16_t nav_report_interval_min;  /* ZEPHCORE: NAV vContact report cadence */
 	uint8_t nav_telemetry_enabled;     /* ZEPHCORE: NAV LoRa reports to the tracking group */
 	uint16_t nav_telemetry_interval_min;
@@ -613,6 +625,28 @@ static inline uint32_t clampGpsInterval(uint32_t sec) {
 	return (sec > GPS_INTERVAL_MAX_SEC) ? GPS_INTERVAL_MAX_SEC : sec;
 }
 
+/* GROUP_ANNOUNCE_*: the groups owed a join slip after a restart. */
+#define GROUP_ANNOUNCE_TRACKING 0x01
+#define GROUP_ANNOUNCE_SOS      0x02
+#define GROUP_ANNOUNCE_ALERTS   0x04
+#define GROUP_ANNOUNCE_ALL      0x07
+
+/* A "#name" group derives its key from the name (public); any other name
+ * carries a custom key (private group). Both need a usable name (32 bytes
+ * with the NUL); a bad one falls back to the public default. */
+static inline void sanitizeGroupPref(char *name, uint8_t *is_private, const char *def)
+{
+	name[31] = '\0';
+	if (name[0] == '\0' || (name[0] == '#' && name[1] == '\0') ||
+	    strchr(name, '\r') != nullptr || strchr(name, '\n') != nullptr) {
+		strcpy(name, def);
+		*is_private = 0;
+	}
+	if (*is_private > 1) {
+		*is_private = 1;
+	}
+}
+
 static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->node_name[sizeof(p->node_name) - 1] = '\0';
 	p->password[sizeof(p->password) - 1] = '\0';
@@ -622,6 +656,8 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->wifi_ssid[sizeof(p->wifi_ssid) - 1] = '\0';
 	p->wifi_pwd[sizeof(p->wifi_pwd) - 1] = '\0';
 	p->tracking_group_name[sizeof(p->tracking_group_name) - 1] = '\0';
+	p->sos_group_name[sizeof(p->sos_group_name) - 1] = '\0';
+	p->alerts_group_name[sizeof(p->alerts_group_name) - 1] = '\0';
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	for (size_t i = 0; i < sizeof(p->quick_reply) / sizeof(p->quick_reply[0]); i++) {
 		p->quick_reply[i][sizeof(p->quick_reply[i]) - 1] = '\0';
@@ -766,19 +802,10 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	}
 	if (p->nav_telemetry_interval_min < 5) p->nav_telemetry_interval_min = 5;
 	if (p->fall_sensitivity < 1 || p->fall_sensitivity > 5) p->fall_sensitivity = 3;
-	/* A "#name" group derives its key from the name (public); any other
-	 * name carries a custom key (private group). Both need a usable name. */
-	if (p->tracking_group_name[0] == '\0' ||
-	    (p->tracking_group_name[0] == '#' &&
-	     p->tracking_group_name[1] == '\0') ||
-	    strchr(p->tracking_group_name, '\r') != nullptr ||
-	    strchr(p->tracking_group_name, '\n') != nullptr) {
-		strcpy(p->tracking_group_name, "#tracks");
-		p->tracking_private = 0;
-	}
-	if (p->tracking_private > 1) {
-		p->tracking_private = 1;
-	}
+	sanitizeGroupPref(p->tracking_group_name, &p->tracking_private, "#tracks");
+	sanitizeGroupPref(p->sos_group_name, &p->sos_private, "#sos");
+	sanitizeGroupPref(p->alerts_group_name, &p->alerts_private, "#zephcore");
+	p->group_announce &= GROUP_ANNOUNCE_ALL;
 	if (p->probe_interval != 0 && p->probe_interval < 10) p->probe_interval = 10;
 
 	/* 6-digit BLE passkey — anything else is rejected at pairing time and
@@ -911,6 +938,13 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	strcpy(prefs->tracking_group_name, "#tracks");
 	prefs->tracking_private = 0;
 	prefs->tracking_group_key_hex[0] = '\0';
+	strcpy(prefs->sos_group_name, "#sos");
+	prefs->sos_private = 0;
+	prefs->sos_group_key_hex[0] = '\0';
+	strcpy(prefs->alerts_group_name, "#zephcore");
+	prefs->alerts_private = 0;
+	prefs->alerts_group_key_hex[0] = '\0';
+	prefs->group_announce = 0;
 	prefs->fall_sensitivity = 3;
 	prefs->fall_enabled = 0;
 	/* Every slot starts at the Abay × Baitursynov intersection, Almaty. */
