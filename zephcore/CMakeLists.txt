@@ -392,6 +392,10 @@ if(CONFIG_ZEPHCORE_LBT_LOGGING)
 endif()
 add_definitions(-DFIRMWARE_VERSION="${_zc_fw_version}")
 string(REGEX REPLACE "-.*$" "" _display_version "${ZEPHCORE_FIRMWARE_VERSION}")
+# The splash marks an image that takes an over-the-air update itself.
+if(CONFIG_ZEPHCORE_BLE_OTA OR CONFIG_ZEPHCORE_WIFI_OTA)
+    string(APPEND _display_version " OTA")
+endif()
 add_definitions(-DFIRMWARE_DISPLAY_VERSION="v${_display_version}")
 
 add_subdirectory(lib/monocypher)

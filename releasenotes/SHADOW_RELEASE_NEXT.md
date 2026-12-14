@@ -20,6 +20,12 @@ Changed characteristic off, and the BLE OTA window registers its update service 
 Service Changed is back on, so `start ota` opens the window and nRF Connect Device Manager takes the
 `-update.bin`. Built, not yet run on hardware.
 
+## The splash says `OTA` on an image that updates over the air
+
+An ESP32 image with BLE OTA (ThinkNode M5, Heltec V4) or WiFi OTA shows `v1.18.3 OTA` under the logo, so
+you can tell before `start ota` whether the node takes a `-update.bin`. nRF52 images do not: their OTA
+lives in the bootloader, not in the image.
+
 ## Heltec V3 and V4: low-battery auto-shutdown
 
 The Heltec V3 and V4 now carry `autoshutdown` (on at 3300 mV on the companion, off on the repeater and
