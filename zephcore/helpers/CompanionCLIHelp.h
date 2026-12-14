@@ -48,7 +48,9 @@
 #define ZEPHCORE_FALL_DETECTOR 1
 #endif
 #define COMPANION_HAS_LEDS (DT_NODE_HAS_PROP(DT_ALIAS(led0), gpios) || \
-	DT_NODE_HAS_PROP(DT_ALIAS(led1), gpios))
+	DT_NODE_HAS_PROP(DT_ALIAS(led1), gpios) || \
+	DT_NODE_EXISTS(DT_ALIAS(lora_tx_led)) || \
+	DT_NODE_EXISTS(DT_ALIAS(lora_tx_pwm_led)))
 #elif !defined(COMPANION_HAS_LEDS)
 #define COMPANION_HAS_LEDS 1
 #endif

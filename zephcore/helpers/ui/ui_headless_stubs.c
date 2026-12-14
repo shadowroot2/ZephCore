@@ -38,6 +38,7 @@ WEAK void ui_notify(enum ui_event event)
 WEAK void ui_request_render(void) { }
 WEAK void ui_show_dfu_mode(const char *text) { (void)text; }
 WEAK void ui_play_update_melody(bool ota) { (void)ota; }
+WEAK void ui_radio_flash(bool on) { (void)on; }
 WEAK bool ui_shutdown_in_progress(void) { return false; }
 
 WEAK void ui_set_msg_count(uint16_t count)

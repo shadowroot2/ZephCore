@@ -394,6 +394,7 @@ static void feed_back(void)
 
 #if UI_WATCH
 static void action_buzzer_set(uint8_t mode);
+static void action_leds_toggle(void);
 
 /* The CLOCK page, ENTER one level down: into the sections, into the
  * highlighted one, then the highlighted setting's next value (on the mesh
@@ -434,6 +435,11 @@ static void clock_settings_enter(void)
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		case UI_CLK_CHARGE:
 			mesh_charge_light_step();
+			break;
+#endif
+#if ZEPHCORE_HAS_LEDS
+		case UI_CLK_FLASH:
+			action_leds_toggle();	/* leds on|off: the transmit flash */
 			break;
 #endif
 		default:

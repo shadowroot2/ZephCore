@@ -20,6 +20,14 @@ Changed characteristic off, and the BLE OTA window registers its update service 
 Service Changed is back on, so `start ota` opens the window and nRF Connect Device Manager takes the
 `-update.bin`. Built, not yet run on hardware.
 
+## ThinkNode M8: the frontlight shows a transmit
+
+The M8 has no LED, so nothing showed that a message went out. With `leds on` the frontlight now lights for
+each transmit, as the TX LED does on other boards; `leds.radio` picks transmit, receive or both, `leds off`
+turns it off. It stays out of the way of the backlight you switched on and of the charge light, and stays
+dark outside the `bl.start_time`..`bl.end_time` window. The switch is CLOCK → Подсветка → Вспышка
+(ВКЛ/ВЫКЛ), and the `leds` commands appear on the M8 with it.
+
 ## The splash says `OTA` on an image that updates over the air
 
 An ESP32 image with BLE OTA (ThinkNode M5, Heltec V4) or WiFi OTA shows `v1.18.3 OTA` under the logo, so

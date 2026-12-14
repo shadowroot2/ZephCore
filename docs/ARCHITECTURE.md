@@ -1225,6 +1225,13 @@ A board with none of the LED aliases the drivers read (`ZEPHCORE_HAS_LEDS` in `h
 `led1`, `lora-tx-led`, `lora-tx-pwm-led`, `heartbeat-pwm-led`, `low-battery-led`, `ble-status-led`) has no
 LEDs page and no `leds` commands; they are not in its USB, app or remote help either.
 
+**Frontlight as the activity light**: a board with no LED can alias `lora-tx-pwm-led` to its
+`disp_backlight_pwm` (ThinkNode M8). `ZephyrBoard` then hands the TX/RX activity to `ui_radio_flash()` in
+`display.c`, which owns that PWM: the frontlight lights for each transmit (per `leds` and `leds.radio`, at
+the backlight brightness), but not while the backlight or the charge light holds it, and not outside the
+`bl.start_time`..`bl.end_time` window. The board then has the `leds` commands, and the LEDs switch (on a
+watch, `UI_WATCH`, it is CLOCK → Подсветка → Вспышка instead of the LEDS page).
+
 **LED brightness** (`set leds.brightness 0-100`): a board that aliases `heartbeat-pwm-led` /
 `lora-tx-pwm-led` drives that LED through PWM (`zephcore_led_pwm_write()`), and the PWM alias wins over
 `led0` / `lora-tx-led`. `CONFIG_ZEPHCORE_LED_PWM` follows the aliases: it selects `CONFIG_PWM` and stops

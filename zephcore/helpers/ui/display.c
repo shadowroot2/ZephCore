@@ -260,6 +260,27 @@ void mc_display_backlight_blink(uint8_t times)
 	k_work_reschedule(&backlight_blink_work, K_MSEC(150));
 }
 
+/* Radio activity on the frontlight of a board without an LED (the board's
+ * lora-tx-pwm-led alias names disp_backlight_pwm): lit for the transmit,
+ * leaving it alone while the backlight or the charge light owns it, and dark
+ * outside the day/night window. */
+void ui_radio_flash(bool on)
+{
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	if (!disp_initialized || backlight_on || !pwm_is_ready_dt(&backlight_pwm)) {
+		return;
+	}
+#if CHARGE_BREATH
+	if (breath_requested) {
+		return;
+	}
+#endif
+	backlight_pwm_write(on && backlight_allowed);
+#else
+	ARG_UNUSED(on);
+#endif
+}
+
 #if CHARGE_BREATH
 /* Charge light: while requested and the display is off, the PWM backlight
  * breathes, stays lit or stays dark — breath_mode, set by

@@ -42,6 +42,8 @@
 		sw0 = &page_button;
 		wake-key2 = &user_button;
 		buzzer = &buzzer;
+		/* No LED: the radio activity light is the frontlight. */
+		lora-tx-pwm-led = &disp_backlight_pwm;
 		gps-enable = &gps_enable_pin;
 		gps-reset = &gps_reset_pin;
 	};

@@ -128,6 +128,10 @@ void ui_show_dfu_mode(const char *text);
 /** The bootloader entry tune (OTA or DFU), blocking until it ends. */
 void ui_play_update_melody(bool ota);
 
+/* The radio activity light on the display frontlight, for a board whose
+ * lora-tx-pwm-led alias is disp_backlight_pwm (ThinkNode M8). */
+void ui_radio_flash(bool on);
+
 /**
  * Update the message count shown on the messages page.
  *

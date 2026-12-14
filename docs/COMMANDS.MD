@@ -261,7 +261,7 @@ help
 │  ├─ get/set leds (при светодиодах)
 │  ├─ get/set leds.brightness (при светодиодах)
 │  ├─ get/set leds.hb (при heartbeat LED)
-│  ├─ get/set leds.radio (при radio LED)
+│  ├─ get/set leds.radio (при radio LED; на ThinkNode M8 — вспышка подсветки)
 │  ├─ get/set display.rotate (при поддержке поворота панели)
 │  ├─ get/set input.rotate (при дисплее)
 │  ├─ get/set tz.offset (при дисплее)

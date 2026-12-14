@@ -236,8 +236,8 @@ static const enum ui_page active_pages[] = {
 #elif MC_DISPLAY_HAS_BACKLIGHT
 	UI_PAGE_BACKLIGHT,
 #endif
-#if ZEPHCORE_HAS_LEDS
-	UI_PAGE_LEDS,
+#if ZEPHCORE_HAS_LEDS && !UI_WATCH
+	UI_PAGE_LEDS,		/* a watch has it as CLOCK -> Backlight */
 #endif
 	UI_PAGE_ADVERT,
 	UI_PAGE_RECENT,
@@ -2171,6 +2171,10 @@ static const char *clock_bl_value(int item, char *buf, size_t len)
 	case UI_CLK_CHARGE:
 		return charge[MIN(mc_display_get_charge_light(), ARRAY_SIZE(charge) - 1)];
 #endif
+#if ZEPHCORE_HAS_LEDS
+	case UI_CLK_FLASH:
+		return state.leds_disabled ? "ВЫКЛ" : "ВКЛ";
+#endif
 	default:
 		ARG_UNUSED(charge);
 		return "";
@@ -2195,6 +2199,9 @@ static void render_clock_settings(void)
 		"Таймаут",
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		"Зарядка",
+#endif
+#if ZEPHCORE_HAS_LEDS
+		"Вспышка",
 #endif
 	};
 	static const char *const format_items[UI_CLK_FORMAT_ITEMS] = { "Время", "Дата" };

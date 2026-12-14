@@ -95,7 +95,21 @@ static const struct gpio_dt_spec tx_led =
 #define ZEPHCORE_LED_PIN_SHARED 0
 #endif
 
-#if HAS_TX_LED_PWM
+/* The activity light can be the display frontlight (no LED on the board):
+ * then the display driver owns the PWM and arbitrates with the backlight. */
+#if HAS_TX_LED_PWM && DT_NODE_EXISTS(DT_NODELABEL(disp_backlight_pwm)) && \
+	DT_SAME_NODE(DT_ALIAS(lora_tx_pwm_led), DT_NODELABEL(disp_backlight_pwm))
+#define TX_LED_IS_FRONTLIGHT 1
+#else
+#define TX_LED_IS_FRONTLIGHT 0
+#endif
+
+#if TX_LED_IS_FRONTLIGHT
+static inline void tx_led_write(bool on)
+{
+	ui_radio_flash(on);
+}
+#elif HAS_TX_LED_PWM
 static inline void tx_led_write(bool on)
 {
 	zephcore_led_pwm_write(&tx_led_pwm, on);
@@ -217,7 +231,9 @@ static void rx_pulse_off_handler(struct k_work *work)
 
 static int tx_led_init(void)
 {
-#if HAS_TX_LED_PWM
+#if TX_LED_IS_FRONTLIGHT
+	/* display.c brings the frontlight up dark. */
+#elif HAS_TX_LED_PWM
 	if (device_is_ready(tx_led_pwm.dev)) {
 		pwm_set_pulse_dt(&tx_led_pwm, 0);  /* start dark, same as GPIO_OUTPUT_INACTIVE */
 	}

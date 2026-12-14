@@ -15,6 +15,7 @@
 #include <stdbool.h>
 
 #include <helpers/ui/ui_task.h>
+#include <helpers/led_gate.h>
 
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 /* The conversation list, its feed and the emoji map are display-only: a
@@ -89,6 +90,9 @@ enum ui_clk_bl_item {
 	UI_CLK_TIMEOUT,		/* the lit window (stepBacklightWindow) */
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 	UI_CLK_CHARGE,		/* the charge light: fade, on, off */
+#endif
+#if ZEPHCORE_HAS_LEDS
+	UI_CLK_FLASH,		/* the transmit flash (leds on|off), the LEDS page */
 #endif
 	UI_CLK_BL_ITEMS
 };
