@@ -1,11 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 
 #include "FallDetector.h"
+#include "AccelStream.h"
 
-#include <zephyr/device.h>
-#include <zephyr/devicetree.h>
-#include <zephyr/drivers/i2c.h>
-#include <zephyr/drivers/regulator.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
@@ -14,14 +11,6 @@ LOG_MODULE_REGISTER(zephcore_fall, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 
 namespace {
 
-#define SC7A20_NODE DT_COMPAT_GET_ANY_STATUS_OKAY(silan_sc7a20)
-#define HAS_SC7A20 DT_HAS_COMPAT_STATUS_OKAY(silan_sc7a20)
-#define HAS_ACCEL_POWER DT_NODE_EXISTS(DT_ALIAS(accel_power))
-
-#if HAS_SC7A20
-constexpr uint8_t I2C_ADDR_SC7A20 = DT_REG_ADDR(SC7A20_NODE);
-#endif
-constexpr uint8_t I2C_ADDR_QMA6100 = 0x12;
 struct fall_profile {
 	uint16_t free_fall_max_mg;
 	uint16_t impact_min_mg;
@@ -60,7 +49,6 @@ constexpr fall_profile T1000_FALL_PROFILES[] = {
 	{ 600, 1900, 3, 250, 1400, 10000, 92, 300, 800 }, /* 5: strict */
 };
 #endif
-constexpr uint32_t SAMPLE_PERIOD_MS = 20;
 /* Stillness is relative, not tied to an ideal 1 g magnitude: real QMA6100P
  * offsets vary by board and mounting orientation. */
 constexpr uint32_t SETTLE_REFERENCE_MIN_MG = 200;
@@ -74,22 +62,6 @@ enum detector_state {
 	DETECTOR_COOLDOWN,
 };
 
-#if HAS_SC7A20
-static const struct device *const i2c = DEVICE_DT_GET(DT_BUS(SC7A20_NODE));
-#else
-static const struct device *const i2c = DEVICE_DT_GET(DT_NODELABEL(i2c0));
-#endif
-#if HAS_ACCEL_POWER
-static const struct device *const accel_power = DEVICE_DT_GET(DT_ALIAS(accel_power));
-#endif
-#if defined(CONFIG_BOARD_T1000_E)
-static const struct device *const t1000_sensor_power =
-	DEVICE_DT_GET(DT_NODELABEL(sensor_power));
-static const struct device *const t1000_sensor_enable =
-	DEVICE_DT_GET(DT_NODELABEL(t1000_sensor_enable));
-#endif
-
-static struct k_work_delayable sample_work;
 static fall_detector_callback_t detected_callback;
 static fall_detector_callback_t prealert_callback;
 static enum detector_state state;
@@ -108,19 +80,10 @@ static int32_t pre_fall_z;
 static int32_t settle_x;
 static int32_t settle_y;
 static int32_t settle_z;
-static uint8_t consecutive_read_errors;
 static uint8_t sensitivity = 3;
 static bool available;
 static bool enabled = true;
-static bool sample_work_initialized;
-#if HAS_ACCEL_POWER
-static bool accel_power_enabled;
-#endif
-#if defined(CONFIG_BOARD_T1000_E)
-static bool sensor_power_held;
-static bool sensor_enable_held;
-#endif
-
+static bool begun;
 static const fall_profile &active_profile(void)
 {
 #if defined(CONFIG_BOARD_T1000_E)
@@ -190,184 +153,6 @@ static void update_idle_reference(int32_t x, int32_t y, int32_t z, uint32_t magn
 #endif
 }
 
-static int accel_power_on(void)
-{
-#if HAS_ACCEL_POWER
-	if (accel_power_enabled) {
-		return 0;
-	}
-	if (!device_is_ready(accel_power)) {
-		return -ENODEV;
-	}
-	int rc = regulator_enable(accel_power);
-	if (rc == 0) {
-		accel_power_enabled = true;
-	}
-	return rc;
-#else
-	return 0;
-#endif
-}
-
-static void accel_power_off(void)
-{
-#if defined(CONFIG_BOARD_T1000_E)
-	if (sensor_enable_held) {
-		(void)regulator_disable(t1000_sensor_enable);
-		sensor_enable_held = false;
-	}
-#endif
-#if HAS_ACCEL_POWER
-	if (accel_power_enabled) {
-		(void)regulator_disable(accel_power);
-		accel_power_enabled = false;
-	}
-#elif HAS_SC7A20
-	/* No power switch: CTRL_REG1 = 0 is the part's power-down mode. */
-	(void)i2c_reg_write_byte(i2c, I2C_ADDR_SC7A20, 0x20, 0x00);
-#endif
-#if defined(CONFIG_BOARD_T1000_E)
-	if (sensor_power_held) {
-		(void)regulator_disable(t1000_sensor_power);
-		sensor_power_held = false;
-	}
-#endif
-}
-
-#if HAS_SC7A20
-static int accel_init(void)
-{
-	uint8_t whoami = 0;
-	int rc;
-
-	rc = accel_power_on();
-	if (rc != 0) {
-		return rc;
-	}
-	k_sleep(K_MSEC(10));
-	rc = i2c_reg_read_byte(i2c, I2C_ADDR_SC7A20, 0x0F, &whoami);
-	if (rc != 0 || whoami != 0x11) {
-		LOG_WRN("SC7A20H not found (rc=%d id=0x%02x)", rc, whoami);
-		return -ENODEV;
-	}
-	/* 100 Hz, XYZ enabled; BDU + high resolution + +/-8 g. */
-	rc = i2c_reg_write_byte(i2c, I2C_ADDR_SC7A20, 0x20, 0x57);
-	if (rc == 0) {
-		rc = i2c_reg_write_byte(i2c, I2C_ADDR_SC7A20, 0x23, 0xA8);
-	}
-	return rc;
-}
-
-static int accel_read_mg(int32_t *x, int32_t *y, int32_t *z)
-{
-	uint8_t data[6];
-	int rc = i2c_burst_read(i2c, I2C_ADDR_SC7A20, 0x28 | BIT(7), data, sizeof(data));
-	if (rc != 0) {
-		return rc;
-	}
-	/* 12-bit left-aligned, high resolution, +/-8 g = 4 mg/LSB. */
-	*x = ((int16_t)((uint16_t)data[1] << 8 | data[0]) >> 4) * 4;
-	*y = ((int16_t)((uint16_t)data[3] << 8 | data[2]) >> 4) * 4;
-	*z = ((int16_t)((uint16_t)data[5] << 8 | data[4]) >> 4) * 4;
-	return 0;
-}
-#else
-static int qma6100_update_reg(uint8_t reg, uint8_t mask, uint8_t value)
-{
-	uint8_t current;
-	int rc = i2c_reg_read_byte(i2c, I2C_ADDR_QMA6100, reg, &current);
-
-	if (rc != 0) {
-		return rc;
-	}
-	return i2c_reg_write_byte(i2c, I2C_ADDR_QMA6100, reg,
-		(current & ~mask) | (value & mask));
-}
-
-static int accel_init(void)
-{
-	uint8_t whoami = 0;
-	int rc;
-
-	/* T1000-E powers its I2C rail from P1.6 and the QMA6100P itself from
-	 * P1.7.  This order and 20ms settling time match the board reference
-	 * firmware. P0.4 is kept high too: it is part of the shared sensor rail. */
-	if (!device_is_ready(t1000_sensor_power) ||
-	    !device_is_ready(t1000_sensor_enable)) {
-		return -ENODEV;
-	}
-	if (!sensor_power_held) {
-		rc = regulator_enable(t1000_sensor_power);
-		if (rc != 0) {
-			return rc;
-		}
-		sensor_power_held = true;
-	}
-	rc = accel_power_on();
-	if (rc != 0) {
-		return rc;
-	}
-	if (!sensor_enable_held) {
-		rc = regulator_enable(t1000_sensor_enable);
-		if (rc != 0) {
-			return rc;
-		}
-		sensor_enable_held = true;
-	}
-	k_sleep(K_MSEC(20));
-	/* The T1000-E QMA6100P can leave SDA low while its rail comes up.  The
-	 * nRF TWIM recovery generates the same SCL recovery clocks used by the
-	 * reference firmware before probing the sensor. */
-	rc = i2c_recover_bus(i2c);
-	if (rc != 0) {
-		LOG_WRN("QMA6100P I2C recovery failed: %d", rc);
-	}
-	rc = i2c_reg_read_byte(i2c, I2C_ADDR_QMA6100, 0x00, &whoami);
-
-	if (rc != 0 || whoami != 0x90) {
-		LOG_WRN("QMA6100P not found (rc=%d id=0x%02x)", rc, whoami);
-		return -ENODEV;
-	}
-
-	/* Preserve the board's known-good clock and filter setup.  Explicitly
-	 * replacing PM/ODR changed the measured fall waveform on real hardware. */
-	rc = i2c_reg_write_byte(i2c, I2C_ADDR_QMA6100, 0x36, 0xB6);
-	if (rc == 0) {
-		k_sleep(K_MSEC(5));
-		rc = i2c_reg_write_byte(i2c, I2C_ADDR_QMA6100, 0x36, 0x00);
-	}
-	if (rc == 0) {
-		k_sleep(K_MSEC(20));
-		rc = qma6100_update_reg(0x0F, 0x0F, 0x04); /* +/-8g */
-	}
-	if (rc == 0) {
-		rc = qma6100_update_reg(0x11, BIT(7), BIT(7)); /* active */
-	}
-	return rc;
-}
-
-static int accel_read_mg(int32_t *x, int32_t *y, int32_t *z)
-{
-	uint8_t data[6];
-	int rc = i2c_burst_read(i2c, I2C_ADDR_QMA6100, 0x01, data, sizeof(data));
-	if (rc != 0) {
-		return rc;
-	}
-	/* QMA6100P samples are signed 14-bit, left aligned by two bits.
-	 * In +/-8 g mode one g is 1024 LSB. */
-	int16_t raw_x = (int16_t)(((uint16_t)data[1] << 8 | data[0]) >> 2);
-	int16_t raw_y = (int16_t)(((uint16_t)data[3] << 8 | data[2]) >> 2);
-	int16_t raw_z = (int16_t)(((uint16_t)data[5] << 8 | data[4]) >> 2);
-	if (raw_x & BIT(13)) raw_x |= (int16_t)~0x3FFF;
-	if (raw_y & BIT(13)) raw_y |= (int16_t)~0x3FFF;
-	if (raw_z & BIT(13)) raw_z |= (int16_t)~0x3FFF;
-	*x = (int32_t)raw_x * 1000 / 1024;
-	*y = (int32_t)raw_y * 1000 / 1024;
-	*z = (int32_t)raw_z * 1000 / 1024;
-	return 0;
-}
-#endif
-
 static void detector_reset(void)
 {
 	state = DETECTOR_IDLE;
@@ -380,18 +165,21 @@ static void detector_reset(void)
 	settle_z = 0;
 }
 
-static void detector_sample(struct k_work *work)
+static void detector_sample(const struct accel_sample *sample)
 {
-	ARG_UNUSED(work);
-	int32_t x, y, z;
-	uint32_t now = k_uptime_get_32();
 	const fall_profile &profile = active_profile();
 	if (!enabled) {
 		return;
 	}
+	if (sample == nullptr) {
+		/* The chip was re-initialised. */
+		detector_reset();
+		return;
+	}
 
-	if (accel_read_mg(&x, &y, &z) == 0) {
-		consecutive_read_errors = 0;
+	int32_t x = sample->x, y = sample->y, z = sample->z;
+	uint32_t now = sample->t_ms;
+	{
 		uint32_t magnitude = magnitude_mg(x, y, z);
 		switch (state) {
 		case DETECTOR_IDLE: {
@@ -508,20 +296,7 @@ static void detector_sample(struct k_work *work)
 			}
 			break;
 		}
-	} else if (++consecutive_read_errors >= 5) {
-		/* P1.6 is shared with the ADC front-end.  A transient power or bus
-		 * failure must not leave fall detection silently dead. */
-		LOG_WRN("accelerometer read failed; reinitializing");
-		consecutive_read_errors = 0;
-		detector_reset();
-		if (accel_init() != 0) {
-			available = false;
-		} else {
-			available = true;
-		}
 	}
-
-	k_work_schedule(&sample_work, K_MSEC(SAMPLE_PERIOD_MS));
 }
 
 } // namespace
@@ -529,26 +304,19 @@ static void detector_sample(struct k_work *work)
 extern "C" void fall_detector_begin(fall_detector_callback_t callback)
 {
 	detected_callback = callback;
-	consecutive_read_errors = 0;
-	k_work_init_delayable(&sample_work, detector_sample);
-	sample_work_initialized = true;
+	begun = true;
 	if (!enabled) {
 		available = false;
 		LOG_INF("fall detector disabled");
 		return;
 	}
-	if (!device_is_ready(i2c)) {
-		LOG_WRN("fall detector disabled: I2C unavailable");
-		return;
-	}
-	if (accel_init() != 0) {
+	detector_reset();
+	if (accel_stream_start(ACCEL_USER_FALL, detector_sample) != 0) {
+		available = false;
 		LOG_WRN("fall detector disabled: accelerometer unavailable");
-		accel_power_off();
 		return;
 	}
 	available = true;
-	detector_reset();
-	k_work_schedule(&sample_work, K_MSEC(SAMPLE_PERIOD_MS));
 	LOG_INF("fall detector enabled");
 }
 
@@ -559,31 +327,23 @@ extern "C" void fall_detector_set_prealert_callback(fall_detector_callback_t cal
 
 extern "C" bool fall_detector_is_available(void)
 {
-	return available;
+	return available && accel_stream_available();
 }
 
 extern "C" bool fall_detector_set_enabled(bool value)
 {
 	enabled = value;
 	detector_reset();
-	consecutive_read_errors = 0;
-	if (!sample_work_initialized) {
+	if (!begun) {
 		return true;
 	}
 	if (!value) {
-		(void)k_work_cancel_delayable(&sample_work);
-		accel_power_off();
+		accel_stream_stop(ACCEL_USER_FALL);
 		available = false;
 		return true;
 	}
-	if (accel_init() != 0) {
-		available = false;
-		accel_power_off();
-		return false;
-	}
-	available = true;
-	k_work_schedule(&sample_work, K_MSEC(SAMPLE_PERIOD_MS));
-	return true;
+	available = accel_stream_start(ACCEL_USER_FALL, detector_sample) == 0;
+	return available;
 }
 
 extern "C" bool fall_detector_is_enabled(void)
@@ -619,5 +379,4 @@ extern "C" void fall_detector_reset(void)
 		state = DETECTOR_COOLDOWN;
 		state_started_ms = cooldown_at;
 	}
-	consecutive_read_errors = 0;
 }

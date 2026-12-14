@@ -161,6 +161,7 @@ WEAK void ui_set_bridge_metrics(uint8_t priority, uint32_t forwarded, uint32_t s
 
 /* Not a no-op: a headless build still has the LoRa TX LED, and the gate that
  * governs it lives outside the UI layer precisely so this case works. */
+WEAK void ui_set_motion_wake(bool wrist, bool tap) { ARG_UNUSED(wrist); ARG_UNUSED(tap); }
 WEAK void ui_set_leds_disabled(bool disabled)
 {
 	zephcore_leds_set_disabled(disabled);

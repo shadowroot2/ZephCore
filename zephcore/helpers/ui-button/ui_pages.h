@@ -16,6 +16,7 @@
 
 #include <helpers/ui/ui_task.h>
 #include <helpers/led_gate.h>
+#include <helpers/ui/display.h>
 
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 /* The conversation list, its feed and the emoji map are display-only: a
@@ -72,38 +73,60 @@ enum ui_page {
 /* The CLOCK page (UI_WATCH, ui_task.h): sections, each a list of settings,
  * entered and left as the feed's list is (ENTER down, the light key up; the
  * encoder walks the rows). */
+/* The fall detector's accelerometer: the test CMake and the CLI use. */
+#define UI_HAS_FALL (DT_NODE_EXISTS(DT_ALIAS(accel_power)) || \
+	DT_HAS_COMPAT_STATUS_OKAY(silan_sc7a20))
 enum ui_clk_section {
-	UI_CLK_SEC_WATCHFACE,
+	UI_CLK_SEC_SCREEN,	/* the face delay, display.rotate, input.rotate */
+	UI_CLK_SEC_WATCHFACE,	/* "Часы": zone and formats */
 	UI_CLK_SEC_BACKLIGHT,
-	UI_CLK_SEC_FORMAT,
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
 	UI_CLK_SEC_ALERTS,	/* the BUZZER page, moved here */
 #endif
 	UI_CLK_SECTIONS
 };
 enum ui_clk_face_item {
-	UI_CLK_FACE_TIMEOUT,	/* the clock face delay (stepClockFaceTimeout) */
+	UI_CLK_FACE_TZ,		/* tz.offset, whole hours */
+	UI_CLK_TIME_FORMAT,	/* the clock face: 24h, 12h */
+	UI_CLK_DATE_FORMAT,	/* the clock face: dd.mm.YYYY, YYYY-mm-dd */
 	UI_CLK_FACE_ITEMS
 };
 enum ui_clk_bl_item {
 	UI_CLK_BRIGHTNESS,	/* off -> 10 ... 100 % -> off (stepBacklightLevel) */
 	UI_CLK_TIMEOUT,		/* the lit window (stepBacklightWindow) */
+	UI_CLK_NIGHT_FROM,	/* bl.end_time: the night begins */
+	UI_CLK_NIGHT_TO,	/* bl.start_time: the night ends */
+#if UI_WRIST_WAKE
+	UI_CLK_WRIST,		/* bl.wrist: light on a wrist raise */
+#endif
+#if UI_TAP_WAKE
+	UI_CLK_TAP,		/* bl.tap: light on a double tap */
+#endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 	UI_CLK_CHARGE,		/* the charge light: fade, on, off */
-#endif
-#if ZEPHCORE_HAS_LEDS
-	UI_CLK_FLASH,		/* the transmit flash (leds on|off), the LEDS page */
 #endif
 	UI_CLK_BL_ITEMS
 };
 enum ui_clk_alert_item {
 	UI_CLK_ALERT_MODE,	/* Buzzer: on <-> off */
+#if ZEPHCORE_HAS_LEDS
+	UI_CLK_ALERT_FLASH,	/* the activity flash (leds.radio), the LEDS page */
+#endif
+#if UI_HAS_FALL
+	UI_CLK_ALERT_FALL,	/* fall on|off */
+	UI_CLK_ALERT_FALL_SENS,	/* fall.sens 1..5 */
+#endif
 	UI_CLK_ALERT_ITEMS
 };
-enum ui_clk_format_item {
-	UI_CLK_TIME_FORMAT,	/* the clock face: 24h, 12h */
-	UI_CLK_DATE_FORMAT,	/* the clock face: dd.mm.YYYY, YYYY-mm-dd */
-	UI_CLK_FORMAT_ITEMS
+enum ui_clk_screen_item {
+	UI_CLK_SCREEN_TIMEOUT,	/* the clock face delay (stepClockFaceTimeout) */
+#if MC_DISPLAY_ROTATE_SUPPORTED
+	UI_CLK_SCREEN_ROTATE,	/* display.rotate */
+#endif
+#if UI_HAS_WHEEL
+	UI_CLK_SCREEN_INPUT,	/* input.rotate: the encoder's direction */
+#endif
+	UI_CLK_SCREEN_ITEMS
 };
 
 /* ========== Page State (set by main app) ========== */
@@ -239,6 +262,8 @@ struct ui_state {
 	bool     clock_12h;
 	uint16_t clock_face_timeout_s;	/* "clock.timeout", for the CLOCK page */
 	bool     date_iso;		/* the face's date as YYYY-MM-DD */
+	bool     wrist_wake;		/* bl.wrist is running */
+	bool     tap_wake;		/* bl.tap is running */
 	/* The CLOCK page: 0 the page, 1 its sections, 2 the settings of
 	 * section clk_sec; clk_sel the highlighted row on that level. */
 	uint8_t  clk_level;

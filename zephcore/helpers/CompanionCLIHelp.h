@@ -13,6 +13,10 @@
 #ifndef UI_WATCH
 #define UI_WATCH 0
 #endif
+#ifndef UI_WRIST_WAKE
+#define UI_WRIST_WAKE 0
+#define UI_TAP_WAKE 0
+#endif
 /* Host tests build no devicetree: no backlight window to name. */
 #ifndef MC_DISPLAY_HAS_BACKLIGHT
 #define MC_DISPLAY_HAS_BACKLIGHT 0
@@ -340,7 +344,15 @@ static inline const char *companion_app_cli_help(const char *line)
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		       "get/set bl.charge [fade|on|off]\n"
 #endif
-		       "get/set bl.end_time\nget/set bl.start_time\nget/set bl.timeout";
+		       "get/set bl.end_time\nget/set bl.start_time\n"
+#if UI_TAP_WAKE
+		       "get/set bl.tap\n"
+#endif
+		       "get/set bl.timeout"
+#if UI_WRIST_WAKE
+		       "\nget/set bl.wrist"
+#endif
+		       ;
 	}
 #endif
 #if UI_WATCH

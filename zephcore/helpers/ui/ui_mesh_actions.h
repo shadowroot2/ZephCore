@@ -108,6 +108,21 @@ void mesh_clock_format_toggle(void);
 void mesh_date_format_toggle(void);
 /* The clock face delay's next step (stepClockFaceTimeout), saved. */
 void mesh_clock_face_timeout_step(void);
+/* A watch SETTINGS row: the setting's next value, applied and saved on the
+ * mesh thread through the CLI command that sets it. */
+enum mesh_setting {
+	MESH_SETTING_TZ,		/* tz.offset: the next whole hour, -12..+14 */
+	MESH_SETTING_NIGHT_FROM,	/* bl.end_time + 30 min */
+	MESH_SETTING_NIGHT_TO,		/* bl.start_time + 30 min */
+	MESH_SETTING_FALL,		/* fall on <-> off */
+	MESH_SETTING_FALL_SENS,		/* fall.sens 1..5 */
+	MESH_SETTING_FLASH,		/* leds.radio: off -> tx -> rx -> all -> off */
+	MESH_SETTING_ROTATE,		/* display.rotate on <-> off */
+	MESH_SETTING_INPUT,		/* input.rotate on <-> off */
+	MESH_SETTING_WRIST,		/* bl.wrist on <-> off */
+	MESH_SETTING_TAP,		/* bl.tap on <-> off */
+};
+void mesh_setting_step(enum mesh_setting setting);
 /* Mounting orientation. Both are applied live by the caller (panel remap /
  * axis swap are immediate and cheap); these only persist the choice. */
 void mesh_save_display_rotate(bool rotated);

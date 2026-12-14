@@ -260,27 +260,6 @@ void mc_display_backlight_blink(uint8_t times)
 	k_work_reschedule(&backlight_blink_work, K_MSEC(150));
 }
 
-/* Radio activity on the frontlight of a board without an LED (the board's
- * lora-tx-pwm-led alias names disp_backlight_pwm): lit for the transmit,
- * leaving it alone while the backlight or the charge light owns it, and dark
- * outside the day/night window. */
-void ui_radio_flash(bool on)
-{
-#if MC_DISPLAY_HAS_BACKLIGHT_PWM
-	if (!disp_initialized || backlight_on || !pwm_is_ready_dt(&backlight_pwm)) {
-		return;
-	}
-#if CHARGE_BREATH
-	if (breath_requested) {
-		return;
-	}
-#endif
-	backlight_pwm_write(on && backlight_allowed);
-#else
-	ARG_UNUSED(on);
-#endif
-}
-
 #if CHARGE_BREATH
 /* Charge light: while requested and the display is off, the PWM backlight
  * breathes, stays lit or stays dark — breath_mode, set by
@@ -359,6 +338,28 @@ static void breath_stop(void)
 static inline void breath_kick(void) { }
 static inline void breath_stop(void) { }
 #endif
+
+/* Radio activity on the frontlight of a board without an LED (the board's
+ * lora-tx-pwm-led alias names disp_backlight_pwm): lit for the transmit
+ * whatever the backlight setting or its day/night window, since it answers
+ * to `leds` alone; it only stays out of the way while the backlight or a
+ * lit charge light holds the PWM. */
+void ui_radio_flash(bool on)
+{
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	if (!disp_initialized || backlight_on || !pwm_is_ready_dt(&backlight_pwm)) {
+		return;
+	}
+#if CHARGE_BREATH
+	if (breath_may_run() && breath_mode != MC_CHARGE_LIGHT_OFF) {
+		return;
+	}
+#endif
+	backlight_pwm_write(on);
+#else
+	ARG_UNUSED(on);
+#endif
+}
 
 void mc_display_backlight_breathe(bool on)
 {
@@ -1007,6 +1008,12 @@ static void backlight_window_apply(void)
 	breath_kick();
 }
 
+void mc_display_get_backlight_window(uint16_t *start_min, uint16_t *end_min)
+{
+	*start_min = backlight_window_start;
+	*end_min = backlight_window_end;
+}
+
 void mc_display_set_backlight_window(uint16_t start_min, uint16_t end_min)
 {
 	backlight_window_start = start_min;
@@ -1045,9 +1052,11 @@ int mc_display_set_rotated(bool rotated)
 	/* Panel-level remap: the driver rewrites SEGMENT_MAP + COM_OUTPUT_SCAN
 	 * and the existing framebuffer contents come back out mirrored on both
 	 * axes.  Nothing to redraw, and no cost on subsequent frames. */
+	/* Relative to the panel's mounting (the devicetree rotation, in 90-degree
+	 * steps: enum display_orientation). */
+	const int base = DT_PROP_OR(MC_DISPLAY_NODE, rotation, 0) / 90;
 	int ret = display_set_orientation(disp_dev,
-					  rotated ? DISPLAY_ORIENTATION_ROTATED_180
-						  : DISPLAY_ORIENTATION_NORMAL);
+					  (enum display_orientation)((base + (rotated ? 2 : 0)) % 4));
 
 	if (ret) {
 		LOG_WRN("display rotate %s failed: %d",
@@ -1056,6 +1065,13 @@ int mc_display_set_rotated(bool rotated)
 	}
 
 	disp_rotated = rotated;
+	if (is_epd) {
+		/* The panel's old-frame RAM is in the previous order: send the
+		 * next frame whatever its hash, through a full refresh. */
+		epd_last_frame_hash = UINT_MAX;
+		epd_partial_count = CONFIG_ZEPHCORE_DISPLAY_EPD_FULL_REFRESH_INTERVAL > 0 ?
+			CONFIG_ZEPHCORE_DISPLAY_EPD_FULL_REFRESH_INTERVAL - 1 : 0;
+	}
 	LOG_INF("display rotated %s", rotated ? "180" : "normal");
 	return 0;
 #endif

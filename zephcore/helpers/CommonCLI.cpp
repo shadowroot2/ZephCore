@@ -1389,6 +1389,14 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 	} else if (memcmp(config, "clock.timeout", 13) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %u s", (unsigned)_prefs->clock_timeout_s);
 #endif
+#if UI_WRIST_WAKE
+	} else if (memcmp(config, "bl.wrist", 8) == 0) {
+		strcpy(reply, _prefs->bl_wrist ? "> on" : "> off");
+#endif
+#if UI_TAP_WAKE
+	} else if (memcmp(config, "bl.tap", 6) == 0) {
+		strcpy(reply, _prefs->bl_tap ? "> on" : "> off");
+#endif
 	} else if (memcmp(config, "display.rotate", 14) == 0) {
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_ROTATE_SUPPORTED
 		// Report the live panel state, not the stored byte: they only
@@ -2104,6 +2112,34 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			ui_set_clock_12h(_prefs->clock_12h != 0);
 			snprintf(reply, CLI_REPLY_SIZE, "OK - clock.format=%s", val);
 		}
+#if UI_WRIST_WAKE
+	} else if (memcmp(config, "bl.wrist ", 9) == 0) {
+		/* Light the display on a wrist raise. */
+		int on = cliOnOff(&config[9], cliDefaults()->bl_wrist);
+
+		if (on < 0) {
+			strcpy(reply, "Error: bl.wrist on|off");
+		} else {
+			_prefs->bl_wrist = (uint8_t)on;
+			savePrefs();
+			ui_set_motion_wake(_prefs->bl_wrist != 0, _prefs->bl_tap != 0);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.wrist=%s", on ? "on" : "off");
+		}
+#endif
+#if UI_TAP_WAKE
+	} else if (memcmp(config, "bl.tap ", 7) == 0) {
+		/* Light the display on a double tap. */
+		int on = cliOnOff(&config[7], cliDefaults()->bl_tap);
+
+		if (on < 0) {
+			strcpy(reply, "Error: bl.tap on|off");
+		} else {
+			_prefs->bl_tap = (uint8_t)on;
+			savePrefs();
+			ui_set_motion_wake(_prefs->bl_wrist != 0, _prefs->bl_tap != 0);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.tap=%s", on ? "on" : "off");
+		}
+#endif
 	} else if (memcmp(config, "date.format ", 12) == 0) {
 		/* The clock face's date: dd.mm.yyyy or yyyy-mm-dd. */
 		const char *val = &config[12];
@@ -2134,8 +2170,8 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 #endif
 	} else if (memcmp(config, "display.rotate ", 15) == 0) {
 		// Rotate the panel 180 degrees for cases that mount it upside down.
-		// Applied immediately -- the SSD1306/SH1106 remap is two bytes on
-		// the wire and the next frame comes out flipped, no redraw needed.
+		// Applied immediately: an OLED remaps in two bytes, an e-paper
+		// redraws on its next frame (mc_display_set_rotated()).
 		int val = cliOnOff(&config[15], cliDefaults()->display_rotate);
 		if (val != 0 && val != 1) {
 			strcpy(reply, "Error: must be 0, 1, on, or off");

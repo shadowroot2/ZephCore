@@ -258,6 +258,11 @@ struct NodePrefs {
 	/* The clock face's date as YYYY-MM-DD, else DD.MM.YYYY ("date.format"). */
 	uint8_t date_iso;
 
+	/* A watch lights its display on a wrist raise ("bl.wrist") and on a
+	 * double tap ("bl.tap"). */
+	uint8_t bl_wrist;
+	uint8_t bl_tap;
+
 	/* Hours from UTC, -12..+14 in quarter hours (float, as upstream), applied
 	 * only when formatting a clock for the local display. It must never reach
 	 * RTCClock or any timestamp that leaves this node. See tz_offset.h. */
@@ -750,6 +755,8 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	if (p->charge_light > CHARGE_LIGHT_MAX) p->charge_light = CHARGE_LIGHT_FADE;
 	p->clock_12h           = saneBool<uint8_t>(p->clock_12h, 0);
 	p->date_iso            = saneBool<uint8_t>(p->date_iso, 0);
+	p->bl_wrist            = saneBool<uint8_t>(p->bl_wrist, 0);
+	p->bl_tap              = saneBool<uint8_t>(p->bl_tap, 0);
 	/* Defaults that are on, not off. */
 	p->rx_boost            = saneBool<uint8_t>(p->rx_boost, 1);
 	p->fem_rxgain          = saneBool<uint8_t>(p->fem_rxgain, 1);
@@ -921,6 +928,8 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->charge_light = CHARGE_LIGHT_FADE; // breathe while charging
 	prefs->clock_12h = 0;             // 24-hour clock face
 	prefs->date_iso = 0;              // DD.MM.YYYY on the clock face
+	prefs->bl_wrist = 0;              // no wrist raise
+	prefs->bl_tap = 0;                // no double tap
 	prefs->v_contact_enabled = 1;     // Default ON — v-contact loopback admin chat (companion)
 	prefs->v_battery_alert_mv = 0xFFFF; // Sentinel: derive from board auto-shutdown threshold
 	prefs->wifi_enabled = 1;          // as upstream: WiFi still stays off until an SSID is set

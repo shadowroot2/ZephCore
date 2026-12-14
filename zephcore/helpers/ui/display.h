@@ -144,6 +144,14 @@ bool mc_display_has_backlight(void);
 	(DT_PROP_OR(MC_DISPLAY_NODE, page_offset, 1) == 0 &&        \
 	 DT_PROP_OR(MC_DISPLAY_NODE, height, 0) ==                  \
 		 DT_PROP_OR(MC_DISPLAY_NODE, multiplex_ratio, 0) + 1)
+/* SSD16xx e-paper: the driver's data-entry mode, 180 degrees from the
+ * devicetree rotation; the framebuffer layout is the same both ways. */
+#elif DT_NODE_HAS_COMPAT(MC_DISPLAY_NODE, solomon_ssd1608) || \
+	DT_NODE_HAS_COMPAT(MC_DISPLAY_NODE, solomon_ssd1673) || \
+	DT_NODE_HAS_COMPAT(MC_DISPLAY_NODE, solomon_ssd1675a) || \
+	DT_NODE_HAS_COMPAT(MC_DISPLAY_NODE, solomon_ssd1680) || \
+	DT_NODE_HAS_COMPAT(MC_DISPLAY_NODE, solomon_ssd1681)
+#define MC_DISPLAY_ROTATE_SUPPORTED 1
 #else
 #define MC_DISPLAY_ROTATE_SUPPORTED 0
 #endif
@@ -204,6 +212,8 @@ int mc_display_set_rotated(bool rotated);
  * @return true if the panel is currently rotated 180 degrees.
  */
 bool mc_display_is_rotated(void);
+/* The backlight's day window, local minutes (start == end: no window). */
+void mc_display_get_backlight_window(uint16_t *start_min, uint16_t *end_min);
 
 /**
  * @return true when a raw RGB565-capable color panel is available for

@@ -21,6 +21,10 @@
 #include <helpers/backlight_steps.h>
 #include <helpers/buzzer_gate.h>
 #include <helpers/led_gate.h>
+#include <helpers/tz_offset.h>
+#if UI_HAS_FALL
+#include <FallDetector.h>
+#endif
 #include <helpers/ui/ui_timezone.h> /* ZEPHCORE: minute-resolution timezone */
 #include <helpers/TrackingMessage.h>
 
@@ -237,7 +241,7 @@ static const enum ui_page active_pages[] = {
 	UI_PAGE_BACKLIGHT,
 #endif
 #if ZEPHCORE_HAS_LEDS && !UI_WATCH
-	UI_PAGE_LEDS,		/* a watch has it as CLOCK -> Backlight */
+	UI_PAGE_LEDS,		/* a watch has it as CLOCK -> Alerts */
 #endif
 	UI_PAGE_ADVERT,
 	UI_PAGE_RECENT,
@@ -719,7 +723,7 @@ static const char *tiny_page_title(enum ui_page p)
 	case UI_PAGE_SHUTDOWN:  return "ВЫКЛЮЧЕНИЕ";
 	case UI_PAGE_STATUS:    return "СТАТУС";
 #if UI_WATCH
-	case UI_PAGE_CLOCK:     return "ЧАСЫ";
+	case UI_PAGE_CLOCK:     return "НАСТРОЙКИ";
 #endif
 	default:                return "";
 	}
@@ -2167,16 +2171,81 @@ static const char *clock_bl_value(int item, char *buf, size_t len)
 	case UI_CLK_TIMEOUT:
 		snprintf(buf, len, "%uс", (unsigned)(mc_display_get_auto_off_window_ms() / 1000U));
 		return buf;
+	case UI_CLK_NIGHT_FROM:
+	case UI_CLK_NIGHT_TO: {
+		uint16_t start, end;
+
+		mc_display_get_backlight_window(&start, &end);
+		if (start == end) {
+			return "ВЫКЛ";
+		}
+		/* The window is the lit day; the night runs from its end to its start. */
+		uint16_t m = item == UI_CLK_NIGHT_FROM ? end : start;
+
+		snprintf(buf, len, "%u:%02u", m / 60U, m % 60U);
+		return buf;
+	}
+#if UI_WRIST_WAKE
+	case UI_CLK_WRIST:
+		return state.wrist_wake ? "ВКЛ" : "ВЫКЛ";
+#endif
+#if UI_TAP_WAKE
+	case UI_CLK_TAP:
+		return state.tap_wake ? "ВКЛ" : "ВЫКЛ";
+#endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 	case UI_CLK_CHARGE:
 		return charge[MIN(mc_display_get_charge_light(), ARRAY_SIZE(charge) - 1)];
 #endif
-#if ZEPHCORE_HAS_LEDS
-	case UI_CLK_FLASH:
-		return state.leds_disabled ? "ВЫКЛ" : "ВКЛ";
-#endif
+
 	default:
 		ARG_UNUSED(charge);
+		return "";
+	}
+}
+
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+static const char *clock_alert_value(int item, char *buf, size_t len)
+{
+	switch (item) {
+#if ZEPHCORE_HAS_LEDS
+	case UI_CLK_ALERT_FLASH: {
+		static const char *const radio[] = { "TX", "RX", "ВКЛ" };
+		uint8_t m = zephcore_leds_radio_mode();
+
+		return state.leds_disabled || m >= ARRAY_SIZE(radio) ? "ВЫКЛ" : radio[m];
+	}
+#endif
+#if UI_HAS_FALL
+	case UI_CLK_ALERT_FALL:
+		return fall_detector_is_enabled() ? "ВКЛ" : "ВЫКЛ";
+	case UI_CLK_ALERT_FALL_SENS:
+		snprintf(buf, len, "%u", fall_detector_get_sensitivity());
+		return buf;
+#endif
+	default:
+		ARG_UNUSED(buf);
+		ARG_UNUSED(len);
+		return zephcore_buzzer_mode_audible(state.buzzer_mode) ? "ВКЛ" : "ВЫКЛ";
+	}
+}
+#endif
+
+static const char *clock_screen_value(int item, char *buf, size_t len)
+{
+	switch (item) {
+	case UI_CLK_SCREEN_TIMEOUT:
+		snprintf(buf, len, "%uс", state.clock_face_timeout_s);
+		return buf;
+#if MC_DISPLAY_ROTATE_SUPPORTED
+	case UI_CLK_SCREEN_ROTATE:
+		return mc_display_is_rotated() ? "180°" : "0°";
+#endif
+#if UI_HAS_WHEEL
+	case UI_CLK_SCREEN_INPUT:
+		return zephcore_input_is_flipped() ? "Обратно" : "Прямо";
+#endif
+	default:
 		return "";
 	}
 }
@@ -2184,59 +2253,85 @@ static const char *clock_bl_value(int item, char *buf, size_t len)
 static void render_clock_settings(void)
 {
 	static const char *const sections[UI_CLK_SECTIONS] = {
-		"Заставка", "Подсветка", "Формат",
+		"Экран", "Часы", "Подсветка",
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
 		"Оповещения",
 #endif
 	};
-	static const char *const face_items[UI_CLK_FACE_ITEMS] = { "Таймаут" };
+	static const char *const face_items[UI_CLK_FACE_ITEMS] = {
+		"Пояс", "Время", "Дата"
+	};
 	static const char *const bl_items[UI_CLK_BL_ITEMS] = {
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		"Яркость",
 #else
 		"Подсветка",
 #endif
-		"Таймаут",
+		"Таймаут", "Ночь с", "Ночь до",
+#if UI_WRIST_WAKE
+		"Подъём запястья",
+#endif
+#if UI_TAP_WAKE
+		"Двойной тап",
+#endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		"Зарядка",
 #endif
+	};
+	static const char *const alert_items[UI_CLK_ALERT_ITEMS] = {
+		"Звук",
 #if ZEPHCORE_HAS_LEDS
 		"Вспышка",
 #endif
+#if UI_HAS_FALL
+		"Падение", "Чувствит.",
+#endif
 	};
-	static const char *const format_items[UI_CLK_FORMAT_ITEMS] = { "Время", "Дата" };
+	static const char *const screen_items[UI_CLK_SCREEN_ITEMS] = {
+		"Таймаут",
+#if MC_DISPLAY_ROTATE_SUPPORTED
+		"Поворот",
+#endif
+#if UI_HAS_WHEEL
+		"Энкодер",
+#endif
+	};
+	bool screen = state.clk_sec == UI_CLK_SEC_SCREEN;
 	char buf[16];
 	int y = CONTENT_Y;
 	bool in_items = state.clk_level == 2;
 	bool face = state.clk_sec == UI_CLK_SEC_WATCHFACE;
-	bool bl = state.clk_sec == UI_CLK_SEC_BACKLIGHT;
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
 	bool alerts = state.clk_sec == UI_CLK_SEC_ALERTS;
 #else
 	bool alerts = false;
 #endif
 	int n = !in_items ? UI_CLK_SECTIONS : face ? UI_CLK_FACE_ITEMS :
-		bl ? UI_CLK_BL_ITEMS : alerts ? UI_CLK_ALERT_ITEMS : UI_CLK_FORMAT_ITEMS;
+		alerts ? UI_CLK_ALERT_ITEMS : screen ? UI_CLK_SCREEN_ITEMS : UI_CLK_BL_ITEMS;
 
 	for (int i = 0; i < n; i++) {
 		if (in_items) {
 			const char *v;
+			const char *label;
 
-			if (face) {
-				snprintf(buf, sizeof(buf), "%uс", state.clock_face_timeout_s);
+			if (face && i == UI_CLK_FACE_TZ) {
+				tz_offset_format_label(state.tz_offset_min, buf, sizeof(buf));
 				v = buf;
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
-			} else if (alerts) {
-				v = zephcore_buzzer_mode_audible(state.buzzer_mode) ? "ВКЛ" : "ВЫКЛ";
-#endif
-			} else if (bl) {
-				v = clock_bl_value(i, buf, sizeof(buf));
-			} else {
+			} else if (face) {
 				v = i == UI_CLK_TIME_FORMAT ? (state.clock_12h ? "12ч" : "24ч") :
 				    (state.date_iso ? "гггг-мм-дд" : "дд.мм.гггг");
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+			} else if (alerts) {
+				v = clock_alert_value(i, buf, sizeof(buf));
+#endif
+			} else if (screen) {
+				v = clock_screen_value(i, buf, sizeof(buf));
+			} else {
+				v = clock_bl_value(i, buf, sizeof(buf));
 			}
-			mc_display_text(0, y, face ? face_items[i] : bl ? bl_items[i] :
-					alerts ? "Звук" : format_items[i], false);
+			label = face ? face_items[i] : alerts ? alert_items[i] :
+				screen ? screen_items[i] : bl_items[i];
+			mc_display_text(0, y, label, false);
 			mc_display_text(DISP_W - text_cols(v) * FONT_W, y, v, false);
 		} else {
 			mc_display_text(0, y, sections[i], false);

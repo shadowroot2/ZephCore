@@ -9,7 +9,7 @@ extern "C" {
 typedef void (*fall_detector_callback_t)(void);
 
 /* Starts the board accelerometer sampler. The callback is executed from the
- * Zephyr system workqueue and must only signal work to the application thread. */
+ * accelerometer stream's workqueue and must only signal work to the application thread. */
 void fall_detector_begin(fall_detector_callback_t callback);
 /* Called after all Fall checks have passed, immediately before alarm dispatch. */
 void fall_detector_set_prealert_callback(fall_detector_callback_t callback);

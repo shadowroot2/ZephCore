@@ -35,10 +35,20 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #else
 #define CLI_BL_CHARGE_HELP ""
 #endif
+#if UI_TAP_WAKE
+#define CLI_BL_TAP_HELP "get/set bl.tap [on|off]\r\n"
+#else
+#define CLI_BL_TAP_HELP ""
+#endif
+#if UI_WRIST_WAKE
+#define CLI_BL_WRIST_HELP "get/set bl.wrist [on|off]\r\n"
+#else
+#define CLI_BL_WRIST_HELP ""
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 #define CLI_BACKLIGHT_HELP CLI_BL_BRIGHTNESS_HELP CLI_BL_CHARGE_HELP \
 	"get/set bl.end_time (H:MM)\r\nget/set bl.start_time (H:MM)\r\n" \
-	"get/set bl.timeout (s)\r\n"
+	CLI_BL_TAP_HELP "get/set bl.timeout (s)\r\n" CLI_BL_WRIST_HELP
 #define CLI_BL_SWITCH_HELP "bl [on|off]\r\n"
 #else
 #define CLI_BACKLIGHT_HELP ""

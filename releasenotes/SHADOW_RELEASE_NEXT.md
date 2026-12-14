@@ -24,9 +24,10 @@ Service Changed is back on, so `start ota` opens the window and nRF Connect Devi
 
 The M8 has no LED, so nothing showed that a message went out. With `leds on` the frontlight now lights for
 each transmit, as the TX LED does on other boards; `leds.radio` picks transmit, receive or both, `leds off`
-turns it off. It stays out of the way of the backlight you switched on and of the charge light, and stays
-dark outside the `bl.start_time`..`bl.end_time` window. The switch is CLOCK → Подсветка → Вспышка
-(ВКЛ/ВЫКЛ), and the `leds` commands appear on the M8 with it.
+turns it off. It answers to `leds` alone: it flashes with the backlight switched off and outside the
+`bl.start_time`..`bl.end_time` window, and only stays out of the way of a backlight that is lit and of a
+lit charge light. The switch is CLOCK → Оповещения → Вспышка
+(ВЫКЛ → TX → RX → ВКЛ), and the `leds` commands appear on the M8 with it.
 
 ## The splash says `OTA` on an image that updates over the air
 
@@ -352,10 +353,39 @@ The STATUS page reads `РЕПИТЕР` on a repeater and now `СЕРВЕР` on a
 The page name a 64x32 panel flashes on a page change is in Russian (СООБЩЕНИЯ, ЧАТЫ, ТРЕКИНГ, НАВИГАЦИЯ,
 ГЕОЗОНА, ЗВУК, ПОДСВЕТКА, РАДИО, ВЫКЛЮЧЕНИЕ ...); SOS, GPS, LEDS, ADVERT, BLUETOOTH, WIFI, OFFGRID and DFU stay.
 
+## E-paper turns 180 degrees
+
+`set display.rotate on` now works on SSD16xx e-paper (ThinkNode M1, M5, M8, T-Echo), which used to answer
+`Error: this panel cannot rotate`. The turn is 180 degrees from the panel's mounting (the devicetree `rotation`,
+270 on the M1, M5 and M8, 180 on the T-Echo); the next frame goes out as a full refresh. On the M8 it is
+НАСТРОЙКИ → Экран → Поворот.
+
+## Accelerometer: one shared stream
+
+The fall detector no longer reads the accelerometer itself. A shared stream owns the chip and hands its samples to
+every user (the fall detector, the M8's wrist raise and double tap). On the SC7A20 (ThinkNode M3, M8) the chip
+runs at 50 Hz into its own FIFO and the node empties it every 240 ms, instead of waking 50 times a second for one
+sample each; while the double tap listens it runs at 400 Hz, emptied every 60 ms. The chip is powered down when no
+user needs it. The T1000-E's QMA6100P is read as before.
+
+## M8: light on a wrist raise or a double tap
+
+НАСТРОЙКИ → Подсветка has Подъём запястья and Двойной тап (`set bl.wrist on|off`, `set bl.tap on|off`, off by default).
+A wrist raise lights the display when its face turns up from vertical and stays there for a moment; a double tap is
+two quick knocks on the case with the face up, found in the raw samples (the chip's own tap detector never fired
+on the M8). Walking, waving and dancing do not count. Both act only on the clock face, keep the accelerometer on
+only while it is up, and light it as a key press would, so the backlight setting and the night window still
+apply. Switching either one in the menu plays the LEDS on/off tune. Only on a watch with an accelerometer (the M8).
+
 ## The M8 CLOCK page in Russian
 
-The CLOCK page reads Заставка, Подсветка, Формат, Оповещения, with Таймаут `10с`, Яркость `50%`, Зарядка
-`Дыхание`/`ВКЛ`/`ВЫКЛ`, Время `24ч`/`12ч`, Дата `дд.мм.гггг`/`гггг-мм-дд` and Звук `ВКЛ`/`ВЫКЛ`; the hints are
+The CLOCK page, titled НАСТРОЙКИ, reads Экран (Таймаут `10с`, Поворот `0°`/`180°`, Энкодер
+`Прямо`/`Обратно`), Часы (Пояс `UTC+3`, Время `24ч`/`12ч`, Дата `дд.мм.гггг`/`гггг-мм-дд`), Подсветка (Яркость `50%`, Таймаут,
+Ночь с / Ночь до `22:00`/`7:00`/`ВЫКЛ`, Подъём запястья, Двойной тап, Зарядка `Дыхание`/`ВКЛ`/`ВЫКЛ`) and Оповещения (Звук `ВКЛ`/`ВЫКЛ`, Вспышка
+`ВЫКЛ`/`TX`/`RX`/`ВКЛ`, Падение, Чувствит. `1`–`5`). Each row runs the CLI command that sets it
+(`tz.offset`, `bl.start_time`/`bl.end_time`, `bl.wrist`, `bl.tap`, `leds`/`leds.radio`, `fall`, `fall.sens`,
+`display.rotate`, `input.rotate`) on the main thread, with the same checks, and saves to `prefs.json`. `input.rotate` now also reverses a
+rotary encoder's turn, on every board that has one. The hints are
 `Нажми для выбора`, `Открыть / E - назад`, `Изменить / E - назад`. The clock face's uptime reads `2д 3ч 15м`.
 
 ## Power off in Russian

@@ -56,6 +56,8 @@ add_executable(zephcore_unit
   unit/env_sensor_tests.cpp
   unit/feed_tests.cpp
   unit/display_charset_tests.cpp
+  unit/wrist_raise_tests.cpp
+  unit/tap_detect_tests.cpp
   support/hash_capture.cpp
   support/identity_utils_boundary.cpp
   ${PRODUCTION}/src/Dispatcher.cpp

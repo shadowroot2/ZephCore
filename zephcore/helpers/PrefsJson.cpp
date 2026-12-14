@@ -87,6 +87,8 @@ protected:
 		def("chg_light", _p->charge_light);
 		def("clock_12h", _p->clock_12h);
 		def("date_iso", _p->date_iso);
+		def("bl_wrist", _p->bl_wrist);
+		def("bl_tap", _p->bl_tap);
 		def("pwr_sav_set", _p->powersaving_set);
 		def("gps_stby", _p->gps_standby_max);
 		/* Low-battery auto-shutdown: every role that protects a cell, not

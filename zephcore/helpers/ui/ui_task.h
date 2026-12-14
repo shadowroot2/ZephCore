@@ -34,6 +34,18 @@ extern "C" {
 #define UI_WATCH 0
 #endif
 
+/* A watch with an accelerometer lights on a wrist raise ("bl.wrist"); one
+ * whose chip detects taps (SC7A20) also on a double tap ("bl.tap"). */
+#if defined(__ZEPHYR__)
+#include <zephyr/devicetree.h>
+#define UI_WRIST_WAKE (UI_WATCH && (DT_NODE_EXISTS(DT_ALIAS(accel_power)) || \
+				    DT_HAS_COMPAT_STATUS_OKAY(silan_sc7a20)))
+#define UI_TAP_WAKE (UI_WATCH && DT_HAS_COMPAT_STATUS_OKAY(silan_sc7a20))
+#else
+#define UI_WRIST_WAKE 0
+#define UI_TAP_WAKE 0
+#endif
+
 /* Update entry: nRF bootloader DFU, or the ESP32 BLE OTA window. Repeaters and
  * room servers with a display get the DFU page on the chips where "start dfu" exists (nRF52, ESP32-S3). */
 #if defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
@@ -299,6 +311,10 @@ void ui_set_buzzer_mode(uint8_t mode);
  * Set LEDs disabled state (for display page).
  */
 void ui_set_leds_disabled(bool disabled);
+
+/* Light the display on a wrist raise / a double tap (UI_WRIST_WAKE,
+ * UI_TAP_WAKE); starts or stops the accelerometer users. */
+void ui_set_motion_wake(bool wrist, bool tap);
 
 void ui_set_bridge_enabled(bool enabled);
 void ui_set_bridge_connected(bool connected);

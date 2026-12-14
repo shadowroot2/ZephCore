@@ -394,7 +394,93 @@ static void feed_back(void)
 
 #if UI_WATCH
 static void action_buzzer_set(uint8_t mode);
-static void action_leds_toggle(void);
+#if UI_WRIST_WAKE
+#include <AccelStream.h>
+#include <helpers/wrist_raise.h>
+
+/* A wrist raise or a double tap lights the clock face, as a key press does
+ * while it is off; on the system workqueue, with the rendering. */
+static void motion_wake_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	if (!ui_initialized || splash_active || mc_display_is_on() ||
+	    !get_state()->clock_face) {
+		return;
+	}
+	mc_display_on();
+	schedule_render();
+}
+
+static K_WORK_DEFINE(motion_wake_work, motion_wake_handler);
+static K_MUTEX_DEFINE(motion_lock);
+static struct wrist_raise wrist;
+static bool wrist_want;
+static bool wrist_on;
+#if UI_TAP_WAKE
+static bool tap_want;
+static bool tap_on;
+#endif
+
+/* The accelerometer stream's workqueue. */
+static void wrist_sample(const struct accel_sample *s)
+{
+	if (s == NULL) {
+		wrist_raise_reset(&wrist);
+	} else if (wrist_raise_feed(&wrist, s->x, s->y, s->z, s->t_ms)) {
+		k_work_submit(&motion_wake_work);
+	}
+}
+
+#if UI_TAP_WAKE
+static void tap_event(void)
+{
+	k_work_submit(&motion_wake_work);
+}
+#endif
+
+/* The users run only while the clock face is up: nothing else for them to
+ * light, and the chip sleeps when no other user needs it. */
+static void motion_wake_apply(void)
+{
+	bool face = get_state()->clock_face;
+
+	k_mutex_lock(&motion_lock, K_FOREVER);
+	if ((wrist_want && face) != wrist_on) {
+		if (!wrist_on) {
+			wrist_raise_reset(&wrist);
+			wrist_on = accel_stream_start(ACCEL_USER_WRIST, wrist_sample) == 0;
+		} else {
+			accel_stream_stop(ACCEL_USER_WRIST);
+			wrist_on = false;
+		}
+	}
+#if UI_TAP_WAKE
+	if ((tap_want && face) != tap_on) {
+		if (!tap_on) {
+			tap_on = accel_stream_tap_start(tap_event) == 0;
+		} else {
+			accel_stream_tap_stop();
+			tap_on = false;
+		}
+	}
+#endif
+	k_mutex_unlock(&motion_lock);
+}
+
+void ui_set_motion_wake(bool wrist_wanted, bool tap_wanted)
+{
+	wrist_want = wrist_wanted;
+	get_state()->wrist_wake = wrist_wanted;
+#if UI_TAP_WAKE
+	tap_want = tap_wanted;
+	get_state()->tap_wake = tap_wanted;
+#else
+	ARG_UNUSED(tap_wanted);
+#endif
+	motion_wake_apply();
+}
+#endif
+
 
 /* The CLOCK page, ENTER one level down: into the sections, into the
  * highlighted one, then the highlighted setting's next value (on the mesh
@@ -411,18 +497,54 @@ static void clock_settings_enter(void)
 		s->clk_sec = s->clk_sel;
 		s->clk_sel = 0;
 	} else if (s->clk_sec == UI_CLK_SEC_WATCHFACE) {
-		mesh_clock_face_timeout_step();
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	} else if (s->clk_sec == UI_CLK_SEC_ALERTS) {
-		/* The watch's Buzzer is On or Off, a motor or not. */
-		action_buzzer_set(zephcore_buzzer_mode_audible(s->buzzer_mode) ?
-				  ZEPHCORE_BUZZER_OFF : ZEPHCORE_BUZZER_ON);
-#endif
-	} else if (s->clk_sec == UI_CLK_SEC_FORMAT) {
 		if (s->clk_sel == UI_CLK_TIME_FORMAT) {
 			mesh_clock_format_toggle();
-		} else {
+		} else if (s->clk_sel == UI_CLK_DATE_FORMAT) {
 			mesh_date_format_toggle();
+		} else {
+			mesh_setting_step(MESH_SETTING_TZ);
+		}
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+	} else if (s->clk_sec == UI_CLK_SEC_ALERTS) {
+		switch (s->clk_sel) {
+#if ZEPHCORE_HAS_LEDS
+		case UI_CLK_ALERT_FLASH:
+			mesh_setting_step(MESH_SETTING_FLASH);
+			break;
+#endif
+#if UI_HAS_FALL
+		case UI_CLK_ALERT_FALL:
+			mesh_setting_step(MESH_SETTING_FALL);
+			break;
+		case UI_CLK_ALERT_FALL_SENS:
+			mesh_setting_step(MESH_SETTING_FALL_SENS);
+			break;
+#endif
+		default:
+			/* The watch's Buzzer is On or Off, a motor or not. */
+			action_buzzer_set(zephcore_buzzer_mode_audible(s->buzzer_mode) ?
+					  ZEPHCORE_BUZZER_OFF : ZEPHCORE_BUZZER_ON);
+			break;
+		}
+#endif
+	} else if (s->clk_sec == UI_CLK_SEC_SCREEN) {
+		switch (s->clk_sel) {
+		case UI_CLK_SCREEN_TIMEOUT:
+			mesh_clock_face_timeout_step();
+			break;
+#if MC_DISPLAY_ROTATE_SUPPORTED
+		case UI_CLK_SCREEN_ROTATE:
+			mesh_setting_step(MESH_SETTING_ROTATE);
+			break;
+#endif
+#if UI_HAS_WHEEL
+		case UI_CLK_SCREEN_INPUT:
+			mesh_setting_step(MESH_SETTING_INPUT);
+			break;
+#endif
+
+		default:
+			break;
 		}
 	} else {
 		switch (s->clk_sel) {
@@ -432,16 +554,28 @@ static void clock_settings_enter(void)
 		case UI_CLK_TIMEOUT:
 			mesh_bl_window_step();
 			break;
+		case UI_CLK_NIGHT_FROM:
+			mesh_setting_step(MESH_SETTING_NIGHT_FROM);
+			break;
+		case UI_CLK_NIGHT_TO:
+			mesh_setting_step(MESH_SETTING_NIGHT_TO);
+			break;
+#if UI_WRIST_WAKE
+		case UI_CLK_WRIST:
+			mesh_setting_step(MESH_SETTING_WRIST);
+			break;
+#endif
+#if UI_TAP_WAKE
+		case UI_CLK_TAP:
+			mesh_setting_step(MESH_SETTING_TAP);
+			break;
+#endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		case UI_CLK_CHARGE:
 			mesh_charge_light_step();
 			break;
 #endif
-#if ZEPHCORE_HAS_LEDS
-		case UI_CLK_FLASH:
-			action_leds_toggle();	/* leds on|off: the transmit flash */
-			break;
-#endif
+
 		default:
 			break;
 		}
@@ -465,11 +599,11 @@ static void clock_settings_step(int dir)
 	struct ui_state *s = get_state();
 	int n = s->clk_level != 2 ? UI_CLK_SECTIONS :
 		s->clk_sec == UI_CLK_SEC_WATCHFACE ? UI_CLK_FACE_ITEMS :
-		s->clk_sec == UI_CLK_SEC_BACKLIGHT ? UI_CLK_BL_ITEMS :
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
 		s->clk_sec == UI_CLK_SEC_ALERTS ? UI_CLK_ALERT_ITEMS :
 #endif
-		UI_CLK_FORMAT_ITEMS;
+		s->clk_sec == UI_CLK_SEC_SCREEN ? UI_CLK_SCREEN_ITEMS :
+		UI_CLK_BL_ITEMS;
 
 	s->clk_sel = (uint8_t)((s->clk_sel + n + dir) % n);
 	ui_request_render_now();
@@ -750,6 +884,9 @@ static void clock_face_work_handler(struct k_work *work)
 		return;
 	}
 	s->clock_face = true;
+#if UI_WRIST_WAKE
+	motion_wake_apply();
+#endif
 	k_work_reschedule(&render_work, K_NO_WAIT);
 }
 
@@ -760,6 +897,11 @@ static bool clock_face_leave(void)
 	bool was_up = s->clock_face;
 
 	s->clock_face = false;
+#if UI_WRIST_WAKE
+	if (was_up) {
+		motion_wake_apply();
+	}
+#endif
 	clock_face_arm();
 	return was_up;
 }
@@ -1632,7 +1774,9 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY)
 	if (evt->type == INPUT_EV_REL && evt->code == INPUT_REL_WHEEL) {
 		if (evt->value != 0) {
-			ui_wheel(evt->value > 0 ? 1 : -1);
+			int dir = evt->value > 0 ? 1 : -1;
+
+			ui_wheel(zephcore_input_is_flipped() ? -dir : dir);
 		}
 		return;
 	}

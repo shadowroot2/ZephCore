@@ -5513,6 +5513,7 @@ int main(void)
 	ui_set_clock_face_timeout_s(companion_mesh.prefs.clock_timeout_s);
 	ui_set_clock_12h(companion_mesh.prefs.clock_12h != 0);
 	ui_set_date_iso(companion_mesh.prefs.date_iso != 0);
+	ui_set_motion_wake(companion_mesh.prefs.bl_wrist != 0, companion_mesh.prefs.bl_tap != 0);
 #endif
 
 	ui_set_node_name(companion_mesh.prefs.node_name);

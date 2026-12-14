@@ -38,6 +38,8 @@ LOG_MODULE_REGISTER(zephcore_ui_actions, CONFIG_ZEPHCORE_UI_ACTIONS_LOG_LEVEL);
 #include "buzzer.h"
 #include <joystick_ui_hooks.h>
 #include "ui_mesh_actions.h"
+#include <helpers/led_gate.h>
+#include <helpers/tz_offset.h>
 #include "ui_radio_state.h"
 #include "ui_timezone.h"
 
@@ -102,6 +104,8 @@ static uint32_t s_mesh_event_ui_action;
 
 /* Atomic UI action flags — set from input thread, consumed in mesh event loop */
 static atomic_t pending_ui_actions;
+/* BIT(enum mesh_setting): pending_ui_actions has no bit left. */
+static atomic_t pending_settings;
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 /* The GEO page's centre save: pending_ui_actions has no bit left. */
 static atomic_t pending_geo_save;
@@ -370,7 +374,14 @@ extern "C" void mesh_clock_face_timeout_step(void)
 	atomic_or(&pending_ui_actions, UI_ACTION_FACE_TIMEOUT_STEP);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+
+extern "C" void mesh_setting_step(enum mesh_setting setting)
+{
+	atomic_or(&pending_settings, BIT(setting));
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
 #else
+extern "C" void mesh_setting_step(enum mesh_setting setting) { ARG_UNUSED(setting); }
 extern "C" void mesh_bl_timeout_toggle(void) {}
 extern "C" void mesh_bl_window_step(void) {}
 extern "C" void mesh_charge_light_step(void) {}
@@ -481,9 +492,97 @@ extern "C" uint32_t mesh_ble_ota_remaining_s(void)
 
 /* ========== Deferred action processing (runs on mesh thread) ========== */
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+/* One CLI line on the mesh thread: the command's own checks, apply and save. */
+static void settings_cli(const char *line)
+{
+	char reply[COMPANION_CLI_PREFIX_ROOM + COMPANION_CLI_REPLY_SIZE];
+
+	s_mesh->handleCommand(line, 0, reply);
+	LOG_INF("%s -> %s (button)", line, reply);
+}
+
+static void settings_hhmm(char *buf, size_t n, const char *key, uint16_t minutes)
+{
+	snprintf(buf, n, "set %s %u:%02u", key, (unsigned)(minutes / 60U), (unsigned)(minutes % 60U));
+}
+
+static void settings_apply(uint32_t settings)
+{
+	NodePrefs &p = s_mesh->prefs;
+	char line[48];
+
+	if (settings & BIT(MESH_SETTING_TZ)) {
+		int m = tz_offset_minutes(p.tz_offset);
+		int h = (m >= 0 ? m / 60 : -((-m + 59) / 60)) + 1;
+
+		snprintf(line, sizeof(line), "set tz.offset %d", h > TZ_OFFSET_MAX ? TZ_OFFSET_MIN : h);
+		settings_cli(line);
+	}
+	if (settings & (BIT(MESH_SETTING_NIGHT_FROM) | BIT(MESH_SETTING_NIGHT_TO))) {
+		if (p.bl_start_min == p.bl_end_min) {
+			/* No night yet: 22:00 to 7:00 to start from. */
+			settings_cli("set bl.end_time 22:00");
+			settings_cli("set bl.start_time 7:00");
+		} else if (settings & BIT(MESH_SETTING_NIGHT_FROM)) {
+			settings_hhmm(line, sizeof(line), "bl.end_time", (uint16_t)((p.bl_end_min + 30U) % 1440U));
+			settings_cli(line);
+		} else {
+			settings_hhmm(line, sizeof(line), "bl.start_time", (uint16_t)((p.bl_start_min + 30U) % 1440U));
+			settings_cli(line);
+		}
+	}
+	if (settings & BIT(MESH_SETTING_FALL)) {
+		settings_cli(p.fall_enabled ? "fall off" : "fall on");
+	}
+	if (settings & BIT(MESH_SETTING_FALL_SENS)) {
+		snprintf(line, sizeof(line), "set fall.sens %u", (unsigned)(p.fall_sensitivity % 5U + 1U));
+		settings_cli(line);
+	}
+	if (settings & BIT(MESH_SETTING_FLASH)) {
+		if (p.leds_disabled || p.leds_radio_mode == LEDS_RADIO_OFF) {
+			settings_cli("set leds on");
+			settings_cli("set leds.radio tx");
+		} else {
+			settings_cli(p.leds_radio_mode == LEDS_RADIO_TX ? "set leds.radio rx" :
+				     p.leds_radio_mode == LEDS_RADIO_RX ? "set leds.radio all" :
+				     "set leds.radio off");
+		}
+		ui_set_leds_disabled(p.leds_disabled != 0);
+	}
+	if (settings & BIT(MESH_SETTING_ROTATE)) {
+		settings_cli(p.display_rotate ? "set display.rotate off" : "set display.rotate on");
+	}
+	if (settings & BIT(MESH_SETTING_INPUT)) {
+		settings_cli(p.input_rotate ? "set input.rotate off" : "set input.rotate on");
+	}
+	if (settings & BIT(MESH_SETTING_WRIST)) {
+		settings_cli(p.bl_wrist ? "set bl.wrist off" : "set bl.wrist on");
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		/* The same confirm the LEDS toggle gives. */
+		buzzer_play(s_mesh->prefs.bl_wrist ? MELODY_LED_ON : MELODY_LED_OFF);
+#endif
+	}
+	if (settings & BIT(MESH_SETTING_TAP)) {
+		settings_cli(p.bl_tap ? "set bl.tap off" : "set bl.tap on");
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		buzzer_play(s_mesh->prefs.bl_tap ? MELODY_LED_ON : MELODY_LED_OFF);
+#endif
+	}
+	ui_request_render();
+}
+#endif
+
 extern "C" void mesh_handle_ui_actions(void)
 {
 	uint32_t actions = atomic_clear(&pending_ui_actions);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+	uint32_t settings = atomic_clear(&pending_settings);
+
+	if (s_mesh && settings != 0) {
+		settings_apply(settings);
+	}
+#endif
 
 	if (!s_mesh || actions == 0) {
 		return;

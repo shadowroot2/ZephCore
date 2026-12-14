@@ -1228,9 +1228,12 @@ LEDs page and no `leds` commands; they are not in its USB, app or remote help ei
 **Frontlight as the activity light**: a board with no LED can alias `lora-tx-pwm-led` to its
 `disp_backlight_pwm` (ThinkNode M8). `ZephyrBoard` then hands the TX/RX activity to `ui_radio_flash()` in
 `display.c`, which owns that PWM: the frontlight lights for each transmit (per `leds` and `leds.radio`, at
-the backlight brightness), but not while the backlight or the charge light holds it, and not outside the
-`bl.start_time`..`bl.end_time` window. The board then has the `leds` commands, and the LEDs switch (on a
-watch, `UI_WATCH`, it is CLOCK → Подсветка → Вспышка instead of the LEDS page).
+the backlight brightness) even with the backlight switched off (`bl off`) or outside the
+`bl.start_time`..`bl.end_time` window; it only yields while the backlight or a lit charge light holds the PWM. The board then has the `leds` commands, and the LEDs switch (on a
+watch, `UI_WATCH`, it is CLOCK → Оповещения → Вспышка instead of the LEDS page; the row cycles
+`leds.radio` off → tx → rx → all). The watch's settings rows that have a CLI command post
+`mesh_setting_step()` (a bit in `pending_settings`, since `pending_ui_actions` is full), and the mesh thread runs
+that command through `CompanionMesh::handleCommand`, so the menu and the CLI share one validation and save path.
 
 **LED brightness** (`set leds.brightness 0-100`): a board that aliases `heartbeat-pwm-led` /
 `lora-tx-pwm-led` drives that LED through PWM (`zephcore_led_pwm_write()`), and the PWM alias wins over
@@ -1238,6 +1241,31 @@ watch, `UI_WATCH`, it is CLOCK → Подсветка → Вспышка instead
 the server and observer mains from configuring `led0` as a GPIO, because that pin belongs to the PWM
 driver. Persisted in `prefs.json` as `zc.leds_brightness`; it is not part of the legacy binary files. A new node
 starts at `CONFIG_ZEPHCORE_LED_DEFAULT_BRIGHTNESS` (100; `sensecap_solar` 10).
+
+### 7.5a Accelerometer (`adapters/sensors/AccelStream`, `FallDetector`)
+
+`AccelStream` owns the accelerometer (SC7A20 or the T1000-E's QMA6100P): its power rail, initialisation and
+read-error recovery. Users (`ACCEL_USER_FALL`, `_WRIST`) call `accel_stream_start(user, fn)`; the first
+one powers the chip, the last `accel_stream_stop()` powers it down. Samples, in mg and stamped with the uptime they
+were taken at, reach every user in order on the stream's own workqueue (`accel_wq`: an e-paper refresh holds the system
+workqueue longer than the FIFO lasts); a `NULL` sample means the chip was re-initialised
+after five failed reads. The SC7A20 runs at 50 Hz into its 32-deep FIFO in stream mode, emptied every 240 ms (the
+board's INT lines are not wired: the M8 probe found neither on a free nRF pin); the QMA6100P is read one sample per
+20 ms. `FallDetector` is one such user and keeps only its state machine.
+
+On a watch (`UI_WRIST_WAKE`, `UI_TAP_WAKE` in `ui_task.h`) `ui_set_motion_wake()` adds two more, started only
+while the clock face is up (`motion_wake_apply()` on the face's show and leave):
+
+- **Wrist raise** (`helpers/wrist_raise.h`): the face (-Z) turns from vertical to within 45 degrees of
+  horizontal inside 0.8 s and holds 0.2 s; once per raise.
+- **Double tap** (`helpers/tap_detect.h`): `accel_stream_tap_start()` switches the SC7A20 to 400 Hz, empties
+  the FIFO every 60 ms, feeds every sample to the detector and hands every 8th to the users, so they still see
+  50 Hz. A knock is a jump of 1.5 g between two samples, the second of a pair needs 0.75 g 80..450 ms later;
+  the pair needs 0.4 s without a jump of 0.75 g before it, 0.35 s without a knock after it and the face up at
+  its first knock. The chip's own click detector is not used: on the M8 it never reported a tap.
+
+Both detectors are pure and pinned by host tests. Either one submits a work item on the system workqueue that
+lights the display as a key press does, only while the clock face is up and the display is off.
 
 ### 7.6 WiFi / MQTT / TCP Transports
 

@@ -772,7 +772,7 @@ else()
   dt_alias(accel_power_path PROPERTY "accel-power")
   dt_comp_path(sc7a20_path COMPATIBLE "silan,sc7a20")
   if(accel_power_path OR sc7a20_path)
-    target_sources(app PRIVATE adapters/sensors/FallDetector.cpp)
+    target_sources(app PRIVATE adapters/sensors/AccelStream.cpp adapters/sensors/FallDetector.cpp)
   endif()
   # Companion transports: main_companion.cpp registers every one the build
   # has in upstream's MultiSerialInterface — BLE NUS when there is a
