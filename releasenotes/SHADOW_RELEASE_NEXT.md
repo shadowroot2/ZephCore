@@ -377,6 +377,11 @@ on the M8). Walking, waving and dancing do not count. Both act only on the clock
 only while it is up, and light it as a key press would, so the backlight setting and the night window still
 apply. Switching either one in the menu plays the LEDS on/off tune. Only on a watch with an accelerometer (the M8).
 
+## M8: a bolt on the clock face while charging
+
+The clock face shows a lightning bolt between the battery and its percentage while USB or a charger powers the
+watch.
+
 ## The M8 CLOCK page in Russian
 
 The CLOCK page, titled НАСТРОЙКИ, reads Экран (Таймаут `10с`, Поворот `0°`/`180°`, Энкодер

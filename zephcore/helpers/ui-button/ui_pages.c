@@ -2784,7 +2784,7 @@ void ui_set_external_power(bool present)
 		return;
 	}
 	state.ext_power = present;
-	if (state.current_page == UI_PAGE_DFU) {
+	if (state.current_page == UI_PAGE_DFU || state.clock_face) {
 		ui_request_render();
 	}
 }
@@ -2932,6 +2932,11 @@ struct face_icon {
 	uint8_t h;
 };
 
+static const uint8_t charge_bits[] = {	/* lightning bolt: on external power */
+	0x0F, 0x1E, 0x1C, 0x38, 0x7F, 0xFE, 0x1C, 0x18, 0x30, 0x20, 0x60, 0x40, 0x80,
+};
+static const struct face_icon charge_icon = { charge_bits, 8, 13 };
+
 #ifndef ZEPHCORE_UI_SERVER
 static const uint8_t ble_bits[] = {	/* Bluetooth rune: advertising */
 	0x08, 0x0C, 0x0A, 0x49, 0x2A, 0x1C, 0x08, 0x1C, 0x2A, 0x49, 0x0A, 0x0C, 0x08,
@@ -3045,11 +3050,19 @@ static void render_clock(void)
 		}
 	}
 
-	/* Top left: the battery and the percentage. */
+	/* Top left: the battery, a bolt on external power, the percentage. */
 	if (state.battery_mv > 0) {
+		x = FACE_BATT_W + FACE_ICON_GAP;
 		face_battery_draw(0, TOP_BAR_Y, state.battery_pct);
+		if (state.ext_power) {
+			/* As far from the battery as the digits, which start 3
+			 * columns into their cell, are from the bolt. */
+			x += 3;
+			face_icon_draw(x, TOP_BAR_Y, &charge_icon);
+			x += charge_icon.w + FACE_ICON_GAP;
+		}
 		snprintf(buf, sizeof(buf), "%u%%", state.battery_pct);
-		mc_display_text(FACE_BATT_W + FACE_ICON_GAP, TOP_BAR_Y, buf, false);
+		mc_display_text(x, TOP_BAR_Y, buf, false);
 	}
 
 	/* Top right: the icons of what is on, laid out, then drawn. */
