@@ -104,7 +104,7 @@ void buzzer_stop(void);
  */
 void buzzer_set_quiet(bool quiet);
 
-/** @return true if muted */
+/** @return true if muted: by the user, for low battery or at night */
 bool buzzer_is_quiet(void);
 
 /** @return true if the user preference is muted, ignoring automatic overrides. */

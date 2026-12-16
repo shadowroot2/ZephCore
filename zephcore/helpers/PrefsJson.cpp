@@ -82,13 +82,29 @@ protected:
 		def("bl_window", _p->bl_window_ms);
 		def("clock_to", _p->clock_timeout_s);
 		def("bl_bright", _p->bl_brightness);
-		def("bl_start", _p->bl_start_min);
-		def("bl_end", _p->bl_end_min);
+		def("night", _p->night_mode);
+		def("night_start", _p->night_start_min);
+		def("night_end", _p->night_end_min);
+		def("bl_night", _p->bl_night);
 		def("chg_light", _p->charge_light);
 		def("clock_12h", _p->clock_12h);
 		def("date_iso", _p->date_iso);
 		def("bl_wrist", _p->bl_wrist);
 		def("bl_tap", _p->bl_tap);
+		def("alarm_on", _p->alarm_on);
+		for (int i = 0; i < ALARM_COUNT; i++) {
+			static const char *const keys[ALARM_COUNT][3] = {
+				{ "alarm1_min", "alarm1_days", "alarm1_tune" },
+				{ "alarm2_min", "alarm2_days", "alarm2_tune" },
+				{ "alarm3_min", "alarm3_days", "alarm3_tune" },
+				{ "alarm4_min", "alarm4_days", "alarm4_tune" },
+				{ "alarm5_min", "alarm5_days", "alarm5_tune" },
+			};
+
+			def(keys[i][0], _p->alarm_min[i]);
+			def(keys[i][1], _p->alarm_days[i]);
+			def(keys[i][2], _p->alarm_tune[i]);
+		}
 		def("pwr_sav_set", _p->powersaving_set);
 		def("gps_stby", _p->gps_standby_max);
 		/* Low-battery auto-shutdown: every role that protects a cell, not

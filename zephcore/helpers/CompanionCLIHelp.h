@@ -17,6 +17,9 @@
 #define UI_WRIST_WAKE 0
 #define UI_TAP_WAKE 0
 #endif
+#ifndef UI_ALARMS
+#define UI_ALARMS 0
+#endif
 /* Host tests build no devicetree: no backlight window to name. */
 #ifndef MC_DISPLAY_HAS_BACKLIGHT
 #define MC_DISPLAY_HAS_BACKLIGHT 0
@@ -214,10 +217,13 @@ static inline const char *companion_app_cli_help(const char *line)
 #endif
 		       " | sos | alerts | extra | ui"
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-		       " | ui.bl"
+		       " | light"
 #endif
 #if UI_WATCH
 		       " | clock"
+#endif
+#if UI_ALARMS
+		       " | alarm"
 #endif
 		       " | power | stat | sys\n"
 		       "Use: help <group>";
@@ -329,22 +335,27 @@ static inline const char *companion_app_cli_help(const char *line)
 		       "\n"
 #endif
 #endif
-#if ZEPHCORE_HAS_LEDS
+#if ZEPHCORE_HAS_HB_LED
 		       "get/set leds.hb\n"
+#endif
+#if ZEPHCORE_HAS_LEDS
 		       "get/set leds.radio"
 #endif
 		       ;
 	}
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-	if (strcmp(line, "help ui.bl") == 0) {
-		return "bl [on|off]\n"
+	if (strcmp(line, "help light") == 0) {
+		return "bl [on|off]\nnightmode [on|off]\n"
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		       "get/set bl.brightness\n"
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		       "get/set bl.charge [fade|on|off]\n"
 #endif
-		       "get/set bl.end_time\nget/set bl.start_time\n"
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		       "get/set bl.night\n"
+#endif
+		       "get/set bl.night_end\nget/set bl.night_start\n"
 #if UI_TAP_WAKE
 		       "get/set bl.tap\n"
 #endif
@@ -358,6 +369,12 @@ static inline const char *companion_app_cli_help(const char *line)
 #if UI_WATCH
 	if (strcmp(line, "help clock") == 0) {
 		return COMPANION_CLOCK_HELP;
+	}
+#endif
+#if UI_ALARMS
+	if (strcmp(line, "help alarm") == 0) {
+		return "alarm [1-5] [on|off]\nalarm stop\nget/set alarm.<n> (H:MM)\n"
+		       "get/set alarm.<n>.days\nget/set alarm.<n>.tune (1-5)";
 	}
 #endif
 	if (strcmp(line, "help power") == 0) {
@@ -379,7 +396,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 #endif
 		       " | sos | alerts | extra | ui"
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-		       " | ui.bl"
+		       " | light"
 #endif
 #if UI_WATCH
 		       " | clock"
@@ -472,21 +489,27 @@ static inline const char *companion_remote_cli_help(const char *line)
 		       "\n"
 #endif
 #endif
+#if ZEPHCORE_HAS_HB_LED
+		       "get/set leds.hb\n"
+#endif
 #if ZEPHCORE_HAS_LEDS
-		       "get/set leds.hb\nget/set leds.radio"
+		       "get/set leds.radio"
 #endif
 		       ;
 	}
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-	if (strcmp(line, "help ui.bl") == 0) {
-		return "bl [on|off]\n"
+	if (strcmp(line, "help light") == 0) {
+		return "bl [on|off]\nnightmode [on|off]\n"
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		       "get/set bl.brightness\n"
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		       "get/set bl.charge [fade|on|off]\n"
 #endif
-		       "get/set bl.end_time\nget/set bl.start_time\nget/set bl.timeout";
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		       "get/set bl.night\n"
+#endif
+		       "get/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout";
 	}
 #endif
 #if UI_WATCH
@@ -543,7 +566,9 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 #endif
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-	if (strcmp(cmd, "bl") == 0 || strcmp(cmd, "bl on") == 0 || strcmp(cmd, "bl off") == 0) {
+	if (strcmp(cmd, "bl") == 0 || strcmp(cmd, "bl on") == 0 || strcmp(cmd, "bl off") == 0 ||
+	    strcmp(cmd, "nightmode") == 0 || strcmp(cmd, "nightmode on") == 0 ||
+	    strcmp(cmd, "nightmode off") == 0) {
 		return true;
 	}
 #endif
@@ -588,10 +613,10 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"get adc.multiplier",
 		"autoshutdown", "autoshutdown.alert", "get autoshutdown.threshold", "bat",
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-		"get bl.timeout", "get bl.end_time", "get bl.start_time",
+		"get bl.timeout", "get bl.night_end", "get bl.night_start",
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
-		"get bl.brightness",
+		"get bl.brightness", "get bl.night",
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		"get bl.charge",
@@ -619,10 +644,10 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"set leds.hb ", "set leds.radio ",
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-		"set bl.timeout ", "set bl.end_time ", "set bl.start_time ",
+		"set bl.timeout ", "set bl.night_end ", "set bl.night_start ",
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
-		"set bl.brightness ",
+		"set bl.brightness ", "set bl.night ",
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		"set bl.charge ",

@@ -298,9 +298,9 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(std::strcmp(repeater_remote_cli_help("help ui"),
 	                  "get/set leds\nget/set leds.brightness\nget/set leds.hb\nget/set leds.radio\n"
 	                  "get/set display.rotate\nget/set input.rotate\n"
-	                  "get/set tz.offset\nhelp ui.bl") == 0);
-	CHECK(std::strcmp(repeater_remote_cli_help("help ui.bl"),
-	                  "get/set bl.end_time\nget/set bl.start_time\nget/set bl.timeout") == 0);
+	                  "get/set tz.offset\nhelp light") == 0);
+	CHECK(std::strcmp(repeater_remote_cli_help("help light"),
+	                  "nightmode [on|off]\nget/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout") == 0);
 	const char *gps_help = repeater_remote_cli_help("help gps");
 	CHECK(std::strstr(gps_help, "gps [on|off|once|sync|fix|fix_stats|period|firstfix|setloc|advert]\n") ==
 	      gps_help);
@@ -365,7 +365,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
     const char *app_commands[] = {
         "help", "?", "help id", "help rf", "help cad", "help mesh", "help gps",
         "help wifi", "help nav", "help geo", "help sos", "help alerts", "help extra", "help ui",
-        "help ui.bl", "help power", "help stat", "help sys"
+        "help light", "help power", "help stat", "help sys"
     };
     for (const char *command : app_commands) {
         const char *reply = companion_app_cli_help(command);
@@ -380,8 +380,8 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	}
 	CHECK(std::strstr(companion_app_cli_help("help ui"), "buzz [on|off]\nleds [on|off]\n") ==
 	      companion_app_cli_help("help ui"));
-	CHECK(std::strcmp(companion_app_cli_help("help ui.bl"),
-	                  "bl [on|off]\nget/set bl.end_time\nget/set bl.start_time\nget/set bl.timeout") == 0);
+	CHECK(std::strcmp(companion_app_cli_help("help light"),
+	                  "bl [on|off]\nnightmode [on|off]\nget/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout") == 0);
 	CHECK(!companion_remote_cli_command_allowed("set tracking.interval 10"));
 	CHECK(companion_remote_cli_command_allowed("get tracking.interval"));
 	CHECK(std::strcmp(companion_remote_cli_help("help cad"),
@@ -404,10 +404,10 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(std::strlen(companion_remote_cli_help("help flood")) < 158);
 	CHECK(std::strstr(companion_remote_cli_help("help advert"), "flood") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help"), "advert | flood | gps") != nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help ui.bl"), "bl [on|off]\n") == companion_remote_cli_help("help ui.bl"));
-	CHECK(std::strstr(companion_app_cli_help("help ui.bl"), "get/set bl.timeout") != nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help"), "| ui | ui.bl | power") != nullptr);
-	CHECK(std::strstr(companion_app_cli_help("help"), "| ui | ui.bl | power") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help light"), "bl [on|off]\n") == companion_remote_cli_help("help light"));
+	CHECK(std::strstr(companion_app_cli_help("help light"), "get/set bl.timeout") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help"), "| ui | light | power") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help"), "| ui | light | power") != nullptr);
 	CHECK(!companion_remote_cli_command_allowed("bl on extra"));
 	CHECK(!companion_remote_cli_command_allowed("bl offline"));
 	CHECK(std::strstr(companion_app_cli_help("help"), "| mesh | quick-reply | gps") != nullptr);

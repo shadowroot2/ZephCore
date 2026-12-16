@@ -18,6 +18,7 @@
 #include "ui_task.h"
 #include "ui_mesh_actions.h"
 #include "display.h"
+#include "alarm.h"
 #include <helpers/backlight_steps.h>
 #include <helpers/buzzer_gate.h>
 #include <helpers/led_gate.h>
@@ -2148,6 +2149,60 @@ static void render_backlight(void)
 }
 #endif /* MC_DISPLAY_HAS_BACKLIGHT */
 
+#if UI_ALARMS
+/* The section row's value: the time, or ВЫКЛ. */
+#define UI_CLK_ALARM_SECTION (-1)
+
+static const char *clock_alarm_value(int idx, int item, char *buf, size_t len)
+{
+	bool on;
+	uint16_t minute;
+	uint8_t days, tune;
+
+	alarm_get((uint8_t)idx, &on, &minute, &days, &tune);
+	switch (item) {
+	case UI_CLK_ALARM_SECTION:
+		if (!on) {
+			return "ВЫКЛ";
+		}
+		snprintf(buf, len, "%u:%02u", minute / 60U, minute % 60U);
+		return buf;
+	case MESH_ALARM_ON:
+		return on ? "ВКЛ" : "ВЫКЛ";
+	case MESH_ALARM_HOUR:
+		snprintf(buf, len, "%02u", minute / 60U);
+		return buf;
+	case MESH_ALARM_MINUTE:
+		snprintf(buf, len, "%02u", minute % 60U);
+		return buf;
+	case MESH_ALARM_DAYS:
+		return days == ALARM_DAYS_ONCE ? "Раз" :
+		       days == ALARM_DAYS_DAILY ? "Ежедн." :
+		       days == ALARM_DAYS_WEEKDAYS ? "Пн-Пт" :
+		       days == ALARM_DAYS_WEEKENDS ? "Сб-Вс" : "Свои";
+	default:
+		return alarm_tune_names[tune];
+	}
+}
+
+/* A ringing alarm owns the panel: which one, its time, the keys. */
+static void render_alarm(int idx)
+{
+	bool on;
+	uint16_t minute;
+	uint8_t days, tune;
+	char buf[32];
+
+	alarm_get((uint8_t)idx, &on, &minute, &days, &tune);
+	snprintf(buf, sizeof(buf), "БУДИЛЬНИК %d", idx + 1);
+	draw_centered(CONTENT_Y + LINE_H, buf);
+	snprintf(buf, sizeof(buf), "%u:%02u", minute / 60U, minute % 60U);
+	draw_centered(CONTENT_Y + 3 * LINE_H, buf);
+	draw_centered((int)DISP_H - 2 * LINE_H, "Нажми - через 5 мин");
+	draw_centered((int)DISP_H - LINE_H, "Держи - выключить");
+}
+#endif
+
 #if UI_WATCH
 /* The CLOCK page. Level 0 and 1 list the sections (highlighted once
  * entered), level 2 a section's settings: the name left, the value right.
@@ -2171,16 +2226,22 @@ static const char *clock_bl_value(int item, char *buf, size_t len)
 	case UI_CLK_TIMEOUT:
 		snprintf(buf, len, "%uс", (unsigned)(mc_display_get_auto_off_window_ms() / 1000U));
 		return buf;
+	case UI_CLK_NIGHT:
+		return mc_display_get_night_mode() ? "ВКЛ" : "ВЫКЛ";
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	case UI_CLK_NIGHT_LEVEL:
+		snprintf(buf, len, "%u%%", mc_display_get_night_pct());
+		return buf;
+#endif
 	case UI_CLK_NIGHT_FROM:
 	case UI_CLK_NIGHT_TO: {
 		uint16_t start, end;
 
-		mc_display_get_backlight_window(&start, &end);
+		mc_display_get_night_window(&start, &end);
 		if (start == end) {
 			return "ВЫКЛ";
 		}
-		/* The window is the lit day; the night runs from its end to its start. */
-		uint16_t m = item == UI_CLK_NIGHT_FROM ? end : start;
+		uint16_t m = item == UI_CLK_NIGHT_FROM ? start : end;
 
 		snprintf(buf, len, "%u:%02u", m / 60U, m % 60U);
 		return buf;
@@ -2267,7 +2328,10 @@ static void render_clock_settings(void)
 #else
 		"Подсветка",
 #endif
-		"Таймаут", "Ночь с", "Ночь до",
+		"Таймаут", "Ночной режим", "Ночь с", "Ночь до",
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		"Яркость ночью",
+#endif
 #if UI_WRIST_WAKE
 		"Подъём запястья",
 #endif
@@ -2306,7 +2370,17 @@ static void render_clock_settings(void)
 #else
 	bool alerts = false;
 #endif
+#if UI_ALARMS
+	static const char *const alarm_items[UI_CLK_ALARM_ITEMS] = {
+		"Включён", "Час", "Минуты", "Повтор", "Мелодия"
+	};
+	bool alarm = state.clk_sec >= UI_CLK_SEC_ALARM;
+	char label_buf[32];
+#else
+	bool alarm = false;
+#endif
 	int n = !in_items ? UI_CLK_SECTIONS : face ? UI_CLK_FACE_ITEMS :
+		alarm ? UI_CLK_ALARM_ITEMS :
 		alerts ? UI_CLK_ALERT_ITEMS : screen ? UI_CLK_SCREEN_ITEMS : UI_CLK_BL_ITEMS;
 
 	for (int i = 0; i < n; i++) {
@@ -2326,13 +2400,32 @@ static void render_clock_settings(void)
 #endif
 			} else if (screen) {
 				v = clock_screen_value(i, buf, sizeof(buf));
+#if UI_ALARMS
+			} else if (alarm) {
+				v = clock_alarm_value(state.clk_sec - UI_CLK_SEC_ALARM, i, buf, sizeof(buf));
+#endif
 			} else {
 				v = clock_bl_value(i, buf, sizeof(buf));
 			}
-			label = face ? face_items[i] : alerts ? alert_items[i] :
+#if UI_ALARMS
+			label = alarm ? alarm_items[i] :
+#else
+			label =
+#endif
+				face ? face_items[i] : alerts ? alert_items[i] :
 				screen ? screen_items[i] : bl_items[i];
 			mc_display_text(0, y, label, false);
 			mc_display_text(DISP_W - text_cols(v) * FONT_W, y, v, false);
+#if UI_ALARMS
+		} else if (i >= UI_CLK_SEC_ALARM) {
+			/* "Будильник 1" and its time, or ВЫКЛ. */
+			int a = i - UI_CLK_SEC_ALARM;
+			const char *v = clock_alarm_value(a, UI_CLK_ALARM_SECTION, buf, sizeof(buf));
+
+			snprintf(label_buf, sizeof(label_buf), "Будильник %d", a + 1);
+			mc_display_text(0, y, label_buf, false);
+			mc_display_text(DISP_W - text_cols(v) * FONT_W, y, v, false);
+#endif
 		} else {
 			mc_display_text(0, y, sections[i], false);
 		}
@@ -3362,6 +3455,15 @@ void ui_pages_render(void)
 		return;
 	}
 
+#if UI_ALARMS
+	int ringing = alarm_ringing();
+
+	if (ringing >= 0) {
+		render_alarm(ringing);
+		mc_display_finalize();
+		return;
+	}
+#endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	/* The clock face owns the whole panel. */
 	if (state.clock_face) {

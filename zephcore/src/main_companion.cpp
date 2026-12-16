@@ -39,6 +39,7 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #include "ui_radio_state.h"
 #include "ui_mesh_actions.h"
 #include <helpers/ui/ui_timezone.h>
+#include <helpers/ui/alarm.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #include "display.h"
 #endif
@@ -5505,9 +5506,17 @@ int main(void)
 	mc_display_set_auto_off_ms(companion_mesh.prefs.bl_timeout_ms);
 	mc_display_set_auto_off_window_ms(backlightWindowMs(companion_mesh.prefs));
 	mc_display_set_backlight_pct(companion_mesh.prefs.bl_brightness);
-	mc_display_set_backlight_window(companion_mesh.prefs.bl_start_min,
-					companion_mesh.prefs.bl_end_min);
+	mc_display_set_night_window(companion_mesh.prefs.night_start_min,
+				    companion_mesh.prefs.night_end_min);
+	mc_display_set_night(companion_mesh.prefs.night_mode != 0, companion_mesh.prefs.bl_night);
 	mc_display_set_charge_light(companion_mesh.prefs.charge_light);
+#endif
+#if UI_ALARMS
+	for (int i = 0; i < ALARM_COUNT; i++) {
+		alarm_set((uint8_t)i, (companion_mesh.prefs.alarm_on & (1U << i)) != 0,
+			  companion_mesh.prefs.alarm_min[i], companion_mesh.prefs.alarm_days[i],
+			  companion_mesh.prefs.alarm_tune[i]);
+	}
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	ui_set_clock_face_timeout_s(companion_mesh.prefs.clock_timeout_s);

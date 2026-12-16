@@ -49,6 +49,7 @@
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 #include "display.h"
+#include "alarm.h"
 #endif
 
 #include <zephyr/kernel.h>
@@ -527,6 +528,11 @@ static void clock_settings_enter(void)
 			break;
 		}
 #endif
+#if UI_ALARMS
+	} else if (s->clk_sec >= UI_CLK_SEC_ALARM) {
+		mesh_alarm_step((uint8_t)(s->clk_sec - UI_CLK_SEC_ALARM),
+				(enum mesh_alarm_field)s->clk_sel);
+#endif
 	} else if (s->clk_sec == UI_CLK_SEC_SCREEN) {
 		switch (s->clk_sel) {
 		case UI_CLK_SCREEN_TIMEOUT:
@@ -554,12 +560,20 @@ static void clock_settings_enter(void)
 		case UI_CLK_TIMEOUT:
 			mesh_bl_window_step();
 			break;
+		case UI_CLK_NIGHT:
+			mesh_setting_step(MESH_SETTING_NIGHT);
+			break;
 		case UI_CLK_NIGHT_FROM:
 			mesh_setting_step(MESH_SETTING_NIGHT_FROM);
 			break;
 		case UI_CLK_NIGHT_TO:
 			mesh_setting_step(MESH_SETTING_NIGHT_TO);
 			break;
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		case UI_CLK_NIGHT_LEVEL:
+			mesh_setting_step(MESH_SETTING_NIGHT_LEVEL);
+			break;
+#endif
 #if UI_WRIST_WAKE
 		case UI_CLK_WRIST:
 			mesh_setting_step(MESH_SETTING_WRIST);
@@ -603,6 +617,9 @@ static void clock_settings_step(int dir)
 		s->clk_sec == UI_CLK_SEC_ALERTS ? UI_CLK_ALERT_ITEMS :
 #endif
 		s->clk_sec == UI_CLK_SEC_SCREEN ? UI_CLK_SCREEN_ITEMS :
+#if UI_ALARMS
+		s->clk_sec >= UI_CLK_SEC_ALARM ? UI_CLK_ALARM_ITEMS :
+#endif
 		UI_CLK_BL_ITEMS;
 
 	s->clk_sel = (uint8_t)((s->clk_sel + n + dir) % n);
@@ -1767,10 +1784,80 @@ static void ui_wheel(int dir)
 }
 #endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
+/* 2 taps of the one action button, whichever code the board gives them
+ * (KEY_LEFT, or KEY_B where 2 taps otherwise toggle the LEDs). On the NAV
+ * page: the next waypoint. On the feed: step the list of conversations or
+ * the picker rows back up — "Отмена" is the way out of those — and inside a
+ * conversation go back to the list. False anywhere else. */
+static bool one_button_double_tap(void)
+{
+	if (!ENTER_FROM_HOLD) {
+		return false;
+	}
+	if (ui_pages_current() == UI_PAGE_GPS_HOME) {
+		mesh_wp_cycle();
+		return true;
+	}
+	if (ui_pages_current() != UI_PAGE_PUBLIC) {
+		return false;
+	}
+	if (get_state()->qr_open) {
+		qr_picker_step(-1);
+	} else if (get_state()->chat_open) {
+		chat_close();
+	} else {
+		chat_list_next();
+	}
+	return true;
+}
+#endif
+
+#if UI_ALARMS
+/* A ringing alarm: a key held this long stops it, a shorter press snoozes. */
+#define ALARM_HOLD_MS 1500
+
+static void alarm_hold_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	alarm_stop();
+}
+
+static K_WORK_DELAYABLE_DEFINE(alarm_hold_work, alarm_hold_handler);
+
+/* Takes every key while an alarm rings, and the release of the press that
+ * stopped it. */
+static bool alarm_input(const struct input_event *evt)
+{
+	if (evt->type != INPUT_EV_KEY) {
+		return alarm_ringing() >= 0;
+	}
+	if (evt->value) {
+		if (alarm_ringing() < 0) {
+			return false;
+		}
+		k_work_reschedule(&alarm_hold_work, K_MSEC(ALARM_HOLD_MS));
+		return true;
+	}
+	if (!k_work_delayable_is_pending(&alarm_hold_work)) {
+		/* Released after the hold stopped it, or not ours. */
+		return false;
+	}
+	k_work_cancel_delayable(&alarm_hold_work);
+	alarm_snooze();
+	return true;
+}
+#endif
+
 static void ui_input_cb(struct input_event *evt, void *user_data)
 {
 	ARG_UNUSED(user_data);
 
+#if UI_ALARMS
+	if (alarm_input(evt)) {
+		return;
+	}
+#endif
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY)
 	if (evt->type == INPUT_EV_REL && evt->code == INPUT_REL_WHEEL) {
 		if (evt->value != 0) {
@@ -2075,6 +2162,12 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 	}
 
 	case INPUT_KEY_B:
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
+		/* 2 taps on a board whose second tap code is KEY_B (T114, T1). */
+		if (one_button_double_tap()) {
+			break;
+		}
+#endif
 		/* Toggle LED heartbeat (2 taps stock, 3 on T096) */
 		action_leds_toggle();
 		break;
@@ -2140,25 +2233,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 	case INPUT_KEY_LEFT:
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #ifndef ZEPHCORE_UI_SERVER
-		/* 2 taps of the one button: cycle the waypoints on the NAV page. */
-		if (ENTER_FROM_HOLD && ui_pages_current() == UI_PAGE_GPS_HOME) {
-			mesh_wp_cycle();
-			break;
-		}
-#endif
-		/* 2 taps of the one button on the feed: step the list of
-		 * conversations or the picker rows back up — "Отмена" is
-		 * the way out of those — and inside a conversation go back
-		 * to the list. */
-#ifndef ZEPHCORE_UI_SERVER
-		if (ENTER_FROM_HOLD && ui_pages_current() == UI_PAGE_PUBLIC) {
-			if (get_state()->qr_open) {
-				qr_picker_step(-1);
-			} else if (get_state()->chat_open) {
-				chat_close();
-			} else {
-				chat_list_next();
-			}
+		if (one_button_double_tap()) {
 			break;
 		}
 #endif /* !ZEPHCORE_UI_SERVER */

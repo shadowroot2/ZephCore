@@ -265,11 +265,13 @@ help
 │  ├─ get/set display.rotate (при поддержке поворота панели)
 │  ├─ get/set input.rotate (при дисплее)
 │  ├─ get/set tz.offset (при дисплее)
-│  └─ help ui.bl (при подсветке)
-├─ ui.bl (при подсветке; в списке групп нет, ссылка — последняя строка ui)
+│  └─ help light (при подсветке)
+├─ light (при подсветке; в списке групп нет, ссылка — последняя строка ui)
+│  ├─ nightmode [on|off]
 │  ├─ get/set bl.brightness (1-100 %, при PWM-подсветке)
-│  ├─ get/set bl.end_time (Ч:ММ)
-│  ├─ get/set bl.start_time (Ч:ММ)
+│  ├─ get/set bl.night (1-100 %, при PWM-подсветке)
+│  ├─ get/set bl.night_end (Ч:ММ)
+│  ├─ get/set bl.night_start (Ч:ММ)
 │  └─ get/set bl.timeout (сек, e-paper frontlight; 0 = off)
 ├─ power
 │  ├─ power
@@ -349,7 +351,7 @@ help
 - SX127x не показывает `cad`, `radio.rxgain`, `rxduty` и `dc.restarts`.
 - LED-команды — при соответствующих светодиодах; `ui` скрыта без LED и дисплея.
   `display.rotate` требует поддержки поворота панели; `bl [on|off]` и
-  `bl.timeout`, `bl.start_time`, `bl.end_time` и группа `ui.bl` — отдельной подсветки
+  `bl.timeout`, `bl.night_start`, `bl.night_end` и группа `light` — отдельной подсветки
   (`disp_pwr_enable` или `disp_backlight_pwm` в devicetree), `bl.brightness` — PWM-подсветки
   (`disp_backlight_pwm`);
   настройки часов (`clock.*`, `date.format`) — только у компаньона-часов (`UI_WATCH`, ThinkNode M8),
@@ -398,10 +400,10 @@ get/set leds.radio
 get/set display.rotate
 get/set input.rotate
 get/set tz.offset
-help ui.bl
+help light
 ```
 
-Ответ занимает 145 байт с NUL при пределе 158. Настроек часов (`clock.*`) у серверных ролей нет: они только у компаньона-часов. Настройки подсветки вынесены в `help ui.bl` (до 83 байт), потому что вместе с ними `ui` не помещалась в 158 байт, а в списке групп нет места для новой.
+Ответ занимает 145 байт с NUL при пределе 158. Настроек часов (`clock.*`) у серверных ролей нет: они только у компаньона-часов. Настройки подсветки вынесены в `help light` (до 83 байт), потому что вместе с ними `ui` не помещалась в 158 байт, а в списке групп нет места для новой.
 
 ### help rf и help rf.adv — максимальная конфигурация
 

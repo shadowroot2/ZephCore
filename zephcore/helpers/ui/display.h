@@ -172,17 +172,22 @@ void mc_display_set_backlight_pct(uint8_t pct);
 uint8_t mc_display_get_backlight_pct(void);
 
 /**
- * Day/night window for the backlight, local minutes since midnight: outside
- * [start, end) it stays dark (end < start wraps midnight, equal = all day).
- * mc_display_backlight_clock() feeds the UTC time it is checked against;
- * until a set clock arrives the window is open.
+ * Night mode: with it enabled, in the night [start, end) (local minutes
+ * since midnight, end < start wraps midnight, equal = no night) the
+ * backlight lights at the night brightness (1..100 %, PWM only) and the
+ * message blink, charge light, radio flash (zephcore_night_active()) and
+ * buzzer stay off. mc_display_backlight_clock() feeds the UTC time it is
+ * checked against; until a set clock arrives it is day.
  */
-void mc_display_set_backlight_window(uint16_t start_min, uint16_t end_min);
+void mc_display_set_night_window(uint16_t start_min, uint16_t end_min);
+void mc_display_set_night(bool enabled, uint8_t pct);
+bool mc_display_get_night_mode(void);
+uint8_t mc_display_get_night_pct(void);
 void mc_display_backlight_clock(uint32_t utc_epoch);
 
 /* Charge light (CONFIG_ZEPHCORE_UI_CHARGE_BREATH): true runs the PWM
  * backlight's charge indication while the display is off (not when the
- * backlight is switched off or outside the window); false ends it and
+ * backlight is switched off or at night); false ends it and
  * resets its mode. Polled by the caller; no-op without the option. */
 void mc_display_backlight_breathe(bool on);
 /* The charge light's mode (prefs.charge_light, "bl.charge"). */
@@ -212,8 +217,8 @@ int mc_display_set_rotated(bool rotated);
  * @return true if the panel is currently rotated 180 degrees.
  */
 bool mc_display_is_rotated(void);
-/* The backlight's day window, local minutes (start == end: no window). */
-void mc_display_get_backlight_window(uint16_t *start_min, uint16_t *end_min);
+/* The night of night mode, local minutes (start == end: no night). */
+void mc_display_get_night_window(uint16_t *start_min, uint16_t *end_min);
 
 /**
  * @return true when a raw RGB565-capable color panel is available for

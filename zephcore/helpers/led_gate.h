@@ -37,6 +37,15 @@
 #define ZEPHCORE_HAS_LEDS 1
 #endif
 
+/* The board has a heartbeat LED, the one leds.hb sets. */
+#if defined(__ZEPHYR__)
+#define ZEPHCORE_HAS_HB_LED (DT_NODE_HAS_PROP(DT_ALIAS(led0), gpios) || \
+	DT_NODE_HAS_PROP(DT_ALIAS(led1), gpios) || \
+	DT_NODE_EXISTS(DT_ALIAS(heartbeat_pwm_led)))
+#elif !defined(ZEPHCORE_HAS_HB_LED)
+#define ZEPHCORE_HAS_HB_LED 1
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -106,6 +115,12 @@ void zephcore_leds_set_radio_mode(uint8_t mode);
 
 uint8_t zephcore_leds_hb_mode(void);
 void zephcore_leds_set_hb_mode(uint8_t mode);
+
+/* Night mode ("nightmode on" and inside the night window): the radio
+ * activity flash stays dark and the buzzer silent. Set by the display layer,
+ * which owns the window; read from any thread. */
+bool zephcore_night_active(void);
+void zephcore_night_set(bool night);
 
 /*
  * Shared-pin arbitration: where `lora-tx-led` is `led0`, the radio holds the

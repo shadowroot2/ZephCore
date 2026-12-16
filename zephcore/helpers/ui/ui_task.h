@@ -46,6 +46,13 @@ extern "C" {
 #define UI_TAP_WAKE 0
 #endif
 
+/* A watch with a buzzer has the alarm clocks ("alarm", helpers/ui/alarm.c). */
+#if UI_WATCH && defined(CONFIG_ZEPHCORE_UI_BUZZER)
+#define UI_ALARMS 1
+#else
+#define UI_ALARMS 0
+#endif
+
 /* Update entry: nRF bootloader DFU, or the ESP32 BLE OTA window. Repeaters and
  * room servers with a display get the DFU page on the chips where "start dfu" exists (nRF52, ESP32-S3). */
 #if defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \

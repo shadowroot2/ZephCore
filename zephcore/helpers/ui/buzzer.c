@@ -18,6 +18,7 @@
 #include "buzzer.h"
 #include "haptic.h"
 #include "buzzer_gate.h"
+#include "led_gate.h"
 
 #include <zephyr/device.h>
 #include <zephyr/drivers/pwm.h>
@@ -526,7 +527,7 @@ bool zephcore_buzzer_has_vibrate(void)
 
 bool buzzer_is_quiet(void)
 {
-	return ctx.quiet || ctx.low_battery_quiet;
+	return ctx.quiet || ctx.low_battery_quiet || zephcore_night_active();
 }
 
 bool buzzer_is_user_quiet(void)

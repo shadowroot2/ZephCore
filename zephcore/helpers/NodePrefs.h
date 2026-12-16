@@ -26,6 +26,7 @@
 
 /* bl_window_next_s(): the lit window's presets. */
 #include "backlight_steps.h"
+#include "alarm_rules.h"
 
 /* Mesh time sync is on by default where no GPS sets the clock: GPS switched
  * off for the build, or no GNSS receiver in the devicetree (the capability
@@ -242,10 +243,22 @@ struct NodePrefs {
 	/* PWM backlight brightness while lit, 1..100 % ("bl.brightness"). */
 	uint8_t bl_brightness;
 
-	/* Local minutes since midnight the backlight may light from / until
-	 * ("bl.start_time", "bl.end_time"); equal = all day. */
-	uint16_t bl_start_min;
-	uint16_t bl_end_min;
+	/* Local minutes since midnight the night of night mode runs from / until
+	 * ("bl.night_start", "bl.night_end"); equal = no night. */
+	uint16_t night_start_min;
+	uint16_t night_end_min;
+
+	/* Night mode outside that window ("nightmode") and the PWM backlight's
+	 * brightness then, 1..100 % ("bl.night"). */
+	uint8_t night_mode;
+	uint8_t bl_night;
+
+	/* Alarm clocks ("alarm", CONFIG_ZEPHCORE_UI_ALARMS): a bit per alarm
+	 * that is on; each one's local minute, repeat (ALARM_DAYS_*) and tune. */
+	uint8_t alarm_on;
+	uint16_t alarm_min[ALARM_COUNT];
+	uint8_t alarm_days[ALARM_COUNT];
+	uint8_t alarm_tune[ALARM_COUNT];
 
 	/* Charge light on a PWM backlight ("bl.charge",
 	 * CONFIG_ZEPHCORE_UI_CHARGE_BREATH): CHARGE_LIGHT_*. */
@@ -430,6 +443,24 @@ static inline uint32_t setBacklightEnabled(NodePrefs& prefs, bool enabled)
 #else
 #define BL_BRIGHTNESS_DEFAULT 100
 #endif
+/* The night backlight: dim enough for a dark room. */
+#define BL_NIGHT_DEFAULT 10
+
+/* The CLOCK page's night brightness: 5 -> 10 -> 20 -> 30 -> 50 -> 5 %. From
+ * a level set by "bl.night" it goes to the next step above it. */
+static inline uint8_t stepNightLevel(NodePrefs& prefs)
+{
+	static const uint8_t steps[] = { 5, 10, 20, 30, 50 };
+
+	for (uint8_t step : steps) {
+		if (step > prefs.bl_night) {
+			prefs.bl_night = step;
+			return step;
+		}
+	}
+	prefs.bl_night = steps[0];
+	return steps[0];
+}
 
 #define CHARGE_LIGHT_FADE 0	/* breathing */
 #define CHARGE_LIGHT_ON   1	/* lit all the time */
@@ -750,8 +781,16 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->bl_window_ms        = clampPref<uint32_t>(p->bl_window_ms, 0, 3600000);
 	p->clock_timeout_s     = clampPref<uint16_t>(p->clock_timeout_s, 0, 3600);
 	if (p->bl_brightness == 0 || p->bl_brightness > 100) p->bl_brightness = BL_BRIGHTNESS_DEFAULT;
-	p->bl_start_min        = clampPref<uint16_t>(p->bl_start_min, 0, 1439);
-	p->bl_end_min          = clampPref<uint16_t>(p->bl_end_min, 0, 1439);
+	p->night_start_min     = clampPref<uint16_t>(p->night_start_min, 0, 1439);
+	p->night_end_min       = clampPref<uint16_t>(p->night_end_min, 0, 1439);
+	p->night_mode          = saneBool<uint8_t>(p->night_mode, 0);
+	p->alarm_on           &= (uint8_t)((1U << ALARM_COUNT) - 1U);
+	for (int i = 0; i < ALARM_COUNT; i++) {
+		p->alarm_min[i]  = clampPref<uint16_t>(p->alarm_min[i], 0, 1439);
+		p->alarm_days[i] &= ALARM_DAYS_DAILY;
+		if (p->alarm_tune[i] >= ALARM_TUNES) p->alarm_tune[i] = 0;
+	}
+	if (p->bl_night == 0 || p->bl_night > 100) p->bl_night = BL_NIGHT_DEFAULT;
 	if (p->charge_light > CHARGE_LIGHT_MAX) p->charge_light = CHARGE_LIGHT_FADE;
 	p->clock_12h           = saneBool<uint8_t>(p->clock_12h, 0);
 	p->date_iso            = saneBool<uint8_t>(p->date_iso, 0);
@@ -923,8 +962,16 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 #endif
 	prefs->clock_timeout_s = 10;      // clock face after 10 s without a press
 	prefs->bl_brightness = BL_BRIGHTNESS_DEFAULT; // PWM backlight, 50 % on a watch
-	prefs->bl_start_min = 0;          // backlight all day (start == end)
-	prefs->bl_end_min = 0;
+	prefs->night_start_min = 23 * 60; // the night of nightmode: 23:00..8:00
+	prefs->night_end_min = 8 * 60;
+	prefs->night_mode = 0;            // no night mode
+	prefs->alarm_on = 0;              // alarms off, 7:00 on weekdays
+	for (int i = 0; i < ALARM_COUNT; i++) {
+		prefs->alarm_min[i] = 7 * 60;
+		prefs->alarm_days[i] = ALARM_DAYS_WEEKDAYS;
+		prefs->alarm_tune[i] = 0;
+	}
+	prefs->bl_night = BL_NIGHT_DEFAULT;
 	prefs->charge_light = CHARGE_LIGHT_FADE; // breathe while charging
 	prefs->clock_12h = 0;             // 24-hour clock face
 	prefs->date_iso = 0;              // DD.MM.YYYY on the clock face

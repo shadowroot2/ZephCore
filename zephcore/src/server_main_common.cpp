@@ -1133,7 +1133,8 @@ int server_main(const ServerRole &role)
 	mc_display_set_auto_off_ms(role.prefs->bl_timeout_ms);
 	mc_display_set_auto_off_window_ms(backlightWindowMs(*role.prefs));
 	mc_display_set_backlight_pct(role.prefs->bl_brightness);
-	mc_display_set_backlight_window(role.prefs->bl_start_min, role.prefs->bl_end_min);
+	mc_display_set_night_window(role.prefs->night_start_min, role.prefs->night_end_min);
+	mc_display_set_night(role.prefs->night_mode != 0, role.prefs->bl_night);
 	mc_display_set_charge_light(role.prefs->charge_light);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE

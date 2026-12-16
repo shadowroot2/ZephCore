@@ -1726,7 +1726,7 @@ config ZEPHCORE_UI_CHARGE_BREATH
 	  While on external power, with the display off, the PWM backlight
 	  breathes, stays lit or stays dark (bl.charge fade|on|off; the light
 	  key INPUT_KEY_L steps it). Not when the backlight is switched off
-	  or outside the bl.start_time .. bl.end_time window. On by default
+	  or at night (nightmode). On by default
 	  on a board with a PWM backlight and no LED (the aliases of
 	  ZEPHCORE_HAS_LEDS): its charge indicator.
 

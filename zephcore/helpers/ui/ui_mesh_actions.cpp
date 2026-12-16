@@ -42,6 +42,7 @@ LOG_MODULE_REGISTER(zephcore_ui_actions, CONFIG_ZEPHCORE_UI_ACTIONS_LOG_LEVEL);
 #include <helpers/tz_offset.h>
 #include "ui_radio_state.h"
 #include "ui_timezone.h"
+#include "alarm.h"
 
 /* UI action bit flags — set from input thread, consumed by mesh event loop */
 #define UI_ACTION_FLOOD_ADVERT      BIT(0)
@@ -106,6 +107,8 @@ static uint32_t s_mesh_event_ui_action;
 static atomic_t pending_ui_actions;
 /* BIT(enum mesh_setting): pending_ui_actions has no bit left. */
 static atomic_t pending_settings;
+/* BIT(alarm * MESH_ALARM_FIELDS + field). */
+static atomic_t pending_alarm;
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 /* The GEO page's centre save: pending_ui_actions has no bit left. */
 static atomic_t pending_geo_save;
@@ -380,8 +383,21 @@ extern "C" void mesh_setting_step(enum mesh_setting setting)
 	atomic_or(&pending_settings, BIT(setting));
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+
+extern "C" void mesh_alarm_step(uint8_t idx, enum mesh_alarm_field field)
+{
+	if (idx < ALARM_COUNT && field < MESH_ALARM_FIELDS) {
+		atomic_or(&pending_alarm, BIT(idx * MESH_ALARM_FIELDS + field));
+		k_event_post(s_mesh_events, s_mesh_event_ui_action);
+	}
+}
 #else
 extern "C" void mesh_setting_step(enum mesh_setting setting) { ARG_UNUSED(setting); }
+extern "C" void mesh_alarm_step(uint8_t idx, enum mesh_alarm_field field)
+{
+	ARG_UNUSED(idx);
+	ARG_UNUSED(field);
+}
 extern "C" void mesh_bl_timeout_toggle(void) {}
 extern "C" void mesh_bl_window_step(void) {}
 extern "C" void mesh_charge_light_step(void) {}
@@ -507,6 +523,52 @@ static void settings_hhmm(char *buf, size_t n, const char *key, uint16_t minutes
 	snprintf(buf, n, "set %s %u:%02u", key, (unsigned)(minutes / 60U), (unsigned)(minutes % 60U));
 }
 
+#if UI_ALARMS
+/* The alarm rows' steps, through the CLI like the settings above. */
+static void alarms_apply(uint32_t steps)
+{
+	const NodePrefs &p = s_mesh->prefs;
+	char line[64];
+
+	for (int i = 0; i < ALARM_COUNT; i++) {
+		uint32_t f = steps >> (i * MESH_ALARM_FIELDS);
+		unsigned h = p.alarm_min[i] / 60U, m = p.alarm_min[i] % 60U;
+
+		if (f & BIT(MESH_ALARM_ON)) {
+			bool on = !(p.alarm_on & (1U << i));
+
+			snprintf(line, sizeof(line), "alarm %d %s", i + 1, on ? "on" : "off");
+			settings_cli(line);
+			buzzer_play(on ? MELODY_LED_ON : MELODY_LED_OFF);
+		}
+		if (f & BIT(MESH_ALARM_HOUR)) {
+			snprintf(line, sizeof(line), "set alarm.%d %u:%02u", i + 1, (h + 1U) % 24U, m);
+			settings_cli(line);
+		}
+		if (f & BIT(MESH_ALARM_MINUTE)) {
+			h = p.alarm_min[i] / 60U;
+			snprintf(line, sizeof(line), "set alarm.%d %u:%02u", i + 1, h, (m - m % 5U + 5U) % 60U);
+			settings_cli(line);
+		}
+		if (f & BIT(MESH_ALARM_DAYS)) {
+			char days[24];
+
+			alarm_days_format(alarm_days_next(p.alarm_days[i]), days, sizeof(days));
+			snprintf(line, sizeof(line), "set alarm.%d.days %s", i + 1, days);
+			settings_cli(line);
+		}
+		if (f & BIT(MESH_ALARM_TUNE)) {
+			unsigned t = (p.alarm_tune[i] + 1U) % ALARM_TUNES;
+
+			snprintf(line, sizeof(line), "set alarm.%d.tune %u", i + 1, t + 1U);
+			settings_cli(line);
+			alarm_preview((uint8_t)t);
+		}
+	}
+	ui_request_render();
+}
+#endif
+
 static void settings_apply(uint32_t settings)
 {
 	NodePrefs &p = s_mesh->prefs;
@@ -519,16 +581,37 @@ static void settings_apply(uint32_t settings)
 		snprintf(line, sizeof(line), "set tz.offset %d", h > TZ_OFFSET_MAX ? TZ_OFFSET_MIN : h);
 		settings_cli(line);
 	}
+	if (settings & BIT(MESH_SETTING_NIGHT)) {
+		bool on = p.night_mode == 0;
+
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		/* The LEDS toggle's confirm, before the night silences it. */
+		buzzer_play(on ? MELODY_LED_ON : MELODY_LED_OFF);
+#endif
+		if (on && p.night_start_min == p.night_end_min) {
+			settings_cli("set bl.night_start 23:00");
+			settings_cli("set bl.night_end 8:00");
+		}
+		settings_cli(on ? "nightmode on" : "nightmode off");
+	}
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	if (settings & BIT(MESH_SETTING_NIGHT_LEVEL)) {
+		NodePrefs next = p;
+
+		snprintf(line, sizeof(line), "set bl.night %u", (unsigned)stepNightLevel(next));
+		settings_cli(line);
+	}
+#endif
 	if (settings & (BIT(MESH_SETTING_NIGHT_FROM) | BIT(MESH_SETTING_NIGHT_TO))) {
-		if (p.bl_start_min == p.bl_end_min) {
-			/* No night yet: 22:00 to 7:00 to start from. */
-			settings_cli("set bl.end_time 22:00");
-			settings_cli("set bl.start_time 7:00");
+		if (p.night_start_min == p.night_end_min) {
+			/* No night yet: 23:00 to 8:00 to start from. */
+			settings_cli("set bl.night_start 23:00");
+			settings_cli("set bl.night_end 8:00");
 		} else if (settings & BIT(MESH_SETTING_NIGHT_FROM)) {
-			settings_hhmm(line, sizeof(line), "bl.end_time", (uint16_t)((p.bl_end_min + 30U) % 1440U));
+			settings_hhmm(line, sizeof(line), "bl.night_start", (uint16_t)((p.night_start_min + 30U) % 1440U));
 			settings_cli(line);
 		} else {
-			settings_hhmm(line, sizeof(line), "bl.start_time", (uint16_t)((p.bl_start_min + 30U) % 1440U));
+			settings_hhmm(line, sizeof(line), "bl.night_end", (uint16_t)((p.night_end_min + 30U) % 1440U));
 			settings_cli(line);
 		}
 	}
@@ -582,6 +665,13 @@ extern "C" void mesh_handle_ui_actions(void)
 	if (s_mesh && settings != 0) {
 		settings_apply(settings);
 	}
+#if UI_ALARMS
+	uint32_t alarm_steps = atomic_clear(&pending_alarm);
+
+	if (s_mesh && alarm_steps != 0) {
+		alarms_apply(alarm_steps);
+	}
+#endif
 #endif
 
 	if (!s_mesh || actions == 0) {
@@ -864,6 +954,18 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 	mc_display_backlight_clock(s_rtc_clock->getCurrentTime());
+#endif
+#if UI_ALARMS
+	int fired = alarm_tick(s_rtc_clock->getCurrentTime(), tz_offset_minutes(s_mesh->prefs.tz_offset));
+
+	/* A one-off alarm is done once it rings. */
+	if (fired >= 0 && s_mesh->prefs.alarm_days[fired] == ALARM_DAYS_ONCE) {
+		NodePrefs &p = s_mesh->prefs;
+
+		p.alarm_on &= (uint8_t)~(1U << fired);
+		alarm_set((uint8_t)fired, false, p.alarm_min[fired], p.alarm_days[fired], p.alarm_tune[fired]);
+		s_data_store->savePrefs(p);
+	}
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH)
 	mc_display_backlight_breathe(ui_external_power_present());

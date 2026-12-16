@@ -1228,8 +1228,8 @@ LEDs page and no `leds` commands; they are not in its USB, app or remote help ei
 **Frontlight as the activity light**: a board with no LED can alias `lora-tx-pwm-led` to its
 `disp_backlight_pwm` (ThinkNode M8). `ZephyrBoard` then hands the TX/RX activity to `ui_radio_flash()` in
 `display.c`, which owns that PWM: the frontlight lights for each transmit (per `leds` and `leds.radio`, at
-the backlight brightness) even with the backlight switched off (`bl off`) or outside the
-`bl.start_time`..`bl.end_time` window; it only yields while the backlight or a lit charge light holds the PWM. The board then has the `leds` commands, and the LEDs switch (on a
+the backlight brightness) even with the backlight switched off (`bl off`), never at night (`nightmode`,
+`zephcore_night_active()`); it only yields while the backlight or a lit charge light holds the PWM. The board then has the `leds` commands, and the LEDs switch (on a
 watch, `UI_WATCH`, it is CLOCK → Оповещения → Вспышка instead of the LEDS page; the row cycles
 `leds.radio` off → tx → rx → all). The watch's settings rows that have a CLI command post
 `mesh_setting_step()` (a bit in `pending_settings`, since `pending_ui_actions` is full), and the mesh thread runs
@@ -1266,6 +1266,18 @@ while the clock face is up (`motion_wake_apply()` on the face's show and leave):
 
 Both detectors are pure and pinned by host tests. Either one submits a work item on the system workqueue that
 lights the display as a key press does, only while the clock face is up and the display is off.
+
+### 7.5b Alarm clocks (`helpers/ui/alarm.c`, `helpers/alarm_rules.h`)
+
+`UI_ALARMS` (a watch, `UI_WATCH`, with `CONFIG_ZEPHCORE_UI_BUZZER`): five alarms in `NodePrefs` (`alarm_on`
+bit mask, `alarm_min`, `alarm_days` with a bit per weekday, Monday first, 0 = once, `alarm_tune`), set by the
+`alarm` CLI and the CLOCK page's Будильник sections (`mesh_alarm_step()` → the CLI on the mesh thread), handed to
+`alarm.c` with `alarm_set()`. The mesh thread's clock push calls `alarm_tick()`: an alarm rings when its minute
+on one of its days falls between the previous local time and this one (`alarm_due()`, host-tested; a gap over
+`ALARM_CATCH_UP_S` is a clock jump and rings nothing); the caller switches a once alarm off and saves. Ringing
+runs on the system workqueue: `buzzer_play_force()` (past the mute and night mode) again whenever the tune ends,
+the display kept lit and `render_alarm()` owning the panel, for `ALARM_RING_S`. While it rings the UI takes
+every key (`alarm_input()`): a press held `ALARM_HOLD_MS` stops it, a shorter one snoozes it `ALARM_SNOOZE_S`.
 
 ### 7.6 WiFi / MQTT / TCP Transports
 
@@ -1450,7 +1462,7 @@ and are saved; the page reads its values back from the display layer (`mc_displa
 so the server roles have none): `clock.format`
 (`12|24`), `date.format` (`dd.mm.yyyy|yyyy-mm-dd`; the group lists no ranges in the app and remote help, which
 would not fit 158 bytes with them), and
-`clock.timeout` (the clock face delay, 5-300 s), while `bl [on|off]`, `bl.timeout`, `bl.start_time`/`bl.end_time`
+`clock.timeout` (the clock face delay, 5-300 s), while `bl [on|off]`, `bl.timeout`, `bl.night_start`/`bl.night_end`
 stay on every board with a controllable backlight and `bl.brightness` on every PWM one — the CLOCK page's Brightness has no CLI twin of its own: it is
 `bl.brightness`.
 
@@ -1469,21 +1481,24 @@ on the companion's mesh thread and on the server roles' main thread (`UI_ACTION_
 PWM steps its page off -> 3 -> 5 -> 10 -> 15 -> 20 -> 30 -> 60 s -> off (`stepBacklightTimeout()`), the presets of
 the CLOCK page's Timeout (`bl_window_next_s()`, `helpers/backlight_steps.h`); its hint names the next one. The PWM needs an
 instance of its own: channels of one instance share the period, which the buzzer changes.
-`bl.start_time` .. `bl.end_time` (`bl_start_min`, `bl_end_min`, local minutes) is a day/night window: outside
-it `backlight_set()` keeps the backlight dark, blinks included, while the display works. It wraps midnight when
-the end is earlier, start equal to end is all day, and a clock that is not set leaves it open. The window is
+`bl.night_start` .. `bl.night_end` (`night_start_min`, `night_end_min`, local minutes) is the night of
+night mode (`nightmode`, `night_mode`): with it on, in the night `display.c` lights a PWM backlight at `bl.night`
+(`bl_night`, 1..100 %, default 10) instead of `bl.brightness`, keeps the message blink and the charge light dark,
+and raises `zephcore_night_active()` (`led_gate.c`, every role), which keeps `ZephyrBoard`'s TX/RX flash dark and
+makes `buzzer_is_quiet()` true (vibration stays; `buzzer_play_force()` still sounds). It wraps midnight when
+the end is earlier, start equal to end is no night, and a clock that is not set is day. The window is
 checked against each clock push (`mc_display_backlight_clock()`, next to `ui_set_clock()` on both role loops),
 so it switches up to one push late. With `CONFIG_ZEPHCORE_UI_CHARGE_BREATH` (ThinkNode M8, which has no charge LED),
 while on external power (`ui_external_power_present()`, polled next to the clock push, full charge included) a
 PWM backlight **breathes** (on by default where there is a PWM backlight and no LED — none of `ZEPHCORE_HAS_LEDS`'s
-aliases —, every role; `bl.charge` in the `ui.bl` help) with the display off (`mc_display_backlight_breathe()`): 0 -> `bl.brightness`
+aliases —, every role; `bl.charge` in the `light` help) with the display off (`mc_display_backlight_breathe()`): 0 -> `bl.brightness`
 -> 0 along a squared smoothstep in 40 ms steps, 2.4 s each way, held 1 s at the top and 1 s dark at the bottom. `bl.charge` (`charge_light` in prefs,
 `chg_light` in `prefs.json`, `mc_display_set_charge_light()`) picks breathing (`fade`, the default), lit at
 `bl.brightness` (`on`) or dark (`off`); the CLOCK page's Charge and the light key with the display off on external
 power (`mc_display_charge_light_active()`) step it on the mesh thread (`mesh_charge_light_step()`) and save it. Not
 while the backlight is switched off or outside
 the window; the display coming on takes it over (`breath_lock`), the auto-off hands it back, and
-`mc_display_off()` (power-off) ends it dark. In the remote help the backlight lines are `help ui.bl`, reached from the
+`mc_display_off()` (power-off) ends it dark. In the remote help the backlight lines are `help light`, reached from the
 last line of `ui` on the server roles (their group list is full) and listed among the groups on the companion.
 
 The **Messages** page is the status it has always been — message count,

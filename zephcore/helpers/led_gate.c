@@ -79,6 +79,18 @@ void zephcore_led_radio_hold_pin(bool held)
 	atomic_set(&s_radio_holds_pin, held ? 1 : 0);
 }
 
+static atomic_t s_night;
+
+bool zephcore_night_active(void)
+{
+	return atomic_get(&s_night) != 0;
+}
+
+void zephcore_night_set(bool night)
+{
+	atomic_set(&s_night, night ? 1 : 0);
+}
+
 static atomic_t s_led_brightness_pct = ATOMIC_INIT(ZEPHCORE_LED_DEFAULT_BRIGHTNESS_PCT);
 
 uint8_t zephcore_led_brightness_pct(void)

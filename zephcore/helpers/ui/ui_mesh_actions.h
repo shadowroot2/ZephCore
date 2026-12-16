@@ -112,8 +112,10 @@ void mesh_clock_face_timeout_step(void);
  * mesh thread through the CLI command that sets it. */
 enum mesh_setting {
 	MESH_SETTING_TZ,		/* tz.offset: the next whole hour, -12..+14 */
-	MESH_SETTING_NIGHT_FROM,	/* bl.end_time + 30 min */
-	MESH_SETTING_NIGHT_TO,		/* bl.start_time + 30 min */
+	MESH_SETTING_NIGHT,		/* nightmode on <-> off (23:00..8:00 if no window) */
+	MESH_SETTING_NIGHT_LEVEL,	/* bl.night: 5 -> 10 -> 20 -> 30 -> 50 % */
+	MESH_SETTING_NIGHT_FROM,	/* bl.night_start + 30 min */
+	MESH_SETTING_NIGHT_TO,		/* bl.night_end + 30 min */
 	MESH_SETTING_FALL,		/* fall on <-> off */
 	MESH_SETTING_FALL_SENS,		/* fall.sens 1..5 */
 	MESH_SETTING_FLASH,		/* leds.radio: off -> tx -> rx -> all -> off */
@@ -123,6 +125,16 @@ enum mesh_setting {
 	MESH_SETTING_TAP,		/* bl.tap on <-> off */
 };
 void mesh_setting_step(enum mesh_setting setting);
+/* A watch's alarm row (UI_ALARMS): its next value, as mesh_setting_step. */
+enum mesh_alarm_field {
+	MESH_ALARM_ON,		/* alarm <n> on <-> off */
+	MESH_ALARM_HOUR,	/* the hour + 1 */
+	MESH_ALARM_MINUTE,	/* the minute + 5 */
+	MESH_ALARM_DAYS,	/* alarm_days_next() */
+	MESH_ALARM_TUNE,	/* the next tune, previewed */
+	MESH_ALARM_FIELDS
+};
+void mesh_alarm_step(uint8_t idx, enum mesh_alarm_field field);
 /* Mounting orientation. Both are applied live by the caller (panel remap /
  * axis swap are immediate and cheap); these only persist the choice. */
 void mesh_save_display_rotate(bool rotated);

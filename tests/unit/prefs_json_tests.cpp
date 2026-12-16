@@ -411,22 +411,52 @@ TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to 10 s, sur
 
 TEST(pjson_backlight_level, "UNIT-PJSON-019", "Backlight brightness and day/night window: defaults, prefs.json, range") {
 	NodePrefs p = defaults();
-	CHECK(p.bl_brightness == 100 && p.bl_start_min == 0 && p.bl_end_min == 0);
+	CHECK(p.bl_brightness == 100 && p.night_start_min == 1380 && p.night_end_min == 480);
 
-	p.bl_brightness = 40; p.bl_start_min = 450; p.bl_end_min = 1320;
+	p.bl_brightness = 40; p.night_start_min = 1320; p.night_end_min = 450;
 	MemStream companion, server;
 	CHECK(companionPrefsToJson(p, companion));
 	CHECK(serverPrefsToJson(p, server));
 	NodePrefs client = defaults(), repeater = defaults();
 	CHECK(companionPrefsFromJson(client, companion));
 	CHECK(serverPrefsFromJson(repeater, server));
-	CHECK(client.bl_brightness == 40 && client.bl_start_min == 450 && client.bl_end_min == 1320);
-	CHECK(repeater.bl_brightness == 40 && repeater.bl_start_min == 450 && repeater.bl_end_min == 1320);
+	CHECK(client.bl_brightness == 40 && client.night_start_min == 1320 && client.night_end_min == 450);
+	CHECK(repeater.bl_brightness == 40 && repeater.night_start_min == 1320 && repeater.night_end_min == 450);
 
-	MemStream bad("{zc:{bl_bright:0,bl_start:2000,bl_end:1440}}");
+	MemStream bad("{zc:{bl_bright:0,night_start:2000,night_end:1440}}");
 	NodePrefs b = defaults();
 	CHECK(companionPrefsFromJson(b, bad));
-	CHECK(b.bl_brightness == 100 && b.bl_start_min == 1439 && b.bl_end_min == 1439);
+	CHECK(b.bl_brightness == 100 && b.night_start_min == 1439 && b.night_end_min == 1439);
+}
+
+TEST(pjson_night_mode, "UNIT-PJSON-028", "Night mode and its brightness: defaults, prefs.json, range, CLOCK page steps") {
+	NodePrefs p = defaults();
+	CHECK(p.night_mode == 0 && p.bl_night == 10);
+
+	p.night_mode = 1; p.bl_night = 7;
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.night_mode == 1 && client.bl_night == 7);
+	CHECK(repeater.night_mode == 1 && repeater.bl_night == 7);
+
+	MemStream bad("{zc:{night:5,bl_night:0}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.night_mode == 0 && b.bl_night == 10);
+
+	// 5 -> 10 -> 20 -> 30 -> 50 -> 5; a level set by bl.night goes up a step.
+	p.bl_night = 5;
+	for (uint8_t level : { 10, 20, 30, 50, 5 }) {
+		CHECK(stepNightLevel(p) == level && p.bl_night == level);
+	}
+	p.bl_night = 12;
+	CHECK(stepNightLevel(p) == 20);
+	p.bl_night = 100;
+	CHECK(stepNightLevel(p) == 5);
 }
 
 TEST(pjson_backlight_step, "UNIT-PJSON-020", "The PWM BACKLIGHT page steps off, 10, 20 ... 100 %, off") {

@@ -17,6 +17,8 @@
 #include <helpers/ui/ui_task.h>
 #include <helpers/led_gate.h>
 #include <helpers/ui/display.h>
+#include <helpers/ui/ui_mesh_actions.h>
+#include <helpers/alarm_rules.h>
 
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 /* The conversation list, its feed and the emoji map are display-only: a
@@ -83,8 +85,15 @@ enum ui_clk_section {
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
 	UI_CLK_SEC_ALERTS,	/* the BUZZER page, moved here */
 #endif
+#if UI_ALARMS
+	UI_CLK_SEC_ALARM,	/* "Будильник 1", the first of ALARM_COUNT */
+	UI_CLK_SECTIONS = UI_CLK_SEC_ALARM + ALARM_COUNT
+#else
 	UI_CLK_SECTIONS
+#endif
 };
+/* An alarm's rows: mesh_alarm_step()'s fields. */
+#define UI_CLK_ALARM_ITEMS MESH_ALARM_FIELDS
 enum ui_clk_face_item {
 	UI_CLK_FACE_TZ,		/* tz.offset, whole hours */
 	UI_CLK_TIME_FORMAT,	/* the clock face: 24h, 12h */
@@ -94,8 +103,12 @@ enum ui_clk_face_item {
 enum ui_clk_bl_item {
 	UI_CLK_BRIGHTNESS,	/* off -> 10 ... 100 % -> off (stepBacklightLevel) */
 	UI_CLK_TIMEOUT,		/* the lit window (stepBacklightWindow) */
-	UI_CLK_NIGHT_FROM,	/* bl.end_time: the night begins */
-	UI_CLK_NIGHT_TO,	/* bl.start_time: the night ends */
+	UI_CLK_NIGHT,		/* nightmode on|off */
+	UI_CLK_NIGHT_FROM,	/* bl.night_start */
+	UI_CLK_NIGHT_TO,	/* bl.night_end */
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	UI_CLK_NIGHT_LEVEL,	/* bl.night: the backlight at night */
+#endif
 #if UI_WRIST_WAKE
 	UI_CLK_WRIST,		/* bl.wrist: light on a wrist raise */
 #endif

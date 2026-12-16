@@ -27,8 +27,10 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
 #define CLI_BL_BRIGHTNESS_HELP "get/set bl.brightness (1-100 %)\r\n"
+#define CLI_BL_NIGHT_HELP "get/set bl.night (1-100 %)\r\n"
 #else
 #define CLI_BL_BRIGHTNESS_HELP ""
+#define CLI_BL_NIGHT_HELP ""
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 #define CLI_BL_CHARGE_HELP "get/set bl.charge [fade|on|off]\r\n"
@@ -47,9 +49,9 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 #define CLI_BACKLIGHT_HELP CLI_BL_BRIGHTNESS_HELP CLI_BL_CHARGE_HELP \
-	"get/set bl.end_time (H:MM)\r\nget/set bl.start_time (H:MM)\r\n" \
+	CLI_BL_NIGHT_HELP "get/set bl.night_end (H:MM)\r\nget/set bl.night_start (H:MM)\r\n" \
 	CLI_BL_TAP_HELP "get/set bl.timeout (s)\r\n" CLI_BL_WRIST_HELP
-#define CLI_BL_SWITCH_HELP "bl [on|off]\r\n"
+#define CLI_BL_SWITCH_HELP "bl [on|off]\r\nnightmode [on|off]\r\n"
 #else
 #define CLI_BACKLIGHT_HELP ""
 #define CLI_BL_SWITCH_HELP ""
@@ -61,6 +63,16 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 	"get/set clock.timeout (5-300 s)\r\n"
 #else
 #define CLI_CLOCK_FACE_HELP ""
+#endif
+#if UI_ALARMS
+#define CLI_ALARM_HELP "alarm [1-5] [on|off]\r\nalarm stop\r\n"
+#define CLI_ALARM_GETSET_HELP \
+	"get/set alarm.<n> (H:MM)\r\n" \
+	"get/set alarm.<n>.days [once|daily|weekdays|weekends|mo,tu,...]\r\n" \
+	"get/set alarm.<n>.tune (1-5)\r\n"
+#else
+#define CLI_ALARM_HELP ""
+#define CLI_ALARM_GETSET_HELP ""
 #endif
 
 static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line)
@@ -79,6 +91,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"ver\r\nboard\r\nbat\r\nuptime\r\nadvert\r\nadvert.zerohop\r\n"
 		"clock sync\r\ntz\r\ntime <epoch>\r\n"
 		"sos\r\nsos join [<token>|y]\r\nalerts join [<token>|y]\r\n"
+		CLI_ALARM_HELP
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		"fall on|off\r\n"
 #endif
@@ -123,6 +136,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"set cad.reset\r\nset probe.interval\r\n"
 		"get/set adc.multiplier\r\nget/set advert.interval\r\nget/set advert.loc\r\n"
 		"get/set af\r\n"
+		CLI_ALARM_GETSET_HELP
 		"get/set alerts.group\r\nget/set alerts.group.key\r\nget/set alerts.private\r\n"
 #if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && \
 	CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
@@ -158,8 +172,10 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set input.rotate\r\n"
 #endif
 		"get/set int.thresh\r\nget/set lat\r\n"
-#if ZEPHCORE_HAS_LEDS
+#if ZEPHCORE_HAS_HB_LED
 		"get/set leds.hb\r\n"
+#endif
+#if ZEPHCORE_HAS_LEDS
 		"get/set leds.radio\r\n"
 #endif
 		"get/set lon\r\n"
@@ -372,7 +388,9 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if ZEPHCORE_HAS_LEDS
 		"get/set leds\r\n"
 		"get/set leds.brightness\r\n"
+#if ZEPHCORE_HAS_HB_LED
 		"get/set leds.hb\r\n"
+#endif
 		"get/set leds.radio\r\n"
 #endif
 		"get/set lon\r\n"
@@ -517,8 +535,11 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 		"get/set guest.password\r\nget/set input.rotate\r\nget/set int.thresh\r\n"
 		"get/set lat\r\n"
+#if ZEPHCORE_HAS_HB_LED
+		"get/set leds.hb\r\n"
+#endif
 #if ZEPHCORE_HAS_LEDS
-		"get/set leds.hb\r\nget/set leds.radio\r\n"
+		"get/set leds.radio\r\n"
 #endif
 		"get/set lon\r\n"
 		"get/set loop.detect\r\nget/set meshtimesync\r\nget/set multi.acks\r\n"

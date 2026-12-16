@@ -20,7 +20,7 @@
 
 ### BLE CLI: Companion
 
-Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | nav | tracking | geo | wifi | sos | alerts | extra | ui | ui.bl | clock | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `ui.bl` — при подсветке, `clock` — при часах-заставке (ThinkNode M8); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
+Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | nav | tracking | geo | wifi | sos | alerts | extra | ui | light | clock | alarm | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `light` — при подсветке, `clock` — при часах-заставке (ThinkNode M8); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
 
 ```text
 help
@@ -120,19 +120,27 @@ help
 │  ├─ leds [on|off] (при LED)
 │  ├─ get/set display.rotate (при дисплее)
 │  ├─ get/set input.rotate (при дисплее)
-│  ├─ get/set leds.hb (при LED)
+│  ├─ get/set leds.hb (при heartbeat LED)
 │  └─ get/set leds.radio (при LED)
-├─ ui.bl (при подсветке)
+├─ light (при подсветке)
 │  ├─ bl [on|off]
+│  ├─ nightmode [on|off]
 │  ├─ get/set bl.brightness (при PWM-подсветке)
 │  ├─ get/set bl.charge [fade|on|off] (PWM-подсветка без светодиодов)
-│  ├─ get/set bl.end_time
-│  ├─ get/set bl.start_time
+│  ├─ get/set bl.night (при PWM-подсветке)
+│  ├─ get/set bl.night_end
+│  ├─ get/set bl.night_start
 │  └─ get/set bl.timeout
 ├─ clock (при часах-заставке)
 │  ├─ get/set clock.format [12|24]
 │  ├─ get/set date.format [dd.mm.yyyy|yyyy-mm-dd]
 │  └─ get/set clock.timeout (5-300 s)
+├─ alarm (при часах с зуммером)
+│  ├─ alarm [1-5] [on|off]
+│  ├─ alarm stop
+│  ├─ get/set alarm.<n> (Ч:ММ)
+│  ├─ get/set alarm.<n>.days
+│  └─ get/set alarm.<n>.tune (1-5)
 ├─ power
 │  ├─ bat
 │  ├─ autoshutdown [on|off]
@@ -231,12 +239,14 @@ help
 │  └─ fall on|off | get/set fall.sens (1-5)
 ├─ ui
 │  ├─ buzz [on|off] (при buzzer) | leds [on|off] (при LED)
-│  └─ get/set leds.hb | leds.radio (при LED)
-├─ ui.bl (при подсветке)
+│  └─ get/set leds.hb (при heartbeat LED) | leds.radio (при LED)
+├─ light (при подсветке)
 │  ├─ bl [on|off]
+│  ├─ nightmode [on|off]
 │  ├─ get/set bl.brightness (при PWM-подсветке)
 │  ├─ get/set bl.charge [fade|on|off] (PWM-подсветка без светодиодов)
-│  └─ get/set bl.end_time | bl.start_time | bl.timeout
+│  ├─ get/set bl.night (при PWM-подсветке)
+│  └─ get/set bl.night_end | bl.night_start | bl.timeout
 ├─ clock (при часах-заставке)
 │  ├─ get/set clock.format [12|24]
 │  ├─ get/set date.format [dd.mm.yyyy|yyyy-mm-dd]
@@ -332,12 +342,14 @@ help
 - `get/set buzzer off|on|vibrate|sound` — читает/задаёт режим уведомлений: выключено, звук и вибрация, только вибрация, только звук; зависит от оборудования.
 - `get/set display.rotate` — читает/задаёт разворот дисплея на 180°; только поддерживаемые дисплеи.
 - `get/set bl.brightness` — читает/задаёт яркость PWM-подсветки, пока она горит, 1..100 % (по умолчанию 100); принимает и `40%`. Применяется сразу. На странице BACKLIGHT таких плат нажатие перебирает Выкл → 10 → 20 … 100 % → Выкл. Только платы с `disp_backlight_pwm` в devicetree (ThinkNode M8).
-- `get/set bl.start_time`, `get/set bl.end_time` — дневное окно подсветки по местному времени, формат `Ч:ММ` или `ЧЧ:ММ` (`7:30`, `23:59`); ответ `> 07:30`. Вне окна подсветка не зажигается (и не мигает), экран работает. Окно может переходить через полночь (`19:00`…`7:00` — только ночью); начало равно концу (по умолчанию `00:00`/`00:00`) — без ограничения. Пока время не установлено, ограничения нет. Только платы с отдельной подсветкой.
+- `nightmode [on|off]` — ночной режим (по умолчанию выключен): ночью подсветка горит на яркости `bl.night`, вспышки приёма/передачи, мигание о сообщении, индикация зарядки и звук выключены (вибрация остаётся).
+- `get/set bl.night_start`, `get/set bl.night_end` — начало и конец ночи по местному времени, формат `Ч:ММ` или `ЧЧ:ММ` (`23:00`, `8:00`); ответ `> 23:00`. По умолчанию `23:00`…`8:00`; начало равно концу — ночи нет. Пока время не установлено, ночи нет.
+- `get/set bl.night` — яркость PWM-подсветки ночью, 1-100 % (по умолчанию 10).
 - `get/set bl.timeout` — читает/задаёт окно авто-гашения подсветки после последнего нажатия, секунды (0..3600); `0` — подсветка не включается вовсе. По умолчанию 10 с. Только платы с отдельной подсветкой (e-paper frontlight); экран BACKLIGHT перед LEDS переключает on/off (со звуковым подтверждением, как LEDS) и при включении возвращает последнее выбранное окно.
 - `get/set clock.timeout` — читает/задаёт, через сколько секунд без нажатий на экране появляются часы-заставка (5..300, по умолчанию 10); сохранённый раньше `0` по-прежнему выключает заставку. Заставка — крупное местное время `ЧЧ:ММ`, дата `ДД.ММ.ГГГГ` и заряд батареи; перерисовывается при смене минуты, на e-paper — и при погасшем экране, без подсветки. Первое нажатие при погасшем экране только зажигает подсветку, следующее (пока она горит) убирает заставку и показывает меню. Тот же параметр меняет пункт Watchface → Timeout на странице CLOCK (5, 10, 15, 20, 30, 45, 60, 120, 300 с). Только платы с `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8).
 - `get/set clock.format 12|24` — формат времени на заставке: `24` — `ЧЧ:ММ`, `12` — `Ч:ММ` (полдень и полночь — 12:00) и `AM`/`PM` строкой выше у правого края цифр. Только заставка: верхняя строка и остальные экраны остаются 24-часовыми. Тот же параметр меняет пункт Format → Time на странице CLOCK. Сохраняется (`clock_12h`), по умолчанию `24`. Только платы с `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8).
 - `get/set date.format dd.mm.yyyy|yyyy-mm-dd` — формат даты на заставке: `ДД.ММ.ГГГГ` или `ГГГГ-ММ-ДД`; регистр не важен. Тот же параметр меняет пункт Format → Date на странице CLOCK. Сохраняется (`date_iso`), по умолчанию `dd.mm.yyyy`. Только платы с `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8). В справке приложения и удалённой CLI группа `clock` идёт без диапазонов значений (иначе не помещается в 158 байт), в USB-справке — с ними.
-- `get/set bl.charge fade|on|off` — индикация зарядки подсветкой при погашенном экране и подключённом питании: `fade` — «дышит», `on` — горит, `off` — темно; не при `bl off` и не вне окна `bl.start_time`–`bl.end_time`. Регистр не важен. Тот же параметр меняют пункт Charge на странице CLOCK и кнопка E при зарядке. Сохраняется (`chg_light`). Только платы с `CONFIG_ZEPHCORE_UI_CHARGE_BREATH` — по умолчанию включено при PWM-подсветке и отсутствии светодиодов (ThinkNode M8); в любой роли, группа `help ui.bl`.
+- `get/set bl.charge fade|on|off` — индикация зарядки подсветкой при погашенном экране и подключённом питании: `fade` — «дышит», `on` — горит, `off` — темно; не при `bl off` и не ночью (`nightmode`). Регистр не важен. Тот же параметр меняют пункт Charge на странице CLOCK и кнопка E при зарядке. Сохраняется (`chg_light`). Только платы с `CONFIG_ZEPHCORE_UI_CHARGE_BREATH` — по умолчанию включено при PWM-подсветке и отсутствии светодиодов (ThinkNode M8); в любой роли, группа `help light`.
 - `bl [on|off]` — без аргумента выводит состояние подсветки с окном в секундах (`> on (5 sec)` / `> off (5 sec)`; при `off` — окно, которое вернёт `bl on`), как `leds`; `off` выключает подсветку, как экран BACKLIGHT: сохраняет текущее окно и ставит `bl.timeout` в 0; `on` возвращает последнее выбранное окно (если его нет — штатное окно платы, 10 с) и сразу зажигает подсветку. Ответ `OK - bl on (5 sec)` / `OK - bl off (5 sec)`, состояние переживает перезагрузку. Пока подсветка выключена, уведомления миганием подсветки не зажигают её. Доступно локально (USB/BLE) и удалённо. Только платы с отдельной подсветкой.
 - `get/set dutycycle` — читает/задаёт ограничение доли времени передачи: 1..100%.
 - `get/set extra.sf` — читает/задаёт дополнительные SF для одновременного приёма на LR2021; не для SX1262.

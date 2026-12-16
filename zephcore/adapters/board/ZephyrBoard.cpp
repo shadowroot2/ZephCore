@@ -435,14 +435,15 @@ const char *ZephyrBoard::getManufacturerName() const
 
 void ZephyrBoard::onBeforeTransmit()
 {
-	/* Honour the LED master gate ("set leds off") and then the activity mode
+	/* Honour the LED master gate ("set leds off"), night mode and then the activity mode
 	 * ("set leds.radio"). On a headless repeater this is the only LED that ever
 	 * lights, so both have to be checked here and not just in the UI layer.
 	 * onAfterTransmit() still clears the pin unconditionally, so a gate or mode
 	 * flipped mid-transmit can't strand it lit. */
 #if HAS_TX_LED_PWM || HAS_TX_LED
 	uint8_t mode = zephcore_leds_radio_mode();
-	if (!zephcore_leds_disabled() && !zephcore_led_status_priority_active() &&
+	if (!zephcore_leds_disabled() && !zephcore_night_active() &&
+	    !zephcore_led_status_priority_active() &&
 	    (mode == LEDS_RADIO_TX || mode == LEDS_RADIO_ALL)) {
 		/* A receive blink may still be in flight; take the pin from it so its
 		 * handler doesn't clear the LED partway through this transmit. */
@@ -471,7 +472,8 @@ void ZephyrBoard::onPacketReceived()
 {
 #if HAS_TX_LED_PWM || HAS_TX_LED
 	uint8_t mode = zephcore_leds_radio_mode();
-	if (zephcore_leds_disabled() || zephcore_led_status_priority_active() ||
+	if (zephcore_leds_disabled() || zephcore_night_active() ||
+	    zephcore_led_status_priority_active() ||
 	    (mode != LEDS_RADIO_RX && mode != LEDS_RADIO_ALL)) {
 		return;
 	}

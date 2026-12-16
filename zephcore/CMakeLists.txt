@@ -851,6 +851,13 @@ if(CONFIG_ZEPHCORE_UI_BUZZER)
   )
 endif()
 
+# Alarm clocks: a watch (the clock face) with a buzzer, UI_ALARMS.
+if(CONFIG_ZEPHCORE_UI_BUZZER AND CONFIG_ZEPHCORE_UI_CLOCK_FACE)
+  target_sources(app PRIVATE
+    helpers/ui/alarm.c
+  )
+endif()
+
 if(CONFIG_ZEPHCORE_UI_DISPLAY)
   target_sources(app PRIVATE
     helpers/ui/display.c

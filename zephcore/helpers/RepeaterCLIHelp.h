@@ -177,7 +177,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 		"\nget/set input.rotate\nget/set tz.offset"
 #if MC_DISPLAY_HAS_BACKLIGHT
-		"\nhelp ui.bl"
+		"\nhelp light"
 #endif
 #endif
 		);
@@ -187,13 +187,17 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 	/* Backlight settings, reached from the last line of ui: the group list
 	 * has no room for it. */
 	REMOTE_HELP_STRING(ui_bl,
+		"nightmode [on|off]\n"
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		"get/set bl.brightness\n"
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		"get/set bl.charge [fade|on|off]\n"
 #endif
-		"get/set bl.end_time\nget/set bl.start_time\nget/set bl.timeout");
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		"get/set bl.night\n"
+#endif
+		"get/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout");
 #endif
 #endif
 	REMOTE_HELP_STRING(power,
@@ -310,7 +314,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 #if REPEATER_HELP_HAS_DISPLAY
 #if MC_DISPLAY_HAS_BACKLIGHT
-	if (strcmp(line, "help ui.bl") == 0) return ui_bl;
+	if (strcmp(line, "help light") == 0) return ui_bl;
 #endif
 #endif
 	if (strcmp(line, "help power") == 0) return power;

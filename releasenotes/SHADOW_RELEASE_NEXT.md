@@ -24,8 +24,8 @@ Service Changed is back on, so `start ota` opens the window and nRF Connect Devi
 
 The M8 has no LED, so nothing showed that a message went out. With `leds on` the frontlight now lights for
 each transmit, as the TX LED does on other boards; `leds.radio` picks transmit, receive or both, `leds off`
-turns it off. It answers to `leds` alone: it flashes with the backlight switched off and outside the
-`bl.start_time`..`bl.end_time` window, and only stays out of the way of a backlight that is lit and of a
+turns it off. It answers to `leds` and night mode alone: it flashes with the backlight switched off, not at
+night (`nightmode`), and only stays out of the way of a backlight that is lit and of a
 lit charge light. The switch is CLOCK → Оповещения → Вспышка
 (ВЫКЛ → TX → RX → ВКЛ), and the `leds` commands appear on the M8 with it.
 
@@ -386,9 +386,9 @@ watch.
 
 The CLOCK page, titled НАСТРОЙКИ, reads Экран (Таймаут `10с`, Поворот `0°`/`180°`, Энкодер
 `Прямо`/`Обратно`), Часы (Пояс `UTC+3`, Время `24ч`/`12ч`, Дата `дд.мм.гггг`/`гггг-мм-дд`), Подсветка (Яркость `50%`, Таймаут,
-Ночь с / Ночь до `22:00`/`7:00`/`ВЫКЛ`, Подъём запястья, Двойной тап, Зарядка `Дыхание`/`ВКЛ`/`ВЫКЛ`) and Оповещения (Звук `ВКЛ`/`ВЫКЛ`, Вспышка
+Ночной режим, Ночь с / Ночь до `23:00`/`8:00`/`ВЫКЛ`, Яркость ночью `10%`, Подъём запястья, Двойной тап, Зарядка `Дыхание`/`ВКЛ`/`ВЫКЛ`) and Оповещения (Звук `ВКЛ`/`ВЫКЛ`, Вспышка
 `ВЫКЛ`/`TX`/`RX`/`ВКЛ`, Падение, Чувствит. `1`–`5`). Each row runs the CLI command that sets it
-(`tz.offset`, `bl.start_time`/`bl.end_time`, `bl.wrist`, `bl.tap`, `leds`/`leds.radio`, `fall`, `fall.sens`,
+(`tz.offset`, `nightmode`, `bl.night_start`/`bl.night_end`, `bl.night`, `bl.wrist`, `bl.tap`, `leds`/`leds.radio`, `fall`, `fall.sens`,
 `display.rotate`, `input.rotate`) on the main thread, with the same checks, and saves to `prefs.json`. `input.rotate` now also reverses a
 rotary encoder's turn, on every board that has one. The hints are
 `Нажми для выбора`, `Открыть / E - назад`, `Изменить / E - назад`. The clock face's uptime reads `2д 3ч 15м`.
@@ -460,15 +460,14 @@ Not tested on hardware and not in releases yet.
 
 On the ThinkNode M8 the frontlight dims: `set bl.brightness <1-100>` (default 100 %), and a press on the
 BACKLIGHT page steps off -> 10 -> 20 ... 100 % -> off. On every board with a separate backlight,
-`set bl.start_time <H:MM>` and `set bl.end_time <H:MM>` limit it to a window of local time (`7:30`, `23:59`;
-`19:00` .. `7:00` is night only); outside it the backlight does not light, the screen works. Start equal to end
-(the default) is all day. In the help the backlight settings moved to `help ui.bl`.
+`set bl.night_start <H:MM>` and `set bl.night_end <H:MM>` set the night of `nightmode` (below) in local time
+(`23:30`, `7:00`), by default 23:00 .. 8:00. Start equal to end is no night. In the help the backlight settings moved to `help light`.
 
 While the ThinkNode M8 is on USB and its screen has gone dark, the frontlight slowly fades in and out
 (2.4 s up, 1 s at full, 2.4 s down, 1 s dark; easing into full brightness rather than jumping to it; up
 to `bl.brightness`), a full cell included.
 Button E steps it: lit all the time, then dark, then breathing again (the `bl.charge` setting, saved).
-It stays dark when the backlight is switched off or outside the day/night window; the encoder lights the screen
+It stays dark when the backlight is switched off or at night; the encoder lights the screen
 as usual and the charge light resumes when it times out.
 
 ## ThinkNode M8: NAV page entered with the encoder
@@ -536,9 +535,9 @@ a press toggles it (On → Off → On), with the usual confirmation. The separat
 The same settings are a new CLI group, `help clock` (the brightness is `bl.brightness`, default 50 on the watch):
 `get/set clock.format 12|24`, `get/set date.format` and `get/set clock.timeout` — still the clock face delay, now 5-300 s,
 default 10. The new defaults reach a node with no saved value; one that already saved 30 s / 100 % keeps it.
-`bl [on|off]`, `bl.timeout`, `bl.start_time`/`bl.end_time` stay as they were, on every board with a controllable
+`bl [on|off]`, `bl.timeout`, `bl.night_start`/`bl.night_end` stay as they were, on every board with a controllable
 backlight, and `bl.brightness` on every PWM one. The charge light is `get/set bl.charge fade|on|off` (default
-fade; saved; button E on charge with the screen dark steps and saves it too), in `help ui.bl`, on every board with
+fade; saved; button E on charge with the screen dark steps and saves it too), in `help light`, on every board with
 a PWM backlight and no LED, in every role — the charge light itself is now on by default there.
 
 ## LiPo profile: auto-shutdown at 3.3 V, never below 3.2 V
@@ -756,3 +755,30 @@ tracking.group.key`, `set tracking.private` and `set tracking.group` with them
 (its reply carries a generated key) — are local-only; the key must never fly
 over the air. A group key is shared and cannot be
 revoked for one member: removing someone means re-issuing the group.
+
+## Night mode
+
+`nightmode on` (CLOCK → Подсветка → Ночной режим on a watch; off by default) uses the night from
+`bl.night_start` to `bl.night_end`. Before, the backlight did not light at all at night, which is
+when it is needed most. Now, at night it lights at its own brightness, `set bl.night <1-100>` (default 10 %,
+Яркость ночью 5 → 10 → 20 → 30 → 50 % on the watch), while the transmit/receive flashes, the message blink, the
+charge light and the buzzer stay off; vibration stays. The night is 23:00 .. 8:00 by default (a window
+cleared to start equal to end gets it back when night mode is switched on from the watch). Every role on boards with a separate backlight; `help light`.
+
+The backlight help group `ui.bl` is now `light` (`help light`), and `leds.hb` is listed only on boards with a
+heartbeat LED (not on the ThinkNode M8, whose `leds [on|off]` and `leds.radio` drive the frontlight flash).
+
+## M8: alarm clocks
+
+Five alarms on the watch: CLOCK → Будильник 1..5 (on/off, hour, minutes in 5 min steps, repeat once / daily /
+weekdays / weekends, tune: Звонок, Бип, Мягкая, Бодрая, Марио with a preview), or `alarm`, `set alarm.<n> 7:30`,
+`set alarm.<n>.days mo,we,fr`, `set alarm.<n>.tune 3` (`help alarm`). An alarm rings past the mute and night
+mode for 2 min with the display lit; a short press snoozes it 5 min, a held press (1.5 s) or `alarm stop` stops
+it. A once alarm switches itself off after it rings. On any watch with a buzzer.
+
+## T114, Heltec T1: way out of a conversation
+
+On one-button boards whose two taps give the LED toggle (Heltec T114, Heltec T1), two taps on the PUBLIC page
+did nothing for the feed, so an opened conversation could not be left and the list could not be walked; on the
+NAV page they did not step the waypoints. Two taps there now act as on the other one-button boards (back to the
+list, the previous row, the next waypoint); on the other pages they still toggle the LEDs.
