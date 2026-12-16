@@ -254,11 +254,13 @@ struct NodePrefs {
 	uint8_t bl_night;
 
 	/* Alarm clocks ("alarm", CONFIG_ZEPHCORE_UI_ALARMS): a bit per alarm
-	 * that is on; each one's local minute, repeat (ALARM_DAYS_*) and tune. */
+	 * that is on; each one's local minute, repeat (ALARM_DAYS_*), tune and
+	 * name (UTF-8, "" for "Будильник N"). */
 	uint8_t alarm_on;
 	uint16_t alarm_min[ALARM_COUNT];
 	uint8_t alarm_days[ALARM_COUNT];
 	uint8_t alarm_tune[ALARM_COUNT];
+	char alarm_name[ALARM_COUNT][ALARM_NAME_SIZE];
 
 	/* Charge light on a PWM backlight ("bl.charge",
 	 * CONFIG_ZEPHCORE_UI_CHARGE_BREATH): CHARGE_LIGHT_*. */
@@ -789,6 +791,7 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 		p->alarm_min[i]  = clampPref<uint16_t>(p->alarm_min[i], 0, 1439);
 		p->alarm_days[i] &= ALARM_DAYS_DAILY;
 		if (p->alarm_tune[i] >= ALARM_TUNES) p->alarm_tune[i] = 0;
+		p->alarm_name[i][ALARM_NAME_SIZE - 1] = '\0';
 	}
 	if (p->bl_night == 0 || p->bl_night > 100) p->bl_night = BL_NIGHT_DEFAULT;
 	if (p->charge_light > CHARGE_LIGHT_MAX) p->charge_light = CHARGE_LIGHT_FADE;
@@ -970,6 +973,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 		prefs->alarm_min[i] = 7 * 60;
 		prefs->alarm_days[i] = ALARM_DAYS_WEEKDAYS;
 		prefs->alarm_tune[i] = 0;
+		prefs->alarm_name[i][0] = '\0';
 	}
 	prefs->bl_night = BL_NIGHT_DEFAULT;
 	prefs->charge_light = CHARGE_LIGHT_FADE; // breathe while charging

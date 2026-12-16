@@ -78,23 +78,27 @@ enum ui_page {
 /* The fall detector's accelerometer: the test CMake and the CLI use. */
 #define UI_HAS_FALL (DT_NODE_EXISTS(DT_ALIAS(accel_power)) || \
 	DT_HAS_COMPAT_STATUS_OKAY(silan_sc7a20))
+/* Экран holds display.rotate and input.rotate; without both it is left out. */
+#define UI_CLK_HAS_SCREEN (MC_DISPLAY_ROTATE_SUPPORTED || UI_HAS_WHEEL)
 enum ui_clk_section {
-	UI_CLK_SEC_SCREEN,	/* the face delay, display.rotate, input.rotate */
-	UI_CLK_SEC_WATCHFACE,	/* "Часы": zone and formats */
+	UI_CLK_SEC_WATCHFACE,	/* "Часы": the face delay, zone and formats */
+#if UI_ALARMS
+	UI_CLK_SEC_ALARMS,	/* "Будильники": the alarms, each a level of its own */
+#endif
 	UI_CLK_SEC_BACKLIGHT,
+#if UI_CLK_HAS_SCREEN
+	UI_CLK_SEC_SCREEN,	/* display.rotate, input.rotate */
+#endif
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
 	UI_CLK_SEC_ALERTS,	/* the BUZZER page, moved here */
 #endif
-#if UI_ALARMS
-	UI_CLK_SEC_ALARM,	/* "Будильник 1", the first of ALARM_COUNT */
-	UI_CLK_SECTIONS = UI_CLK_SEC_ALARM + ALARM_COUNT
-#else
 	UI_CLK_SECTIONS
-#endif
 };
-/* An alarm's rows: mesh_alarm_step()'s fields. */
-#define UI_CLK_ALARM_ITEMS MESH_ALARM_FIELDS
+/* An alarm's rows: its name (set with the CLI), then mesh_alarm_step()'s
+ * fields, field = row - 1. */
+#define UI_CLK_ALARM_ITEMS (1 + MESH_ALARM_FIELDS)
 enum ui_clk_face_item {
+	UI_CLK_FACE_DELAY,	/* the clock face delay (stepClockFaceTimeout) */
 	UI_CLK_FACE_TZ,		/* tz.offset, whole hours */
 	UI_CLK_TIME_FORMAT,	/* the clock face: 24h, 12h */
 	UI_CLK_DATE_FORMAT,	/* the clock face: dd.mm.YYYY, YYYY-mm-dd */
@@ -102,13 +106,13 @@ enum ui_clk_face_item {
 };
 enum ui_clk_bl_item {
 	UI_CLK_BRIGHTNESS,	/* off -> 10 ... 100 % -> off (stepBacklightLevel) */
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	UI_CLK_NIGHT_LEVEL,	/* bl.night: the backlight at night */
+#endif
 	UI_CLK_TIMEOUT,		/* the lit window (stepBacklightWindow) */
 	UI_CLK_NIGHT,		/* nightmode on|off */
 	UI_CLK_NIGHT_FROM,	/* bl.night_start */
 	UI_CLK_NIGHT_TO,	/* bl.night_end */
-#if MC_DISPLAY_HAS_BACKLIGHT_PWM
-	UI_CLK_NIGHT_LEVEL,	/* bl.night: the backlight at night */
-#endif
 #if UI_WRIST_WAKE
 	UI_CLK_WRIST,		/* bl.wrist: light on a wrist raise */
 #endif
@@ -132,7 +136,6 @@ enum ui_clk_alert_item {
 	UI_CLK_ALERT_ITEMS
 };
 enum ui_clk_screen_item {
-	UI_CLK_SCREEN_TIMEOUT,	/* the clock face delay (stepClockFaceTimeout) */
 #if MC_DISPLAY_ROTATE_SUPPORTED
 	UI_CLK_SCREEN_ROTATE,	/* display.rotate */
 #endif
@@ -278,10 +281,12 @@ struct ui_state {
 	bool     wrist_wake;		/* bl.wrist is running */
 	bool     tap_wake;		/* bl.tap is running */
 	/* The CLOCK page: 0 the page, 1 its sections, 2 the settings of
-	 * section clk_sec; clk_sel the highlighted row on that level. */
+	 * section clk_sec (Будильники: its alarms), 3 the settings of alarm
+	 * clk_alarm; clk_sel the highlighted row on that level. */
 	uint8_t  clk_level;
 	uint8_t  clk_sec;
 	uint8_t  clk_sel;
+	uint8_t  clk_alarm;
 
 	/* Offgrid mode (client repeat) */
 	bool     offgrid_enabled;    /* true = forwarding packets */

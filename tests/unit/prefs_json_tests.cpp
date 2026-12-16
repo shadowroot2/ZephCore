@@ -459,6 +459,28 @@ TEST(pjson_night_mode, "UNIT-PJSON-028", "Night mode and its brightness: default
 	CHECK(stepNightLevel(p) == 5);
 }
 
+TEST(pjson_alarm_name, "UNIT-PJSON-029", "Alarm names: empty by default, kept in prefs.json, terminated on load") {
+	NodePrefs p = defaults();
+	for (int i = 0; i < ALARM_COUNT; i++) {
+		CHECK(p.alarm_name[i][0] == '\0');
+	}
+
+	strcpy(p.alarm_name[0], "Покормить кота");
+	strcpy(p.alarm_name[4], "a \"b\"");
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, out));
+	CHECK(strcmp(back.alarm_name[0], "Покормить кота") == 0);
+	CHECK(strcmp(back.alarm_name[4], "a \"b\"") == 0);
+	CHECK(back.alarm_name[1][0] == '\0');
+
+	MemStream long_name("{zc:{alarm2_name:\"0123456789012345678901234567890123456789\"}}");
+	NodePrefs l = defaults();
+	CHECK(companionPrefsFromJson(l, long_name));
+	CHECK(strlen(l.alarm_name[1]) == ALARM_NAME_SIZE - 1);
+}
+
 TEST(pjson_backlight_step, "UNIT-PJSON-020", "The PWM BACKLIGHT page steps off, 10, 20 ... 100 %, off") {
 	NodePrefs p = defaults();
 	p.bl_timeout_ms = 5000;

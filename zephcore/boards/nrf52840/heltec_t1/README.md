@@ -160,10 +160,7 @@ backwards.
 | Button | Pin | Gesture | Action |
 | --- | --- | --- | --- |
 | User (S3) | P1.10 | 1 tap | page next |
-| | | 2 taps | LED heartbeat toggle |
-| | | 3 taps | notification mode |
-| | | 4 taps | GPS on/off |
-| | | 5 taps | flood advert |
+| | | 2 taps | page previous / back |
 | | | hold 1 s | page enter |
 | Function (S2) | P0.14 | press | page previous |
 

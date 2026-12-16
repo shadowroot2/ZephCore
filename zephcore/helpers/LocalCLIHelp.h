@@ -69,6 +69,7 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #define CLI_ALARM_GETSET_HELP \
 	"get/set alarm.<n> (H:MM)\r\n" \
 	"get/set alarm.<n>.days [once|daily|weekdays|weekends|mo,tu,...]\r\n" \
+	"get/set alarm.<n>.name [text]\r\n" \
 	"get/set alarm.<n>.tune (1-5)\r\n"
 #else
 #define CLI_ALARM_HELP ""

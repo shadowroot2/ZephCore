@@ -20,6 +20,8 @@ extern "C" {
 
 #define ALARM_COUNT 5
 #define ALARM_TUNES 5
+/* An alarm's name in bytes with the NUL: 16 Cyrillic letters. */
+#define ALARM_NAME_SIZE 33
 
 /* Repeat: a bit per weekday, bit 0 Monday .. bit 6 Sunday; none = once. */
 #define ALARM_DAYS_ONCE     0x00

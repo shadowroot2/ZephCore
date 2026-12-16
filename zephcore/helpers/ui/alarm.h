@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: MIT
  *
  * Five alarms on local time. A due alarm rings its tune over and over, past
- * the buzzer mute and night mode, with the display lit, for ALARM_RING_S; a
- * short press snoozes it ALARM_SNOOZE_S, a held one stops it. The settings
+ * the buzzer mute and night mode, with the display lit, for ALARM_RING_S; the
+ * UI's keys snooze it ALARM_SNOOZE_S or stop it (ui_task.c alarm_input()). The settings
  * live in NodePrefs ("alarm"); the mesh thread hands them over with
  * alarm_set() and ticks the clock with alarm_tick().
  */
@@ -14,6 +14,7 @@
 #define ZEPHCORE_ALARM_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <helpers/alarm_rules.h>
 
@@ -26,6 +27,10 @@ extern const char *const alarm_tune_names[ALARM_TUNES];
 
 void alarm_set(uint8_t idx, bool on, uint16_t minute, uint8_t days, uint8_t tune);
 void alarm_get(uint8_t idx, bool *on, uint16_t *minute, uint8_t *days, uint8_t *tune);
+/* The name (UTF-8, at most ALARM_NAME_SIZE with the NUL; "" for the
+ * default); alarm_name() gives it or "Будильник N". */
+void alarm_set_name(uint8_t idx, const char *name);
+void alarm_name(uint8_t idx, char *buf, size_t len);
 
 /* The mesh thread's clock push (UTC, display offset): rings a due alarm and
  * returns its index, else -1. The first tick only takes the time. */

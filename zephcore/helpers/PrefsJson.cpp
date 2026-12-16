@@ -93,17 +93,18 @@ protected:
 		def("bl_tap", _p->bl_tap);
 		def("alarm_on", _p->alarm_on);
 		for (int i = 0; i < ALARM_COUNT; i++) {
-			static const char *const keys[ALARM_COUNT][3] = {
-				{ "alarm1_min", "alarm1_days", "alarm1_tune" },
-				{ "alarm2_min", "alarm2_days", "alarm2_tune" },
-				{ "alarm3_min", "alarm3_days", "alarm3_tune" },
-				{ "alarm4_min", "alarm4_days", "alarm4_tune" },
-				{ "alarm5_min", "alarm5_days", "alarm5_tune" },
+			static const char *const keys[ALARM_COUNT][4] = {
+				{ "alarm1_min", "alarm1_days", "alarm1_tune", "alarm1_name" },
+				{ "alarm2_min", "alarm2_days", "alarm2_tune", "alarm2_name" },
+				{ "alarm3_min", "alarm3_days", "alarm3_tune", "alarm3_name" },
+				{ "alarm4_min", "alarm4_days", "alarm4_tune", "alarm4_name" },
+				{ "alarm5_min", "alarm5_days", "alarm5_tune", "alarm5_name" },
 			};
 
 			def(keys[i][0], _p->alarm_min[i]);
 			def(keys[i][1], _p->alarm_days[i]);
 			def(keys[i][2], _p->alarm_tune[i]);
+			def(keys[i][3], _p->alarm_name[i], sizeof(_p->alarm_name[i]));
 		}
 		def("pwr_sav_set", _p->powersaving_set);
 		def("gps_stby", _p->gps_standby_max);

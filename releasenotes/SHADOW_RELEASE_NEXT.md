@@ -384,9 +384,10 @@ watch.
 
 ## The M8 CLOCK page in Russian
 
-The CLOCK page, titled НАСТРОЙКИ, reads Экран (Таймаут `10с`, Поворот `0°`/`180°`, Энкодер
-`Прямо`/`Обратно`), Часы (Пояс `UTC+3`, Время `24ч`/`12ч`, Дата `дд.мм.гггг`/`гггг-мм-дд`), Подсветка (Яркость `50%`, Таймаут,
-Ночной режим, Ночь с / Ночь до `23:00`/`8:00`/`ВЫКЛ`, Яркость ночью `10%`, Подъём запястья, Двойной тап, Зарядка `Дыхание`/`ВКЛ`/`ВЫКЛ`) and Оповещения (Звук `ВКЛ`/`ВЫКЛ`, Вспышка
+The CLOCK page, titled НАСТРОЙКИ, reads Часы (Отображать через `10с`, Пояс `UTC+3`, Время `24ч`/`12ч`,
+Дата `дд.мм.гггг`/`гггг-мм-дд`), Будильники (Будильник 1..5), Подсветка (Яркость `50%`, Яркость ночью `10%`,
+Таймаут, Ночной режим, Ночь с / Ночь до `23:00`/`8:00`/`ВЫКЛ`, Подъём запястья, Двойной тап, Зарядка `Дыхание`/`ВКЛ`/`ВЫКЛ`),
+Экран (Поворот `0°`/`180°`, Энкодер `Прямо`/`Обратно`) and Оповещения (Звук `ВКЛ`/`ВЫКЛ`, Вспышка
 `ВЫКЛ`/`TX`/`RX`/`ВКЛ`, Падение, Чувствит. `1`–`5`). Each row runs the CLI command that sets it
 (`tz.offset`, `nightmode`, `bl.night_start`/`bl.night_end`, `bl.night`, `bl.wrist`, `bl.tap`, `leds`/`leds.radio`, `fall`, `fall.sens`,
 `display.rotate`, `input.rotate`) on the main thread, with the same checks, and saves to `prefs.json`. `input.rotate` now also reverses a
@@ -770,15 +771,24 @@ heartbeat LED (not on the ThinkNode M8, whose `leds [on|off]` and `leds.radio` d
 
 ## M8: alarm clocks
 
-Five alarms on the watch: CLOCK → Будильник 1..5 (on/off, hour, minutes in 5 min steps, repeat once / daily /
-weekdays / weekends, tune: Звонок, Бип, Мягкая, Бодрая, Марио with a preview), or `alarm`, `set alarm.<n> 7:30`,
-`set alarm.<n>.days mo,we,fr`, `set alarm.<n>.tune 3` (`help alarm`). An alarm rings past the mute and night
-mode for 2 min with the display lit; a short press snoozes it 5 min, a held press (1.5 s) or `alarm stop` stops
-it. A once alarm switches itself off after it rings. On any watch with a buzzer.
+Five alarms on the watch: CLOCK → Будильники → Будильник 1..5 (on/off, hour, minutes in 5 min steps, repeat
+once / daily / weekdays / weekends, tune: Grieg's Morning Mood, Für Elise, Ode to Joy, Eine kleine Nachtmusik or
+the Mario theme, with a preview), or `alarm`, `set alarm.<n> 7:30`,
+`set alarm.<n>.days mo,we,fr`, `set alarm.<n>.tune 3`, `set alarm.<n>.name На работу` (`help alarm`). Each alarm
+has a name, «Будильник 1».. by default: the list, the first row of an alarm and the ringing screen show it, cut to
+the panel's width. An alarm rings past the mute and night
+mode, the tune over and over for at most 2 min, the display showing a bell, the name and the time now; button E or
+`alarm stop` stops it, the encoder's press snoozes it 5 min (a press held 1.5 s stops it too). A once alarm switches itself off after it rings. On any watch with a buzzer.
 
-## T114, Heltec T1: way out of a conversation
+## Chat list: the unread count stays on its row
 
-On one-button boards whose two taps give the LED toggle (Heltec T114, Heltec T1), two taps on the PUBLIC page
-did nothing for the feed, so an opened conversation could not be left and the list could not be walked; on the
-NAV page they did not step the waypoints. Two taps there now act as on the other one-button boards (back to the
-list, the previous row, the next waypoint); on the other pages they still toggle the LEDs.
+A long chat, group or room name with unread messages pushed « (2)» onto the next row, over the next name. The
+name is now cut to the panel's width short of the count, on every board.
+
+## Boards with a screen: taps only turn pages
+
+Heltec T114, Heltec T1, Heltec T096, Heltec Wireless Tracker V2, Wio Tracker L1 (and L1 1W) and GAT562 30S toggled
+the LEDs, the sound, GPS and advert with 2 to 5 taps; on T114 and T1 two taps therefore could not leave a
+conversation or go back a page. Every board with a screen now has the T-Echo ladder: 1 tap next page, 2 taps back
+(the previous page, out of a conversation, the previous row, the next NAV waypoint). The LEDs, the sound, GPS,
+tracking and advert are on their pages or in the menu. Boards without a screen keep their taps.

@@ -188,12 +188,14 @@ static int cliOnOff(const char* arg, int def_val) {
 
 #if UI_ALARMS
 #include <helpers/ui/alarm.h>
+#include <helpers/UTF8Helpers.h>
 
 /* Hands one alarm's settings to the ringer. */
 static void alarmApply(const NodePrefs *p, int i)
 {
 	alarm_set((uint8_t)i, (p->alarm_on & (1U << i)) != 0, p->alarm_min[i], p->alarm_days[i],
 		  p->alarm_tune[i]);
+	alarm_set_name((uint8_t)i, p->alarm_name[i]);
 }
 
 /* "1".."5" at s: the index, and past it; -1 if not one. */
@@ -206,15 +208,17 @@ static int alarmIndex(const char *s, const char **rest)
 	return s[0] - '1';
 }
 
-/* "1 on 7:30 weekdays tune 1" */
+/* "1 on 7:30 weekdays tune 1 На работу" */
 static int alarmLine(const NodePrefs *p, int i, char *buf, size_t len)
 {
 	char days[24];
+	char name[ALARM_NAME_SIZE];
 
 	alarm_days_format(p->alarm_days[i], days, sizeof(days));
-	return snprintf(buf, len, "%d %s %u:%02u %s tune %u", i + 1,
+	alarm_name((uint8_t)i, name, sizeof(name));
+	return snprintf(buf, len, "%d %s %u:%02u %s tune %u %s", i + 1,
 			(p->alarm_on & (1U << i)) ? "on" : "off", (unsigned)(p->alarm_min[i] / 60),
-			(unsigned)(p->alarm_min[i] % 60), days, (unsigned)p->alarm_tune[i] + 1U);
+			(unsigned)(p->alarm_min[i] % 60), days, (unsigned)p->alarm_tune[i] + 1U, name);
 }
 
 /* "alarm", "alarm <n>", "alarm <n> on|off", "alarm stop"; arg is past
@@ -1500,12 +1504,17 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 #endif
 #if UI_ALARMS
 	} else if (memcmp(config, "alarm.", 6) == 0) {
-		/* alarm.<n>, alarm.<n>.days, alarm.<n>.tune */
+		/* alarm.<n>, alarm.<n>.days, alarm.<n>.tune, alarm.<n>.name */
 		const char *rest;
 		int i = alarmIndex(&config[6], &rest);
 
 		if (i < 0) {
-			strcpy(reply, "Error: alarm.<1-5>[.days|.tune]");
+			strcpy(reply, "Error: alarm.<1-5>[.days|.tune|.name]");
+		} else if (strcmp(rest, ".name") == 0) {
+			char name[ALARM_NAME_SIZE];
+
+			alarm_name((uint8_t)i, name, sizeof(name));
+			snprintf(reply, CLI_REPLY_SIZE, "> %s", name);
 		} else if (strcmp(rest, ".days") == 0) {
 			char days[24];
 
@@ -2254,7 +2263,8 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		}
 #if UI_ALARMS
 	} else if (memcmp(config, "alarm.", 6) == 0) {
-		/* alarm.<n> H:MM, alarm.<n>.days <repeat>, alarm.<n>.tune <1-5> */
+		/* alarm.<n> H:MM, alarm.<n>.days <repeat>, alarm.<n>.tune <1-5>,
+		 * alarm.<n>.name [text] (none: back to "Будильник N") */
 		const char *rest;
 		int i = alarmIndex(&config[6], &rest);
 		bool ok = false;
@@ -2281,10 +2291,18 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 				_prefs->alarm_tune[i] = (uint8_t)(t - 1);
 				ok = true;
 			}
+		} else if (i >= 0 && (strcmp(rest, ".name") == 0 || strncmp(rest, ".name ", 6) == 0)) {
+			const char *name = rest[5] == ' ' ? rest + 6 : "";
+			size_t n = strlen(name);
+
+			if (n < ALARM_NAME_SIZE && mesh::validUtf8PrefixLength(name, n) == n) {
+				memcpy(_prefs->alarm_name[i], name, n + 1);
+				ok = true;
+			}
 		}
 		if (!ok) {
 			strcpy(reply, "Error: alarm.<1-5> H:MM | .days once|daily|weekdays|weekends|mo,tu,... "
-				      "| .tune <1-5>");
+				      "| .tune <1-5> | .name <up to 32 bytes>");
 		} else {
 			savePrefs();
 			alarmApply(_prefs, i);

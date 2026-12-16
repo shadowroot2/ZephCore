@@ -140,6 +140,7 @@ help
 │  ├─ alarm stop
 │  ├─ get/set alarm.<n> (Ч:ММ)
 │  ├─ get/set alarm.<n>.days
+│  ├─ get/set alarm.<n>.name [текст]
 │  └─ get/set alarm.<n>.tune (1-5)
 ├─ power
 │  ├─ bat

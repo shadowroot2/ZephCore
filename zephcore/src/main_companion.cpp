@@ -5516,6 +5516,7 @@ int main(void)
 		alarm_set((uint8_t)i, (companion_mesh.prefs.alarm_on & (1U << i)) != 0,
 			  companion_mesh.prefs.alarm_min[i], companion_mesh.prefs.alarm_days[i],
 			  companion_mesh.prefs.alarm_tune[i]);
+		alarm_set_name((uint8_t)i, companion_mesh.prefs.alarm_name[i]);
 	}
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE

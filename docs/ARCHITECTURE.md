@@ -1270,14 +1270,16 @@ lights the display as a key press does, only while the clock face is up and the 
 ### 7.5b Alarm clocks (`helpers/ui/alarm.c`, `helpers/alarm_rules.h`)
 
 `UI_ALARMS` (a watch, `UI_WATCH`, with `CONFIG_ZEPHCORE_UI_BUZZER`): five alarms in `NodePrefs` (`alarm_on`
-bit mask, `alarm_min`, `alarm_days` with a bit per weekday, Monday first, 0 = once, `alarm_tune`), set by the
-`alarm` CLI and the CLOCK page's Будильник sections (`mesh_alarm_step()` → the CLI on the mesh thread), handed to
-`alarm.c` with `alarm_set()`. The mesh thread's clock push calls `alarm_tick()`: an alarm rings when its minute
+bit mask, `alarm_min`, `alarm_days` with a bit per weekday, Monday first, 0 = once, `alarm_tune`, `alarm_name`
+of up to `ALARM_NAME_SIZE` - 1 UTF-8 bytes, "" for "Будильник N"), set by the `alarm` CLI and the CLOCK page's Будильники
+section, a level per alarm whose first row is the name (`mesh_alarm_step()` → the CLI on the mesh thread), handed to
+`alarm.c` with `alarm_set()` and `alarm_set_name()`. The UI cuts a name to the panel's width. The mesh thread's clock push calls `alarm_tick()`: an alarm rings when its minute
 on one of its days falls between the previous local time and this one (`alarm_due()`, host-tested; a gap over
 `ALARM_CATCH_UP_S` is a clock jump and rings nothing); the caller switches a once alarm off and saves. Ringing
 runs on the system workqueue: `buzzer_play_force()` (past the mute and night mode) again whenever the tune ends,
 the display kept lit and `render_alarm()` owning the panel, for `ALARM_RING_S`. While it rings the UI takes
-every key (`alarm_input()`): a press held `ALARM_HOLD_MS` stops it, a shorter one snoozes it `ALARM_SNOOZE_S`.
+every key (`alarm_input()`): the light key (`INPUT_KEY_L`) stops it, any other press snoozes it `ALARM_SNOOZE_S`, and
+one held `ALARM_HOLD_MS` stops it too (a watch without the light key). `render_alarm()` draws a bell and the time now.
 
 ### 7.6 WiFi / MQTT / TCP Transports
 
@@ -1621,12 +1623,17 @@ DFU, Shutdown.
 
 ### 8.3 Multi-Tap Input
 
-Single button; tap-count → key-code mapping comes from the board's devicetree `tap-codes` (up to 5). Typical mapping:
+Single button; tap-count → key-code mapping comes from the board's devicetree `tap-codes` (up to 6). A board
+without a screen:
 - 1 tap → Page next
 - 2 taps → LED heartbeat toggle
 - 3 taps → Notification mode (sound+vibrate → vibrate → silent → sound → …; boards with no motor fall back to a plain on/off toggle)
 - 4 taps → GPS toggle
 - 5 taps → Flood advert (immediate, no delay)
+
+A board with a screen has only `<KEY_1 KEY_LEFT>`: 1 tap → page next, 2 taps → page previous / back. The LEDs,
+the sound, GPS, tracking and advert are its pages' (LEDS, BUZZER, GPS, TRACKING, ADVERT) or its menu's; a hardware
+GPS switch (`INPUT_KEY_G`, ThinkNode M1/M5) is not a tap.
 
 The headless SOS/advert gesture is a capability selected by
 `CONFIG_ZEPHCORE_HEADLESS_SOS_ADVERT_GESTURE`, currently enabled on T1000-E and

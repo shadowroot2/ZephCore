@@ -497,11 +497,23 @@ static void clock_settings_enter(void)
 		s->clk_level = 2;
 		s->clk_sec = s->clk_sel;
 		s->clk_sel = 0;
+#if UI_ALARMS
+	} else if (s->clk_sec == UI_CLK_SEC_ALARMS && s->clk_level == 2) {
+		s->clk_level = 3;
+		s->clk_alarm = s->clk_sel;
+		s->clk_sel = 0;
+	} else if (s->clk_sec == UI_CLK_SEC_ALARMS) {
+		if (s->clk_sel > 0) {
+			mesh_alarm_step(s->clk_alarm, (enum mesh_alarm_field)(s->clk_sel - 1));
+		}
+#endif
 	} else if (s->clk_sec == UI_CLK_SEC_WATCHFACE) {
 		if (s->clk_sel == UI_CLK_TIME_FORMAT) {
 			mesh_clock_format_toggle();
 		} else if (s->clk_sel == UI_CLK_DATE_FORMAT) {
 			mesh_date_format_toggle();
+		} else if (s->clk_sel == UI_CLK_FACE_DELAY) {
+			mesh_clock_face_timeout_step();
 		} else {
 			mesh_setting_step(MESH_SETTING_TZ);
 		}
@@ -528,16 +540,9 @@ static void clock_settings_enter(void)
 			break;
 		}
 #endif
-#if UI_ALARMS
-	} else if (s->clk_sec >= UI_CLK_SEC_ALARM) {
-		mesh_alarm_step((uint8_t)(s->clk_sec - UI_CLK_SEC_ALARM),
-				(enum mesh_alarm_field)s->clk_sel);
-#endif
+#if UI_CLK_HAS_SCREEN
 	} else if (s->clk_sec == UI_CLK_SEC_SCREEN) {
 		switch (s->clk_sel) {
-		case UI_CLK_SCREEN_TIMEOUT:
-			mesh_clock_face_timeout_step();
-			break;
 #if MC_DISPLAY_ROTATE_SUPPORTED
 		case UI_CLK_SCREEN_ROTATE:
 			mesh_setting_step(MESH_SETTING_ROTATE);
@@ -552,6 +557,7 @@ static void clock_settings_enter(void)
 		default:
 			break;
 		}
+#endif
 	} else {
 		switch (s->clk_sel) {
 		case UI_CLK_BRIGHTNESS:
@@ -603,7 +609,7 @@ static void clock_settings_back(void)
 	struct ui_state *s = get_state();
 
 	s->clk_level--;
-	s->clk_sel = s->clk_level == 1 ? s->clk_sec : 0;
+	s->clk_sel = s->clk_level == 1 ? s->clk_sec : s->clk_level == 2 ? s->clk_alarm : 0;
 	ui_request_render_now();
 }
 
@@ -611,14 +617,17 @@ static void clock_settings_back(void)
 static void clock_settings_step(int dir)
 {
 	struct ui_state *s = get_state();
-	int n = s->clk_level != 2 ? UI_CLK_SECTIONS :
+	int n = s->clk_level < 2 ? UI_CLK_SECTIONS :
+#if UI_ALARMS
+		s->clk_sec == UI_CLK_SEC_ALARMS ?
+			(s->clk_level == 3 ? UI_CLK_ALARM_ITEMS : ALARM_COUNT) :
+#endif
 		s->clk_sec == UI_CLK_SEC_WATCHFACE ? UI_CLK_FACE_ITEMS :
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
 		s->clk_sec == UI_CLK_SEC_ALERTS ? UI_CLK_ALERT_ITEMS :
 #endif
+#if UI_CLK_HAS_SCREEN
 		s->clk_sec == UI_CLK_SEC_SCREEN ? UI_CLK_SCREEN_ITEMS :
-#if UI_ALARMS
-		s->clk_sec >= UI_CLK_SEC_ALARM ? UI_CLK_ALARM_ITEMS :
 #endif
 		UI_CLK_BL_ITEMS;
 
@@ -1814,7 +1823,7 @@ static bool one_button_double_tap(void)
 #endif
 
 #if UI_ALARMS
-/* A ringing alarm: a key held this long stops it, a shorter press snoozes. */
+/* A ringing alarm: a key held this long stops it. */
 #define ALARM_HOLD_MS 1500
 
 static void alarm_hold_handler(struct k_work *work)
@@ -1825,8 +1834,9 @@ static void alarm_hold_handler(struct k_work *work)
 
 static K_WORK_DELAYABLE_DEFINE(alarm_hold_work, alarm_hold_handler);
 
-/* Takes every key while an alarm rings, and the release of the press that
- * stopped it. */
+/* Takes every key while an alarm rings: the light key (E) stops it, any
+ * other press (the encoder's) snoozes it, and one held ALARM_HOLD_MS stops
+ * it too, for a watch without the light key. */
 static bool alarm_input(const struct input_event *evt)
 {
 	if (evt->type != INPUT_EV_KEY) {
@@ -1836,7 +1846,11 @@ static bool alarm_input(const struct input_event *evt)
 		if (alarm_ringing() < 0) {
 			return false;
 		}
-		k_work_reschedule(&alarm_hold_work, K_MSEC(ALARM_HOLD_MS));
+		if (evt->code == INPUT_KEY_L) {
+			alarm_stop();
+		} else {
+			k_work_reschedule(&alarm_hold_work, K_MSEC(ALARM_HOLD_MS));
+		}
 		return true;
 	}
 	if (!k_work_delayable_is_pending(&alarm_hold_work)) {
@@ -2162,13 +2176,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 	}
 
 	case INPUT_KEY_B:
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
-		/* 2 taps on a board whose second tap code is KEY_B (T114, T1). */
-		if (one_button_double_tap()) {
-			break;
-		}
-#endif
-		/* Toggle LED heartbeat (2 taps stock, 3 on T096) */
+		/* Toggle LED heartbeat (2 taps stock, 3 on a one-button screen) */
 		action_leds_toggle();
 		break;
 

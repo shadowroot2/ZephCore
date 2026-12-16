@@ -464,6 +464,19 @@ static inline int text_cols(const char *text)
 	return n;
 }
 
+/* Cuts text after cols columns, on a character boundary. */
+static void clip_cols(char *text, int cols)
+{
+	int n = 0;
+
+	for (char *p = text; *p != '\0'; p++) {
+		if (((unsigned char)*p & 0xC0) != 0x80 && n++ == cols) {
+			*p = '\0';
+			return;
+		}
+	}
+}
+
 static void draw_centered(int y, const char *text)
 {
 	int len = text_cols(text);
@@ -864,6 +877,7 @@ static void render_chat_list(int rows, bool color, uint16_t sel_color,
 			const struct ui_chat *c = ui_chat_nth(&state.chats, i);
 			const char *mark = "";
 			char buf[48];
+			char count[16] = "";
 
 			if (c == NULL) {
 				break;
@@ -875,13 +889,14 @@ static void render_chat_list(int rows, bool color, uint16_t sel_color,
 			} else if (c->kind == UI_CHAT_KIND_ROOM) {
 				mark = "[R]";
 			}
+			/* The name is cut so the row, with its unread count,
+			 * stays on one line. */
 			if (c->unread > 0) {
-				snprintf(buf, sizeof(buf), "%s%s (%u)", mark,
-					 c->name, (unsigned)c->unread);
-			} else {
-				snprintf(buf, sizeof(buf), "%s%s", mark,
-					 c->name);
+				snprintf(count, sizeof(count), " (%u)", (unsigned)c->unread);
 			}
+			snprintf(buf, sizeof(buf), "%s%s", mark, c->name);
+			clip_cols(buf, (color ? (int)DISP_W / COLOR_FONT_W : MAX_CHARS) - text_cols(count));
+			strncat(buf, count, sizeof(buf) - strlen(buf) - 1);
 			if (color) {
 				uint16_t col = (i == state.chat_sel &&
 						(!UI_HAS_WHEEL || state.feed_focus)) ? sel_color
@@ -2185,22 +2200,6 @@ static const char *clock_alarm_value(int idx, int item, char *buf, size_t len)
 	}
 }
 
-/* A ringing alarm owns the panel: which one, its time, the keys. */
-static void render_alarm(int idx)
-{
-	bool on;
-	uint16_t minute;
-	uint8_t days, tune;
-	char buf[32];
-
-	alarm_get((uint8_t)idx, &on, &minute, &days, &tune);
-	snprintf(buf, sizeof(buf), "БУДИЛЬНИК %d", idx + 1);
-	draw_centered(CONTENT_Y + LINE_H, buf);
-	snprintf(buf, sizeof(buf), "%u:%02u", minute / 60U, minute % 60U);
-	draw_centered(CONTENT_Y + 3 * LINE_H, buf);
-	draw_centered((int)DISP_H - 2 * LINE_H, "Нажми - через 5 мин");
-	draw_centered((int)DISP_H - LINE_H, "Держи - выключить");
-}
 #endif
 
 #if UI_WATCH
@@ -2292,12 +2291,10 @@ static const char *clock_alert_value(int item, char *buf, size_t len)
 }
 #endif
 
-static const char *clock_screen_value(int item, char *buf, size_t len)
+#if UI_CLK_HAS_SCREEN
+static const char *clock_screen_value(int item)
 {
 	switch (item) {
-	case UI_CLK_SCREEN_TIMEOUT:
-		snprintf(buf, len, "%uс", state.clock_face_timeout_s);
-		return buf;
 #if MC_DISPLAY_ROTATE_SUPPORTED
 	case UI_CLK_SCREEN_ROTATE:
 		return mc_display_is_rotated() ? "180°" : "0°";
@@ -2310,28 +2307,33 @@ static const char *clock_screen_value(int item, char *buf, size_t len)
 		return "";
 	}
 }
+#endif
 
 static void render_clock_settings(void)
 {
 	static const char *const sections[UI_CLK_SECTIONS] = {
-		"Экран", "Часы", "Подсветка",
+		"Часы",
+#if UI_ALARMS
+		"Будильники",
+#endif
+		"Подсветка",
+#if UI_CLK_HAS_SCREEN
+		"Экран",
+#endif
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
 		"Оповещения",
 #endif
 	};
 	static const char *const face_items[UI_CLK_FACE_ITEMS] = {
-		"Пояс", "Время", "Дата"
+		"Отображать через", "Пояс", "Время", "Дата"
 	};
 	static const char *const bl_items[UI_CLK_BL_ITEMS] = {
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
-		"Яркость",
+		"Яркость", "Яркость ночью",
 #else
 		"Подсветка",
 #endif
 		"Таймаут", "Ночной режим", "Ночь с", "Ночь до",
-#if MC_DISPLAY_HAS_BACKLIGHT_PWM
-		"Яркость ночью",
-#endif
 #if UI_WRIST_WAKE
 		"Подъём запястья",
 #endif
@@ -2351,8 +2353,8 @@ static void render_clock_settings(void)
 		"Падение", "Чувствит.",
 #endif
 	};
+#if UI_CLK_HAS_SCREEN
 	static const char *const screen_items[UI_CLK_SCREEN_ITEMS] = {
-		"Таймаут",
 #if MC_DISPLAY_ROTATE_SUPPORTED
 		"Поворот",
 #endif
@@ -2361,9 +2363,13 @@ static void render_clock_settings(void)
 #endif
 	};
 	bool screen = state.clk_sec == UI_CLK_SEC_SCREEN;
+#else
+	static const char *const screen_items[1] = { "" };
+	bool screen = false;
+#endif
 	char buf[16];
 	int y = CONTENT_Y;
-	bool in_items = state.clk_level == 2;
+	bool in_items = state.clk_level >= 2;
 	bool face = state.clk_sec == UI_CLK_SEC_WATCHFACE;
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
 	bool alerts = state.clk_sec == UI_CLK_SEC_ALERTS;
@@ -2371,24 +2377,33 @@ static void render_clock_settings(void)
 	bool alerts = false;
 #endif
 #if UI_ALARMS
-	static const char *const alarm_items[UI_CLK_ALARM_ITEMS] = {
+	static const char *const alarm_items[MESH_ALARM_FIELDS] = {
 		"Включён", "Час", "Минуты", "Повтор", "Мелодия"
 	};
-	bool alarm = state.clk_sec >= UI_CLK_SEC_ALARM;
-	char label_buf[32];
+	/* Будильники lists the alarms; one of them, its settings. */
+	bool alarm = state.clk_sec == UI_CLK_SEC_ALARMS;
+	bool alarm_list = alarm && state.clk_level == 2;
+	char label_buf[ALARM_NAME_SIZE];
 #else
 	bool alarm = false;
+	bool alarm_list = false;
 #endif
 	int n = !in_items ? UI_CLK_SECTIONS : face ? UI_CLK_FACE_ITEMS :
-		alarm ? UI_CLK_ALARM_ITEMS :
-		alerts ? UI_CLK_ALERT_ITEMS : screen ? UI_CLK_SCREEN_ITEMS : UI_CLK_BL_ITEMS;
+		alarm_list ? ALARM_COUNT : alarm ? UI_CLK_ALARM_ITEMS :
+#if UI_CLK_HAS_SCREEN
+		screen ? UI_CLK_SCREEN_ITEMS :
+#endif
+		alerts ? UI_CLK_ALERT_ITEMS : UI_CLK_BL_ITEMS;
 
 	for (int i = 0; i < n; i++) {
 		if (in_items) {
 			const char *v;
 			const char *label;
 
-			if (face && i == UI_CLK_FACE_TZ) {
+			if (face && i == UI_CLK_FACE_DELAY) {
+				snprintf(buf, sizeof(buf), "%uс", state.clock_face_timeout_s);
+				v = buf;
+			} else if (face && i == UI_CLK_FACE_TZ) {
 				tz_offset_format_label(state.tz_offset_min, buf, sizeof(buf));
 				v = buf;
 			} else if (face) {
@@ -2398,17 +2413,31 @@ static void render_clock_settings(void)
 			} else if (alerts) {
 				v = clock_alert_value(i, buf, sizeof(buf));
 #endif
+#if UI_CLK_HAS_SCREEN
 			} else if (screen) {
-				v = clock_screen_value(i, buf, sizeof(buf));
+				v = clock_screen_value(i);
+#endif
 #if UI_ALARMS
+			} else if (alarm_list) {
+				/* The name and its time, or ВЫКЛ. */
+				v = clock_alarm_value(i, UI_CLK_ALARM_SECTION, buf, sizeof(buf));
+			} else if (alarm && i == 0) {
+				v = "";	/* the name row: the name alone */
 			} else if (alarm) {
-				v = clock_alarm_value(state.clk_sec - UI_CLK_SEC_ALARM, i, buf, sizeof(buf));
+				v = clock_alarm_value(state.clk_alarm, i - 1, buf, sizeof(buf));
 #endif
 			} else {
 				v = clock_bl_value(i, buf, sizeof(buf));
 			}
 #if UI_ALARMS
-			label = alarm ? alarm_items[i] :
+			if (alarm_list || (alarm && i == 0)) {
+				/* The name, cut to the panel short of the value. */
+				alarm_name(alarm_list ? (uint8_t)i : state.clk_alarm, label_buf,
+					   sizeof(label_buf));
+				clip_cols(label_buf, MAX_CHARS - (v[0] ? text_cols(v) + 1 : 0));
+			}
+			label = alarm_list || (alarm && i == 0) ? label_buf :
+				alarm ? alarm_items[i - 1] :
 #else
 			label =
 #endif
@@ -2416,16 +2445,6 @@ static void render_clock_settings(void)
 				screen ? screen_items[i] : bl_items[i];
 			mc_display_text(0, y, label, false);
 			mc_display_text(DISP_W - text_cols(v) * FONT_W, y, v, false);
-#if UI_ALARMS
-		} else if (i >= UI_CLK_SEC_ALARM) {
-			/* "Будильник 1" and its time, or ВЫКЛ. */
-			int a = i - UI_CLK_SEC_ALARM;
-			const char *v = clock_alarm_value(a, UI_CLK_ALARM_SECTION, buf, sizeof(buf));
-
-			snprintf(label_buf, sizeof(label_buf), "Будильник %d", a + 1);
-			mc_display_text(0, y, label_buf, false);
-			mc_display_text(DISP_W - text_cols(v) * FONT_W, y, v, false);
-#endif
 		} else {
 			mc_display_text(0, y, sections[i], false);
 		}
@@ -2436,7 +2455,7 @@ static void render_clock_settings(void)
 	}
 	draw_centered((int)DISP_H - LINE_H,
 		      state.clk_level == 0 ? "Нажми для выбора" :
-		      in_items ? "Изменить / E - назад" : "Открыть / E - назад");
+		      in_items && !alarm_list ? "Изменить / E - назад" : "Открыть / E - назад");
 }
 #endif
 
@@ -3254,6 +3273,57 @@ static void render_clock(void)
 				       FACE_DATE_SCALE);
 	}
 }
+
+#if UI_ALARMS
+static const uint8_t bell_bits[] = {	/* a bell: an alarm is ringing */
+	0x00, 0x18, 0x00, 0x00, 0x3C, 0x00, 0x00, 0xFF, 0x00, 0x03, 0xFF, 0xC0,
+	0x07, 0xFF, 0xE0, 0x0F, 0xFF, 0xF0, 0x0F, 0xFF, 0xF0, 0x1F, 0xFF, 0xF8,
+	0x1F, 0xFF, 0xF8, 0x1F, 0xFF, 0xF8, 0x1F, 0xFF, 0xF8, 0x1F, 0xFF, 0xF8,
+	0x1F, 0xFF, 0xF8, 0x3F, 0xFF, 0xFC, 0x3F, 0xFF, 0xFC, 0x7F, 0xFF, 0xFE,
+	0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x3C, 0x00,
+	0x00, 0x3C, 0x00, 0x00, 0x18, 0x00,
+};
+static const struct face_icon bell_icon = { bell_bits, 24, 22 };
+
+/* A ringing alarm owns the panel: a bell, which alarm, the time now as
+ * large as the clock face's, and the keys. */
+static void render_alarm(int idx)
+{
+	char hhmm[6] = "--:--";
+	char buf[32];
+
+	if (state.rtc_epoch > 1735689600) {
+		ui_format_local_clock(state.rtc_epoch, hhmm, sizeof(hhmm), buf, sizeof(buf));
+		if (state.clock_12h) {
+			bool pm;
+
+			ui_format_12h(ui_local_day_seconds(state.rtc_epoch), hhmm, sizeof(hhmm), &pm);
+		}
+	}
+	int y = TOP_BAR_Y + 4;
+
+	mc_display_xbm((DISP_W - bell_icon.w) / 2, y, bell_icon.bits, bell_icon.w, bell_icon.h);
+	y += bell_icon.h + 4;
+	char name[ALARM_NAME_SIZE];
+
+	alarm_name((uint8_t)idx, name, sizeof(name));
+	clip_cols(name, MAX_CHARS);
+	draw_centered(y, name);
+	y += LINE_H + 6;
+
+	int scale = MAX(1, MIN(DISP_W / 30, ((int)DISP_H - 2 * LINE_H - 8 - y) / 8));
+	int time_w = (int)strlen(hhmm) * 6 * scale - scale;
+
+	mc_display_text_scaled(MAX(0, (DISP_W - time_w) / 2), y, hhmm, scale);
+#if UI_HAS_WHEEL
+	draw_centered((int)DISP_H - 2 * LINE_H, "Энкодер - на 5 мин");
+	draw_centered((int)DISP_H - LINE_H, "E - выключить");
+#else
+	draw_centered((int)DISP_H - 2 * LINE_H, "Нажми - на 5 мин");
+	draw_centered((int)DISP_H - LINE_H, "Держи - выключить");
+#endif
+}
+#endif
 #endif
 
 static void render_status(void)

@@ -374,7 +374,8 @@ static inline const char *companion_app_cli_help(const char *line)
 #if UI_ALARMS
 	if (strcmp(line, "help alarm") == 0) {
 		return "alarm [1-5] [on|off]\nalarm stop\nget/set alarm.<n> (H:MM)\n"
-		       "get/set alarm.<n>.days\nget/set alarm.<n>.tune (1-5)";
+		       "get/set alarm.<n>.days\nget/set alarm.<n>.name [text]\n"
+		       "get/set alarm.<n>.tune (1-5)";
 	}
 #endif
 	if (strcmp(line, "help power") == 0) {
