@@ -257,7 +257,7 @@ struct NodePrefs {
 	 * that is on; each one's local minute, repeat (ALARM_DAYS_*), tune and
 	 * name (UTF-8, "" for "Будильник N"). */
 	uint8_t alarm_on;
-	/* A short chime at the top of every hour ("chime"), not past the
+	/* A short chime at the top of every hour ("hourbeep"; prefs.json "chime"), not past the
 	 * buzzer mute or night mode. */
 	uint8_t chime;
 	uint16_t alarm_min[ALARM_COUNT];
@@ -507,13 +507,13 @@ static inline uint32_t stepBacklightTimeout(NodePrefs& prefs)
 	return stepBacklightWindow(prefs);
 }
 
-/* The CLOCK page's Watchface -> Timeout: the clock face delay steps 5, 10,
- * 15, 20, 30, 45, 60, 120, 300 s and round, from the next step above the
- * current one (0, never, goes to 5). Returns the new delay, s. */
+/* The CLOCK page's Watchface -> Timeout: the clock face delay steps off (0),
+ * 5, 10, 15, 20, 30, 45, 60, 120, 300 s and round, from the next step above
+ * the current one. Returns the new delay, s. */
 static inline uint16_t stepClockFaceTimeout(NodePrefs& prefs)
 {
 	static const uint16_t steps_s[] = { 5, 10, 15, 20, 30, 45, 60, 120, 300 };
-	uint16_t next_s = steps_s[0];
+	uint16_t next_s = 0;
 
 	for (uint16_t s : steps_s) {
 		if (s > prefs.clock_timeout_s) {
@@ -967,7 +967,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->bl_timeout_ms = 10000;     // 10 s, the board's usual window
 	prefs->bl_window_ms = 10000;
 #endif
-	prefs->clock_timeout_s = 10;      // clock face after 10 s without a press
+	prefs->clock_timeout_s = 0;       // no clock face until set
 	prefs->bl_brightness = BL_BRIGHTNESS_DEFAULT; // PWM backlight, 50 % on a watch
 	prefs->night_start_min = 23 * 60; // the night of nightmode: 23:00..8:00
 	prefs->night_end_min = 8 * 60;

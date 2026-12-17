@@ -6,9 +6,11 @@
 
 #include "alarm.h"
 #include "buzzer.h"
-#include "display.h"
 #include "haptic.h"
 #include "ui_task.h"
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+#include "display.h"
+#endif
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
@@ -17,7 +19,7 @@
 #include <string.h>
 #include <zephyr/logging/log.h>
 
-#if UI_ALARMS
+#if UI_ALARM_CLOCK
 LOG_MODULE_REGISTER(zephcore_alarm, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
 
 #define RING_CHECK_MS 1000
@@ -76,18 +78,13 @@ static int64_t ring_until;
 static void ring_handler(struct k_work *work);
 static void snooze_handler(struct k_work *work);
 static void timer_handler(struct k_work *work);
-static void sw_minute_handler(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(ring_work, ring_handler);
-static K_WORK_DELAYABLE_DEFINE(sw_minute_work, sw_minute_handler);
 static K_WORK_DELAYABLE_DEFINE(snooze_work, snooze_handler);
 static K_WORK_DELAYABLE_DEFINE(timer_work, timer_handler);
 
-/* The stopwatch and the countdown timer, in uptime ms: a running one counts
- * from its start, a paused one keeps what it had. */
+/* The countdown timer, in uptime ms: a running one counts from its start,
+ * a paused one keeps what it had. */
 static struct k_spinlock timer_lock;
-static int64_t sw_start;
-static int64_t sw_kept;
-static bool sw_running;
 static uint8_t tm_minutes = TIMER_MINUTES_DEFAULT;
 static int64_t tm_end;
 static int64_t tm_left = TIMER_MINUTES_DEFAULT * 60000LL;
@@ -144,10 +141,6 @@ void alarm_name(uint8_t idx, char *buf, size_t len)
 	}
 }
 
-/* The stopwatch's mark of each full minute, and the confirm of a start or
- * a pause of either: one short beep. */
-#define SW_MINUTE_TUNE "pik:d=32,o=7,b=200:e"
-
 /* The timer's ring: three short beeps and a pause, over and over. */
 #define TIMER_TUNE "timer:d=16,o=7,b=160:c,p,c,p,c,2p"
 
@@ -169,8 +162,8 @@ static void ring_start(uint8_t idx)
 }
 
 /* On the system workqueue, with the rendering: keeps the tune going and
- * the display lit, its backlight blinking twice a second, until a press or
- * ALARM_RING_S. */
+ * the display, if any, lit, its backlight blinking twice a second, until a
+ * press or ALARM_RING_S. */
 static void ring_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -187,12 +180,14 @@ static void ring_handler(struct k_work *work)
 		buzzer_play_force(ring_tune(idx));
 	}
 	haptic_alert();
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (!mc_display_is_on()) {
 		mc_display_on();
 	}
 	mc_display_reset_auto_off();
 	mc_display_backlight_blink(2, true);
 	ui_request_render();
+#endif
 	k_work_reschedule(&ring_work, K_MSEC(RING_CHECK_MS));
 }
 
@@ -283,68 +278,6 @@ bool alarm_chime(void)
 	return chime_on;
 }
 
-/* Each full minute the stopwatch runs: a beep (not past the mute or night
- * mode) and a flash of the backlight; on the system workqueue. */
-static void sw_minute_handler(struct k_work *work)
-{
-	ARG_UNUSED(work);
-	bool running;
-	int64_t ms = 0;
-
-	K_SPINLOCK(&timer_lock) {
-		running = sw_running;
-		if (running) {
-			ms = sw_kept + k_uptime_get() - sw_start;
-			k_work_reschedule(&sw_minute_work, K_MSEC(60000 - ms % 60000));
-		}
-	}
-	if (running && alarm_ringing() < 0) {
-		buzzer_play(SW_MINUTE_TUNE);
-		mc_display_backlight_blink(1, false);
-	}
-}
-
-void stopwatch_toggle(void)
-{
-	K_SPINLOCK(&timer_lock) {
-		int64_t now = k_uptime_get();
-
-		if (sw_running) {
-			sw_kept += now - sw_start;
-			k_work_cancel_delayable(&sw_minute_work);
-		} else {
-			sw_start = now;
-			k_work_reschedule(&sw_minute_work, K_MSEC(60000 - sw_kept % 60000));
-		}
-		sw_running = !sw_running;
-	}
-	buzzer_play(SW_MINUTE_TUNE);
-}
-
-void stopwatch_reset(void)
-{
-	K_SPINLOCK(&timer_lock) {
-		k_work_cancel_delayable(&sw_minute_work);
-		sw_running = false;
-		sw_kept = 0;
-	}
-}
-
-uint32_t stopwatch_s(void)
-{
-	int64_t ms;
-
-	K_SPINLOCK(&timer_lock) {
-		ms = sw_kept + (sw_running ? k_uptime_get() - sw_start : 0);
-	}
-	return (uint32_t)(ms / 1000);
-}
-
-bool stopwatch_running(void)
-{
-	return sw_running;
-}
-
 /* Runs out on the system workqueue: rings as ALARM_TIMER and stands ready
  * at its length again. */
 static void timer_handler(struct k_work *work)
@@ -371,7 +304,7 @@ void timer_toggle(void)
 		}
 		tm_running = !tm_running;
 	}
-	buzzer_play(SW_MINUTE_TUNE);
+	buzzer_play(MELODY_PIK);
 }
 
 void timer_reset(void)
@@ -411,4 +344,4 @@ bool timer_running(void)
 {
 	return tm_running;
 }
-#endif /* UI_ALARMS */
+#endif /* UI_ALARM_CLOCK */

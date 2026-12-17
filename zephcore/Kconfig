@@ -1693,8 +1693,16 @@ config ZEPHCORE_UI_DESIGN_BUTTON
 	  design is not active. Disable to supply a custom ui_task.h
 	  implementation without touching this Kconfig.
 
+config ZEPHCORE_WATCH
+	bool "The board is a watch"
+	help
+	  Set in a watch board's board.conf. Its companion gets the clock
+	  face (ZEPHCORE_UI_CLOCK_FACE) and the watch pages; its repeater and
+	  room server keep the plain pages.
+
 config ZEPHCORE_UI_CLOCK_FACE
-	bool "Clock face screensaver"
+	bool
+	default y if ZEPHCORE_WATCH && ZEPHCORE_ROLE_COMPANION
 	depends on ZEPHCORE_UI_DISPLAY && ZEPHCORE_UI_DESIGN_BUTTON
 	help
 	  After `clock.timeout` seconds without a button press (prefs, default

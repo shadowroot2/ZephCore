@@ -19,6 +19,7 @@
 #include "ui_mesh_actions.h"
 #include "display.h"
 #include "alarm.h"
+#include "stopwatch.h"
 #include <helpers/backlight_steps.h>
 #include <helpers/buzzer_gate.h>
 #include <helpers/led_gate.h>
@@ -221,9 +222,7 @@ static const enum ui_page active_pages[] = {
 };
 #else
 static const enum ui_page active_pages[] = {
-#if !UI_WATCH
-	UI_PAGE_MESSAGES,	/* a watch's clock face carries its content */
-#endif
+	UI_PAGE_MESSAGES,	/* on a watch only without the clock face */
 	UI_PAGE_PUBLIC,
 #if ZEPHCORE_HAS_GPS
 	UI_PAGE_TRACKING, /* ZEPHCORE: safety/tracking pages */
@@ -234,8 +233,10 @@ static const enum ui_page active_pages[] = {
 #else
 	UI_PAGE_SOS,
 #endif
-#if UI_ALARMS
+#if UI_WATCH
 	UI_PAGE_STOPWATCH,
+#endif
+#if UI_ALARMS
 	UI_PAGE_TIMER,
 #endif
 #if defined(CONFIG_ZEPHCORE_UI_BUZZER) && !UI_WATCH
@@ -253,11 +254,11 @@ static const enum ui_page active_pages[] = {
 	UI_PAGE_RECENT,
 	UI_PAGE_RADIO,
 	UI_PAGE_TRAFFIC,
+	UI_PAGE_OFFGRID,
 	UI_PAGE_BLUETOOTH,
 #ifdef CONFIG_ZEPHCORE_COMPANION_WIFI
 	UI_PAGE_WIFI,
 #endif
-	UI_PAGE_OFFGRID,
 #if UI_UPDATE_OTA
 	UI_PAGE_OTA,
 #endif
@@ -272,9 +273,15 @@ static const enum ui_page active_pages[] = {
 
 /* Whether a listed page is shown: TRACKING, NAV and GEO are left out while
  * the receiver in the devicetree has not answered (state.gps_available), as
- * a board without one does not list them. */
+ * a board without one does not list them; a watch's MESSAGES while the clock
+ * face, which carries its content, is on. */
 static bool page_shown(enum ui_page p)
 {
+#if UI_WATCH
+	if (p == UI_PAGE_MESSAGES && state.clock_face_timeout_s != 0) {
+		return false;
+	}
+#endif
 #if ZEPHCORE_HAS_GPS && !defined(ZEPHCORE_UI_SERVER)
 	if (!state.gps_available &&
 	    (p == UI_PAGE_TRACKING || p == UI_PAGE_GPS_HOME || p == UI_PAGE_GEO)) {
@@ -744,8 +751,10 @@ static const char *tiny_page_title(enum ui_page p)
 #if UI_WATCH
 	case UI_PAGE_CLOCK:     return "НАСТРОЙКИ";
 #endif
-#if UI_ALARMS
+#if UI_WATCH
 	case UI_PAGE_STOPWATCH: return "СЕКУНДОМЕР";
+#endif
+#if UI_ALARMS
 	case UI_PAGE_TIMER:     return "ТАЙМЕР";
 #endif
 	default:                return "";
@@ -908,14 +917,14 @@ static void render_chat_list(int rows, bool color, uint16_t sel_color,
 			strncat(buf, count, sizeof(buf) - strlen(buf) - 1);
 			if (color) {
 				uint16_t col = (i == state.chat_sel &&
-						(!UI_HAS_WHEEL || state.feed_focus)) ? sel_color
+						(!UI_FEED_FOCUS || state.feed_focus)) ? sel_color
 						: (c->unread > 0 ? warn_color
 								 : val_color);
 
 				mc_display_color_text(0, y, buf, col);
 			} else {
 				mc_display_text(0, y, buf, false);
-				if (i == state.chat_sel && (!UI_HAS_WHEEL || state.feed_focus)) {
+				if (i == state.chat_sel && (!UI_FEED_FOCUS || state.feed_focus)) {
 					/* A selected row is a solid band:
 					 * text inverting with the band reads
 					 * better on an e-paper than inverted
@@ -1865,13 +1874,13 @@ static void render_geo(void)
 		} else {
 			mc_display_text(0, y, lines[i], false);
 		}
-		/* The large centre stands midway between the toggle and the
-		 * radius, the rows below it down to the press hint. Else blank
+		/* The large centre has a quarter of the free space above and
+		 * below it; the rest stays over the press hint. Else blank
 		 * rows after the toggle and after the centre, each only where all
 		 * the rows still fit with it. */
 		if (big > 1) {
 			if (i <= 1) {
-				y += (press_y - CONTENT_Y - n * LINE_H - extra) / 2;
+				y += (press_y - CONTENT_Y - n * LINE_H - extra) / 4;
 			}
 		} else if ((i == 0 && CONTENT_Y + (n + 1) * LINE_H <= press_y) ||
 			   (i == 1 && CONTENT_Y + (n + 2) * LINE_H <= press_y)) {
@@ -2353,7 +2362,7 @@ static const char *clock_alert_value(int item, char *buf, size_t len)
 	case UI_CLK_ALERT_CHIME:
 		return alarm_chime() ? "ВКЛ" : "ВЫКЛ";
 #endif
-#if ZEPHCORE_HAS_LEDS
+#if UI_CLK_HAS_FLASH
 	case UI_CLK_ALERT_FLASH: {
 		static const char *const radio[] = { "TX", "RX", "ВКЛ" };
 		uint8_t m = zephcore_leds_radio_mode();
@@ -2435,7 +2444,7 @@ static void render_clock_settings(void)
 #if UI_ALARMS
 		"Каждый час",
 #endif
-#if ZEPHCORE_HAS_LEDS
+#if UI_CLK_HAS_FLASH
 		"Вспышка",
 #endif
 #if UI_HAS_FALL
@@ -2491,7 +2500,7 @@ static void render_clock_settings(void)
 
 			if (face && i == UI_CLK_FACE_DELAY) {
 				snprintf(buf, sizeof(buf), "%uс", state.clock_face_timeout_s);
-				v = buf;
+				v = state.clock_face_timeout_s ? buf : "ВЫКЛ";
 			} else if (face && i == UI_CLK_FACE_TZ) {
 				tz_offset_format_label(state.tz_offset_min, buf, sizeof(buf));
 				v = buf;
@@ -2543,8 +2552,12 @@ static void render_clock_settings(void)
 		y += LINE_H;
 	}
 	draw_centered((int)DISP_H - LINE_H,
-		      state.clk_level == 0 ? "Нажми для выбора" :
+		      state.clk_level == 0 ? (ENTER_FROM_HOLD ? "Держи - открыть" : "Нажми для выбора") :
+#if UI_HAS_WHEEL
 		      in_items && !alarm_list ? "Изменить / E - назад" : "Открыть / E - назад");
+#else
+		      in_items && !alarm_list ? "Держи - изменить" : "Держи - открыть");
+#endif
 }
 #endif
 
@@ -2824,10 +2837,11 @@ static void render_gps_home(void)
 	} else if (state.home_save_confirm != 0) {
 		hint = "Подтвердить?";
 	}
-#if UI_HAS_WHEEL
-	/* An encoder board: the page is entered first (E leaves it). */
+#if UI_FEED_FOCUS
+	/* The page is entered first (E or a double tap leaves it). */
 	if (!state.nav_focus && state.home_status != HOME_STATUS_WAITING) {
-		draw_centered((int)DISP_H - LINE_H, "Нажми для выбора");
+		draw_centered((int)DISP_H - LINE_H,
+			      UI_HAS_WHEEL ? "Нажми для выбора" : "Держи - открыть");
 		return;
 	}
 #endif
@@ -3504,7 +3518,7 @@ static void render_alarm(int idx)
 #endif
 #endif
 
-#if UI_ALARMS
+#if UI_WATCH
 /* The scale of a stopwatch or timer reading: the clock face's where it
  * fits the width. */
 static int timer_reading_scale(const char *text)
@@ -3541,9 +3555,21 @@ static void render_stopwatch(void)
 	y = ((int)DISP_H - 7 * scale) / 2;
 	draw_centered(y - 2 * LINE_H, stopwatch_running() ? "Запущен" : s ? "Пауза" : "");
 	timer_reading_draw(y, s);
+#if UI_HAS_WHEEL
 	draw_centered((int)DISP_H - LINE_H,
 		      stopwatch_running() ? "Пауза / E - сброс" : "Старт / E - сброс");
+#elif ENTER_FROM_HOLD
+	draw_centered((int)DISP_H - LINE_H,
+		      !state.sw_focus ? "Держи - открыть" :
+		      stopwatch_running() ? "Пауза/держи - сброс" : "Старт/держи - сброс");
+#else
+	draw_centered((int)DISP_H - LINE_H,
+		      stopwatch_running() ? "Пауза/держи - сброс" : "Старт/держи - сброс");
+#endif
 }
+#endif
+
+#if UI_ALARMS
 
 /* The TIMER page: what is left, large, then its rows; entered, the encoder
  * moves along the rows and a press runs one. */
@@ -3578,7 +3604,8 @@ static void render_timer(void)
 		y += LINE_H;
 	}
 	draw_centered((int)DISP_H - LINE_H,
-		      state.tmr_level == 0 ? "Нажми для выбора" : "Нажми / E - назад");
+		      state.tmr_level == 0 ? "Нажми для выбора" :
+		      UI_HAS_WHEEL ? "Нажми / E - назад" : "Держи - выбрать");
 }
 #endif
 
@@ -3754,8 +3781,10 @@ static const page_render_fn renderers[] = {
 #if UI_WATCH
 	[UI_PAGE_CLOCK]     = render_clock_settings,
 #endif
-#if UI_ALARMS
+#if UI_WATCH
 	[UI_PAGE_STOPWATCH] = render_stopwatch,
+#endif
+#if UI_ALARMS
 	[UI_PAGE_TIMER]     = render_timer,
 #endif
 };
@@ -3825,12 +3854,16 @@ void ui_pages_render(void)
  * flashed title for page content. */
 uint32_t ui_pages_refresh_ms(void)
 {
-#if UI_ALARMS
+#if UI_WATCH
 	enum ui_page page = active_pages[current_page_idx];
 
-	if (!state.clock_face && alarm_ringing() < 0 &&
-	    ((page == UI_PAGE_STOPWATCH && stopwatch_running()) ||
-	     (page == UI_PAGE_TIMER && timer_running()))) {
+	bool ticking = page == UI_PAGE_STOPWATCH && stopwatch_running();
+
+#if UI_ALARMS
+	ticking = (ticking || (page == UI_PAGE_TIMER && timer_running())) &&
+		  alarm_ringing() < 0;
+#endif
+	if (!state.clock_face && ticking) {
 		return 1000U - k_uptime_get_32() % 1000U;
 	}
 #endif

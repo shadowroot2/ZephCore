@@ -60,18 +60,18 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #if UI_WATCH
 #define CLI_CLOCK_FACE_HELP \
 	"get/set clock.format [12|24]\r\nget/set date.format [dd.mm.yyyy|yyyy-mm-dd]\r\n" \
-	"get/set clock.timeout (5-300 s)\r\n"
+	"get/set clock.timeout [off|5-300 s]\r\n"
 #else
 #define CLI_CLOCK_FACE_HELP ""
 #endif
-#if UI_ALARMS
+#if UI_ALARM_CLOCK
 #define CLI_ALARM_HELP "alarm [1-5] [on|off]\r\nalarm stop\r\n"
-#define CLI_CHIME_HELP "get/set chime [on|off]\r\n"
+#define CLI_CHIME_HELP "get/set hourbeep [on|off]\r\n"
 #define CLI_ALARM_GETSET_HELP \
 	"get/set alarm.<n> (H:MM)\r\n" \
 	"get/set alarm.<n>.days [once|daily|weekdays|weekends|mo,tu,...]\r\n" \
 	"get/set alarm.<n>.name [text]\r\n" \
-	"get/set alarm.<n>.tune (1-6)\r\n"
+	"get/set alarm.<n>.melody (1-6)\r\n"
 #else
 #define CLI_ALARM_HELP ""
 #define CLI_CHIME_HELP ""
@@ -462,7 +462,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"autoshutdown [on|off]\r\n"
 		"shutdown.alert [on|off]\r\n"
 #endif
-		"shutdown y\r\n"
+		"shutdown\r\n"
 		"erase\r\n"
 		"help";
 	static_assert(sizeof(repeater) <= REPEATER_CLI_TX_BUF_SIZE);

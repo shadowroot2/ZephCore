@@ -186,7 +186,7 @@ static int cliOnOff(const char* arg, int def_val) {
 	return -1;
 }
 
-#if UI_ALARMS
+#if UI_ALARM_CLOCK
 #include <helpers/ui/alarm.h>
 #include <helpers/UTF8Helpers.h>
 
@@ -208,7 +208,7 @@ static int alarmIndex(const char *s, const char **rest)
 	return s[0] - '1';
 }
 
-/* "1 on 7:30 weekdays tune 1 На работу" */
+/* "1 on 7:30 weekdays melody 1 На работу" */
 static int alarmLine(const NodePrefs *p, int i, char *buf, size_t len)
 {
 	char days[24];
@@ -216,7 +216,7 @@ static int alarmLine(const NodePrefs *p, int i, char *buf, size_t len)
 
 	alarm_days_format(p->alarm_days[i], days, sizeof(days));
 	alarm_name((uint8_t)i, name, sizeof(name));
-	return snprintf(buf, len, "%d %s %u:%02u %s tune %u %s", i + 1,
+	return snprintf(buf, len, "%d %s %u:%02u %s melody %u %s", i + 1,
 			(p->alarm_on & (1U << i)) ? "on" : "off", (unsigned)(p->alarm_min[i] / 60),
 			(unsigned)(p->alarm_min[i] % 60), days, (unsigned)p->alarm_tune[i] + 1U, name);
 }
@@ -493,7 +493,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		return;
 	}
 #endif
-#if UI_ALARMS
+#if UI_ALARM_CLOCK
 	if (strncmp(command, "alarm", 5) == 0 && (command[5] == '\0' || command[5] == ' ')) {
 		if (alarmCommand(_prefs, command + 5, reply)) {
 			savePrefs();
@@ -1496,22 +1496,26 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 	} else if (memcmp(config, "date.format", 11) == 0) {
 		strcpy(reply, _prefs->date_iso ? "> yyyy-mm-dd" : "> dd.mm.yyyy");
 	} else if (memcmp(config, "clock.timeout", 13) == 0) {
-		snprintf(reply, CLI_REPLY_SIZE, "> %u s", (unsigned)_prefs->clock_timeout_s);
+		if (_prefs->clock_timeout_s == 0) {
+			strcpy(reply, "> off");
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE, "> %u s", (unsigned)_prefs->clock_timeout_s);
+		}
 #endif
 #if UI_WRIST_WAKE
 	} else if (memcmp(config, "bl.wrist", 8) == 0) {
 		strcpy(reply, _prefs->bl_wrist ? "> on" : "> off");
 #endif
-#if UI_ALARMS
-	} else if (strcmp(config, "chime") == 0) {
+#if UI_ALARM_CLOCK
+	} else if (strcmp(config, "hourbeep") == 0) {
 		strcpy(reply, _prefs->chime ? "> on" : "> off");
 	} else if (memcmp(config, "alarm.", 6) == 0) {
-		/* alarm.<n>, alarm.<n>.days, alarm.<n>.tune, alarm.<n>.name */
+		/* alarm.<n>, alarm.<n>.days, alarm.<n>.melody, alarm.<n>.name */
 		const char *rest;
 		int i = alarmIndex(&config[6], &rest);
 
 		if (i < 0) {
-			strcpy(reply, "Error: alarm.<1-5>[.days|.tune|.name]");
+			strcpy(reply, "Error: alarm.<1-5>[.days|.melody|.name]");
 		} else if (strcmp(rest, ".name") == 0) {
 			char name[ALARM_NAME_SIZE];
 
@@ -1522,7 +1526,7 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 
 			alarm_days_format(_prefs->alarm_days[i], days, sizeof(days));
 			snprintf(reply, CLI_REPLY_SIZE, "> %s", days);
-		} else if (strcmp(rest, ".tune") == 0) {
+		} else if (strcmp(rest, ".melody") == 0) {
 			snprintf(reply, CLI_REPLY_SIZE, "> %u", (unsigned)_prefs->alarm_tune[i] + 1U);
 		} else {
 			snprintf(reply, CLI_REPLY_SIZE, "> %u:%02u", (unsigned)(_prefs->alarm_min[i] / 60),
@@ -2263,68 +2267,6 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			ui_set_clock_12h(_prefs->clock_12h != 0);
 			snprintf(reply, CLI_REPLY_SIZE, "OK - clock.format=%s", val);
 		}
-#if UI_ALARMS
-	} else if (memcmp(config, "chime ", 6) == 0) {
-		int on = cliOnOff(&config[6], cliDefaults()->chime);
-
-		if (on < 0) {
-			strcpy(reply, "Error: chime on|off");
-		} else {
-			_prefs->chime = (uint8_t)on;
-			savePrefs();
-			alarm_set_chime(on != 0);
-			ui_request_render();
-			snprintf(reply, CLI_REPLY_SIZE, "OK - chime=%s", on ? "on" : "off");
-		}
-	} else if (memcmp(config, "alarm.", 6) == 0) {
-		/* alarm.<n> H:MM, alarm.<n>.days <repeat>, alarm.<n>.tune <1-6>,
-		 * alarm.<n>.name [text] (none: back to "Будильник N") */
-		const char *rest;
-		int i = alarmIndex(&config[6], &rest);
-		bool ok = false;
-
-		if (i >= 0 && rest[0] == ' ') {
-			int m = ui_parse_hhmm(rest + 1);
-
-			if (m >= 0) {
-				_prefs->alarm_min[i] = (uint16_t)m;
-				ok = true;
-			}
-		} else if (i >= 0 && strncmp(rest, ".days ", 6) == 0) {
-			int d = alarm_days_parse(rest + 6);
-
-			if (d >= 0) {
-				_prefs->alarm_days[i] = (uint8_t)d;
-				ok = true;
-			}
-		} else if (i >= 0 && strncmp(rest, ".tune ", 6) == 0) {
-			char *end;
-			unsigned long t = strtoul(rest + 6, &end, 10);
-
-			if (end != rest + 6 && *end == '\0' && t >= 1 && t <= ALARM_TUNES) {
-				_prefs->alarm_tune[i] = (uint8_t)(t - 1);
-				ok = true;
-			}
-		} else if (i >= 0 && (strcmp(rest, ".name") == 0 || strncmp(rest, ".name ", 6) == 0)) {
-			const char *name = rest[5] == ' ' ? rest + 6 : "";
-			size_t n = strlen(name);
-
-			if (n < ALARM_NAME_SIZE && mesh::validUtf8PrefixLength(name, n) == n) {
-				memcpy(_prefs->alarm_name[i], name, n + 1);
-				ok = true;
-			}
-		}
-		if (!ok) {
-			strcpy(reply, "Error: alarm.<1-5> H:MM | .days once|daily|weekdays|weekends|mo,tu,... "
-				      "| .tune <1-6> | .name <up to 32 bytes>");
-		} else {
-			savePrefs();
-			alarmApply(_prefs, i);
-			ui_request_render();
-			strcpy(reply, "OK - ");
-			alarmLine(_prefs, i, reply + 5, CLI_REPLY_SIZE - 5);
-		}
-#endif
 #if UI_WRIST_WAKE
 	} else if (memcmp(config, "bl.wrist ", 9) == 0) {
 		/* Light the display on a wrist raise. */
@@ -2368,17 +2310,86 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 				 iso ? "yyyy-mm-dd" : "dd.mm.yyyy");
 		}
 	} else if (memcmp(config, "clock.timeout ", 14) == 0) {
-		/* Seconds without a press before the clock face, 5..300. */
+		/* Seconds without a press before the clock face, 5..300; off or
+		 * 0, no clock face. */
 		char *end;
 		unsigned long v = strtoul(&config[14], &end, 10);
+		bool off = strcmp(&config[14], "off") == 0;
 
-		if (end == &config[14] || (*end != '\0' && *end != ' ') || v < 5 || v > 300) {
-			strcpy(reply, "Error: clock.timeout <5-300 s>");
+		if (!off && (end == &config[14] || (*end != '\0' && *end != ' ') ||
+			     (v != 0 && (v < 5 || v > 300)))) {
+			strcpy(reply, "Error: clock.timeout <off|5-300 s>");
 		} else {
-			_prefs->clock_timeout_s = (uint16_t)v;
+			_prefs->clock_timeout_s = off ? 0 : (uint16_t)v;
 			savePrefs();
 			ui_set_clock_face_timeout_s(_prefs->clock_timeout_s);
-			snprintf(reply, CLI_REPLY_SIZE, "OK - clock.timeout=%u", (unsigned)v);
+			if (_prefs->clock_timeout_s == 0) {
+				strcpy(reply, "OK - clock.timeout=off");
+			} else {
+				snprintf(reply, CLI_REPLY_SIZE, "OK - clock.timeout=%u", (unsigned)v);
+			}
+		}
+#endif
+#if UI_ALARM_CLOCK
+	} else if (memcmp(config, "hourbeep ", 9) == 0) {
+		int on = cliOnOff(&config[9], cliDefaults()->chime);
+
+		if (on < 0) {
+			strcpy(reply, "Error: hourbeep on|off");
+		} else {
+			_prefs->chime = (uint8_t)on;
+			savePrefs();
+			alarm_set_chime(on != 0);
+			ui_request_render();
+			snprintf(reply, CLI_REPLY_SIZE, "OK - hourbeep=%s", on ? "on" : "off");
+		}
+	} else if (memcmp(config, "alarm.", 6) == 0) {
+		/* alarm.<n> H:MM, alarm.<n>.days <repeat>, alarm.<n>.melody <1-6>,
+		 * alarm.<n>.name [text] (none: back to "Будильник N") */
+		const char *rest;
+		int i = alarmIndex(&config[6], &rest);
+		bool ok = false;
+
+		if (i >= 0 && rest[0] == ' ') {
+			int m = ui_parse_hhmm(rest + 1);
+
+			if (m >= 0) {
+				_prefs->alarm_min[i] = (uint16_t)m;
+				ok = true;
+			}
+		} else if (i >= 0 && strncmp(rest, ".days ", 6) == 0) {
+			int d = alarm_days_parse(rest + 6);
+
+			if (d >= 0) {
+				_prefs->alarm_days[i] = (uint8_t)d;
+				ok = true;
+			}
+		} else if (i >= 0 && strncmp(rest, ".melody ", 8) == 0) {
+			char *end;
+			unsigned long t = strtoul(rest + 8, &end, 10);
+
+			if (end != rest + 8 && *end == '\0' && t >= 1 && t <= ALARM_TUNES) {
+				_prefs->alarm_tune[i] = (uint8_t)(t - 1);
+				ok = true;
+			}
+		} else if (i >= 0 && (strcmp(rest, ".name") == 0 || strncmp(rest, ".name ", 6) == 0)) {
+			const char *name = rest[5] == ' ' ? rest + 6 : "";
+			size_t n = strlen(name);
+
+			if (n < ALARM_NAME_SIZE && mesh::validUtf8PrefixLength(name, n) == n) {
+				memcpy(_prefs->alarm_name[i], name, n + 1);
+				ok = true;
+			}
+		}
+		if (!ok) {
+			strcpy(reply, "Error: alarm.<1-5> H:MM | .days once|daily|weekdays|weekends|mo,tu,... "
+				      "| .melody <1-6> | .name <up to 32 bytes>");
+		} else {
+			savePrefs();
+			alarmApply(_prefs, i);
+			ui_request_render();
+			strcpy(reply, "OK - ");
+			alarmLine(_prefs, i, reply + 5, CLI_REPLY_SIZE - 5);
 		}
 #endif
 	} else if (memcmp(config, "display.rotate ", 15) == 0) {

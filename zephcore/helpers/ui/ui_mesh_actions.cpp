@@ -560,7 +560,7 @@ static void alarms_apply(uint32_t steps)
 		if (f & BIT(MESH_ALARM_TUNE)) {
 			unsigned t = (p.alarm_tune[i] + 1U) % ALARM_TUNES;
 
-			snprintf(line, sizeof(line), "set alarm.%d.tune %u", i + 1, t + 1U);
+			snprintf(line, sizeof(line), "set alarm.%d.melody %u", i + 1, t + 1U);
 			settings_cli(line);
 			alarm_preview((uint8_t)t);
 		}
@@ -654,7 +654,7 @@ static void settings_apply(uint32_t settings)
 	}
 #if UI_ALARMS
 	if (settings & BIT(MESH_SETTING_CHIME)) {
-		settings_cli(p.chime ? "set chime off" : "set chime on");
+		settings_cli(p.chime ? "set hourbeep off" : "set hourbeep on");
 		buzzer_play(s_mesh->prefs.chime ? MELODY_CHIME : MELODY_LED_OFF);
 	}
 #endif
@@ -765,7 +765,11 @@ extern "C" void mesh_handle_ui_actions(void)
 		bool og = atomic_get(&pending_offgrid_enabled) != 0;
 		/* Saves and retunes by itself; the page shows what it ended up as. */
 		s_mesh->setOffgridMode(og);
-		ui_set_offgrid_mode(s_mesh->isOffgridActive());
+		og = s_mesh->isOffgridActive();
+		ui_set_offgrid_mode(og);
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		buzzer_play(og ? MELODY_OFFGRID_ON : MELODY_OFFGRID_OFF);
+#endif
 		ui_push_radio_state(*s_lora_radio);
 	}
 #endif
@@ -961,7 +965,7 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 	mc_display_backlight_clock(s_rtc_clock->getCurrentTime());
 #endif
-#if UI_ALARMS
+#if UI_ALARM_CLOCK
 	int fired = alarm_tick(s_rtc_clock->getCurrentTime(), tz_offset_minutes(s_mesh->prefs.tz_offset));
 
 	/* A one-off alarm is done once it rings. */

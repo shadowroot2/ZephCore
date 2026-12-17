@@ -358,7 +358,8 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(repeater_remote_cli_help("help batt") == nullptr);
 	CHECK(repeater_remote_cli_help("help battery") == nullptr);
 	CHECK(repeater_remote_cli_help("help power.2") == nullptr);
-    CHECK(std::strstr(repeater_remote_cli_help("help sys"), "shutdown y") != nullptr);
+    CHECK(std::strstr(repeater_remote_cli_help("help sys"), "\nshutdown") != nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "shutdown y") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "clkreboot") == nullptr);
 }
 TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are categorized and frame bounded") {
@@ -407,7 +408,10 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(std::strstr(companion_remote_cli_help("help light"), "bl [on|off]\n") == companion_remote_cli_help("help light"));
 	CHECK(std::strstr(companion_app_cli_help("help light"), "get/set bl.timeout") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help"), "| ui | light | power") != nullptr);
-	CHECK(std::strstr(companion_app_cli_help("help"), "| ui | light | power") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help"), "| ui | light | clock | power") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help clock"), "clock sync\ntime <epoch>\ntz\n") ==
+	      companion_app_cli_help("help clock"));
+	CHECK(std::strstr(companion_app_cli_help("help sys"), "tz") == nullptr);
 	CHECK(!companion_remote_cli_command_allowed("bl on extra"));
 	CHECK(!companion_remote_cli_command_allowed("bl offline"));
 	CHECK(std::strstr(companion_app_cli_help("help"), "| mesh | quick-reply | gps") != nullptr);

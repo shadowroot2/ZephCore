@@ -20,6 +20,9 @@
 #ifndef UI_ALARMS
 #define UI_ALARMS 0
 #endif
+#ifndef UI_ALARM_CLOCK
+#define UI_ALARM_CLOCK UI_ALARMS
+#endif
 /* Host tests build no devicetree: no backlight window to name. */
 #ifndef MC_DISPLAY_HAS_BACKLIGHT
 #define MC_DISPLAY_HAS_BACKLIGHT 0
@@ -201,6 +204,18 @@ static_assert(sizeof(COMPANION_CLOCK_HELP) <= 158,
 	      "clock help must fit the prefixed remote CLI reply");
 #endif
 
+/* The app's clock group: the wall clock's commands and, on a watch, the
+ * CLOCK page's values and the face. */
+#if UI_WATCH
+#define COMPANION_APP_CLOCK_HELP \
+	"clock sync\ntime <epoch>\ntz\nget/set clock.format [12|24]\nget/set clock.timeout\n" \
+	"get/set date.format [dd.mm.yyyy|yyyy-mm-dd]\nget/set tz.offset"
+#else
+#define COMPANION_APP_CLOCK_HELP "clock sync\ntime <epoch>\ntz\nget/set tz.offset"
+#endif
+static_assert(sizeof(COMPANION_APP_CLOCK_HELP) <= 158,
+	      "clock help must fit the prefixed remote CLI reply");
+
 static inline const char *companion_app_cli_help(const char *line)
 {
 	if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
@@ -210,7 +225,7 @@ static inline const char *companion_app_cli_help(const char *line)
 #endif
 		       " | gps"
 #if COMPANION_HAS_GPS
-		       " | nav | tracking | geo"
+		       " | tracking | nav | geo"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
 		       " | wifi"
@@ -219,10 +234,8 @@ static inline const char *companion_app_cli_help(const char *line)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 		       " | light"
 #endif
-#if UI_WATCH
 		       " | clock"
-#endif
-#if UI_ALARMS
+#if UI_ALARM_CLOCK
 		       " | alarm"
 #endif
 		       " | power | stat | sys\n"
@@ -240,8 +253,7 @@ static inline const char *companion_app_cli_help(const char *line)
 		return "stats-packets\nstats-radio\nstats-core\nclear stats\nsend.heard <ts>";
 	}
 	if (strcmp(line, "help sys") == 0) {
-		return "ver\nboard\nuptime\ntz\nclock sync\ntime <epoch>\nget dc.restarts\n"
-		       "get bootloader.ver\nget/set tz.offset\n"
+		return "ver\nboard\nuptime\nget dc.restarts\nget bootloader.ver\n"
 #if COMPANION_HELP_HAS_OTA
 		       "start ota\n"
 #endif
@@ -366,16 +378,14 @@ static inline const char *companion_app_cli_help(const char *line)
 		       ;
 	}
 #endif
-#if UI_WATCH
 	if (strcmp(line, "help clock") == 0) {
-		return COMPANION_CLOCK_HELP;
+		return COMPANION_APP_CLOCK_HELP;
 	}
-#endif
-#if UI_ALARMS
+#if UI_ALARM_CLOCK
 	if (strcmp(line, "help alarm") == 0) {
 		return "alarm [1-5] [on|off]\nalarm stop\nget/set alarm.<n> (H:MM)\n"
 		       "get/set alarm.<n>.days\nget/set alarm.<n>.name [text]\n"
-		       "get/set alarm.<n>.tune (1-6)\nget/set chime";
+		       "get/set alarm.<n>.melody (1-6)\nget/set hourbeep";
 	}
 #endif
 	if (strcmp(line, "help power") == 0) {

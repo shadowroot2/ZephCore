@@ -1231,7 +1231,8 @@ LEDs page and no `leds` commands; they are not in its USB, app or remote help ei
 the backlight brightness) even with the backlight switched off (`bl off`), never at night (`nightmode`,
 `zephcore_night_active()`); it only yields while the backlight or a lit charge light holds the PWM. The board then has the `leds` commands, and the LEDs switch (on a
 watch, `UI_WATCH`, it is CLOCK → Оповещения → Вспышка instead of the LEDS page; the row cycles
-`leds.radio` off → tx → rx → all). The watch's settings rows that have a CLI command post
+`leds.radio` off → tx → rx → all). The row is there only where `lora-tx-pwm-led` is `disp_backlight_pwm`
+(`UI_CLK_HAS_FLASH`); a watch with an LED of its own (M1, M5) shows the activity there. The watch's settings rows that have a CLI command post
 `mesh_setting_step()` (a bit in `pending_settings`, since `pending_ui_actions` is full), and the mesh thread runs
 that command through `CompanionMesh::handleCommand`, so the menu and the CLI share one validation and save path.
 
@@ -1269,7 +1270,9 @@ lights the display as a key press does, only while the clock face is up and the 
 
 ### 7.5b Alarm clocks (`helpers/ui/alarm.c`, `helpers/alarm_rules.h`)
 
-`UI_ALARMS` (a watch, `UI_WATCH`, with `CONFIG_ZEPHCORE_UI_BUZZER`): five alarms in `NodePrefs` (`alarm_on`
+`UI_ALARM_CLOCK` (`ui_task.h`: a companion with `CONFIG_ZEPHCORE_UI_BUZZER` that is a watch, `UI_ALARMS`, or has no
+display and a `zephcore,rtc-i2c` chip — ThinkNode M3, M6, Muzi Works R1 Neo, MeshTracker X1; the screens below are
+the watch's only): five alarms in `NodePrefs` (`alarm_on`
 bit mask, `alarm_min`, `alarm_days` with a bit per weekday, Monday first, 0 = once, `alarm_tune`, `alarm_name`
 of up to `ALARM_NAME_SIZE` - 1 UTF-8 bytes, "" for "Будильник N"), set by the `alarm` CLI and the CLOCK page's Будильники
 section, a level per alarm whose first row is the name (`mesh_alarm_step()` → the CLI on the mesh thread), handed to
@@ -1277,19 +1280,23 @@ section, a level per alarm whose first row is the name (`mesh_alarm_step()` → 
 on one of its days falls between the previous local time and this one (`alarm_due()`, host-tested; a gap over
 `ALARM_CATCH_UP_S` is a clock jump and rings nothing); the caller switches a once alarm off and saves. Ringing
 runs on the system workqueue: `buzzer_play_force()` (past the mute and night mode) again whenever the tune ends,
-the display kept lit, its backlight blinking twice each second (`mc_display_backlight_blink(2, true)`, at night
+on a watch the display kept lit, its backlight blinking twice each second (`mc_display_backlight_blink(2, true)`, at night
 too, at the night brightness), a vibration motor buzzing each second past the notification mode (`haptic_alert()`;
 a no-op without a `ti,drv2605` node), and `render_alarm()` owning the panel, for `ALARM_RING_S`. While it rings the UI takes
-every key (`alarm_input()`): the light key (`INPUT_KEY_L`) stops it, any other press snoozes it `ALARM_SNOOZE_S`, and
-one held `ALARM_HOLD_MS` stops it too (a watch without the light key). `render_alarm()` draws the time and the date where the clock face has them (`face_rows()`, `face_draw_time()`),
+the user's keys (`alarm_input()`; the GPS switch and charger inputs pass): the light key (`INPUT_KEY_L`) stops it,
+any other press snoozes it `ALARM_SNOOZE_S`, and one held `ALARM_HOLD_MS` stops it too (a board without the light
+key). The action code the longpress / multi-tap filters later make of a raw key press taken for the alarm is
+swallowed (`alarm_action_pending`), so a tap does not also arm an SOS or send an advert. `render_alarm()` draws the time and the date where the clock face has them (`face_rows()`, `face_draw_time()`),
 the bell in the messages' row and the name in the uptime's, at twice the font where it fits.
-The same tick sounds the hourly chime (`chime`, `alarm_set_chime()`): when no alarm fired and none rings and the
+The same tick sounds the hourly chime (`hourbeep` in the CLI, `chime` in prefs.json, `alarm_set_chime()`): when no alarm fired and none rings and the
 tick passes the top of a local hour (`chime_due()`, host-tested, the same `ALARM_CATCH_UP_S` bound),
 `buzzer_play(MELODY_CHIME)`, which keeps the mute and night mode. The **STOPWATCH** and **TIMER** pages
-(`UI_PAGE_STOPWATCH`, `UI_PAGE_TIMER`, after GPS) drive a stopwatch and a countdown timer kept in `alarm.c` in RAM
-(uptime-based under `timer_lock`, not saved), on the UI thread. STOPWATCH: ENTER starts or pauses it, the light key
-resets it; each full minute it runs, `sw_minute_work` beeps once (`buzzer_play()`) and flashes the backlight
-(`mc_display_backlight_blink(1, false)`), both keeping the mute and night mode. TIMER: `tmr_level` 0 the page, 1 its rows (`enum ui_tmr_item`), ENTER runs the highlighted one, the
+(`UI_PAGE_STOPWATCH`, `UI_PAGE_TIMER`, after GPS) drive a stopwatch (`stopwatch.c`, every watch, `UI_WATCH`) and a
+countdown timer (`alarm.c`, `UI_ALARMS`), both in RAM (uptime-based under a spinlock, not saved), on the UI thread.
+STOPWATCH: ENTER starts or pauses it, the light key resets it; one action button enters the page first (`sw_focus`,
+"Держи - открыть"), then a tap starts or pauses, the hold resets and a double tap leaves; each full minute
+it runs, `sw_minute_work` flashes the backlight (`mc_display_backlight_blink(1, false)`) and, with a buzzer, beeps
+once (`buzzer_play(MELODY_PIK)`), both keeping the mute and night mode. TIMER: `tmr_level` 0 the page, 1 its rows (`enum ui_tmr_item`), ENTER runs the highlighted one, the
 encoder walks them, the light key goes back. Lengths step through `TIMER_MINUTES` (`timer_minutes_next()`); readings
 are `timer_format()` (both host-tested). A timer that runs out (`timer_work` on the system workqueue) rings as
 `ALARM_TIMER` (index `ALARM_COUNT`, three short beeps and a pause, `TIMER_TUNE`, named «Таймер»), and a snooze stops it. While one runs and the
@@ -1415,8 +1422,9 @@ elsewhere), Shutdown. On a watch (`UI_WATCH`, the clock face below) there is no 
 the first page is Public (the splash hands off there). Manual shutdown renders `ВЫКЛЮЧЕНО` (centred by `mc_display_text_cols()`, UTF-8 characters) before entering the
 shared power-off path; e-paper retains the final frame.
 
-With `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8) a **clock face** covers the page after `clock.timeout`
-seconds without a press (`clock_timeout_s`, default 10, 5..300 from the CLI, a `0` saved earlier = never; applied at boot on every role): local `HH:MM`
+With `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (set for the companion of a board with `CONFIG_ZEPHCORE_WATCH`: ThinkNode M1, M5, M8, LilyGo T-Echo;
+repeaters and room servers have no face) a **clock face** covers the page after `clock.timeout`
+seconds without a press (`clock_timeout_s`, 5..300 from the CLI; 0, `off`, the default, means no face; applied at boot): local `HH:MM`
 in the 6x8 font magnified to the panel (`mc_display_text_scaled()`) — with `clock.format 12`, `H:MM`
 (`ui_format_12h()`) and `AM`/`PM` on the row above, flush with the digits' right; above it, under the top row, an envelope with the
 count of messages waiting for the app (companion, only while there are any; its row is kept), under it the
@@ -1436,8 +1444,7 @@ It is not a page: navigation is unchanged. On the face a press with the display 
 while it is lit takes the face down (both consumed like a wake); every other press restarts the wait. It does not
 come up while navigation is active, nor over the NAV, STOPWATCH and TIMER pages (`clock_face_work_handler()`
 re-arms the wait). While it is up, `ui_set_clock()` schedules a render when the minute turns
-over, so it lags the minute by up to one clock push (companion housekeeping, 5 s; repeater and room server, the
-maintenance wake, up to 60 s). E-paper renders with the display off, so the face stays current after the auto-off
+over, so it lags the minute by up to one clock push (companion housekeeping, 5 s). E-paper renders with the display off, so the face stays current after the auto-off
 with the backlight off; other panels render only while on.
 
 A rotary encoder (`gpio-qdec` node, `UI_HAS_WHEEL`, `INPUT_REL_WHEEL`: ThinkNode M8) steps once per detent and
@@ -1447,13 +1454,18 @@ turn that pages forward walks up), walks the conversation list, the open convers
 (`ui_chat_page_before()` towards the newest) and the quick-reply picker, and ENTER goes one level down as the
 hold does elsewhere (`feed_enter()`: conversation, quick replies, the reply sent). The light key steps back up
 (`feed_back()`: picker, conversation, out of the list) while the display is lit. A turn wakes the display and
-takes the clock face down as a press does.
+takes the clock face down as a press does. One action button (`ENTER_FROM_HOLD`: LilyGo T-Echo) enters the list
+the same way (`UI_FEED_FOCUS`), as it does the CLOCK menu: the hold enters it and then takes the highlighted row,
+a tap steps the conversations, the open conversation's pages or the picker rows, and a double tap goes one level
+up (`feed_back()`; on the picker it steps back up). Outside the list a tap and a double tap flip the pages.
 
 On an encoder board (`UI_HAS_WHEEL`, as the Public page; ThinkNode M8) the NAV page is entered too: outside it the
 encoder flips pages and a press or hold enters it (`nav_focus`; the page reads "Нажми для выбора"); inside, the
 encoder walks the ten points round both ways (`mesh_wp_step()`, the detents adding up in `pending_wp_steps`), a
 press confirms a pending save or runs GO!/STOP, the hold saves as before, and the light key leaves. A board
-without an encoder keeps its NAV keys. Entering pages — Public, NAV, and CLOCK's rows — hangs on `UI_HAS_WHEEL`;
+without an encoder keeps its NAV keys, except one action button (`ENTER_FROM_HOLD`: LilyGo T-Echo), which enters
+it too (`UI_FEED_FOCUS`; "Держи - открыть"): the hold enters, then a tap walks the points, a double tap leaves,
+a hold runs GO!/STOP and a 5 s hold saves. Entering pages — Public, NAV, and CLOCK's rows — hangs on `UI_HAS_WHEEL`;
 which pages a watch has instead hangs on `UI_WATCH`.
 
 An **update key** is a board's long-press code `INPUT_KEY_U` (ThinkNode M1: the page button held 1 s, a
@@ -1467,12 +1479,17 @@ its drive; on the M8 it is left by ejecting the drive, one RESET press, or unplu
 with E held (eject and replug come from `tools/bootloader_thinknode_m8/dfu-exit.patch`;
 Adafruit/OTAFIX 0.9.2 ignores an eject).
 
-On a watch (`UI_WATCH`: a companion with `CONFIG_ZEPHCORE_UI_CLOCK_FACE`; the ThinkNode M8) a **CLOCK** page takes
+On a watch (`UI_WATCH`: a companion with `CONFIG_ZEPHCORE_UI_CLOCK_FACE`; the ThinkNode M1, M5, M8, LilyGo T-Echo) a **CLOCK** page takes
 the Backlight page's place, the clock face the Messages page's and CLOCK -> Alerts the Buzzer page's. It nests as the Public page does: ENTER goes from
 the page into its sections (`clk_level` 1: Watchface, Backlight, Format, and Alerts on a board with a buzzer), into a
 section's settings (level 2, `clk_sec`),
 and then steps the highlighted setting; the encoder walks the rows, the light key goes back up (onto the section it
-left). Watchface holds Timeout, the clock face delay (`clock.timeout`, `stepClockFaceTimeout()`: 5, 10, 15, 20, 30,
+left). Without an encoder (`!UI_HAS_WHEEL`) the CLOCK, TIMER and STOPWATCH pages measure ENTER as the feed does
+(`enter_measured_page()`): on an entered level a short press steps the rows after `FEED_DOUBLE_MS`, a second inside
+it goes a level up (`menu_tap()`), a hold of `HOME_HOLD_MS` is the ENTER above; on STOPWATCH the short press
+starts/pauses and the hold resets (`UI_MENU_TAPS`). With one action button (`ENTER_FROM_HOLD`) the hold is ENTER, a
+tap (KEY_1) steps an entered level and a double tap (`one_button_double_tap()`) goes a level up. On a watch the
+MESSAGES page is listed but shown only while `clock.timeout` is off (`page_shown()`). Watchface holds Timeout, the clock face delay (`clock.timeout`, `stepClockFaceTimeout()`: off, 5, 10, 15, 20, 30,
 45, 60, 120, 300 s, `mesh_clock_face_timeout_step()`). Alerts is the Buzzer page moved here (that page leaves the watch's menu): Buzzer, On (audible) or Off, a press toggling
 the two whatever motor the board has (`action_buzzer_set()`, the page's own path: confirmation melody, saved).
 Format holds Time (`clock.format`, `clock_12h`: 24h <-> 12h, `mesh_clock_format_toggle()`) and Date
@@ -1788,13 +1805,13 @@ Build strings: `docs/supported_boards.md`. Flash methods: `docs/BUILDING.md`. Ad
 | RAK WisMesh Tag | nRF52840 | SX1262 | AT6558R | - | Accelerometer, buzzer, multitap |
 | T1000-E | nRF52840 | **LR1110** | AG3335 | - | Buzzer, button, multitap |
 | SenseCAP MeshTracker X1 | nRF52840 | **LR2021** | AG3335M (L1+L5) | - | SPA06 barometer, DRV2605L vibration, YSN8900 RTC, QSPI 8MB, RGB LEDs, buzzer |
-| ThinkNode M1 | nRF52840 | SX1262 | Air530Z | EPD 200x200 (SSD1681) | Buzzer, 2 buttons, QSPI 2MB, RGB LEDs |
+| ThinkNode M1 | nRF52840 | SX1262 | Air530Z | EPD 200x200 (SSD1681) | Clock face, buzzer, 2 buttons, I2C RTC, QSPI 2MB, RGB LEDs |
 | ThinkNode M3 | nRF52840 | **LR1110** | Yes | - | Buzzer, 2 buttons, RGB LEDs, AHT10 (`aosong,aht10`) |
 | ThinkNode M3-MAMA | nRF52840 | **LR1110** | Yes | - | M3 profile; 1 tap Tracking, 1 tap + hold SOS, 2 taps Advert |
 | ThinkNode M6 | nRF52840 | SX1262 | L76K | - | QSPI, RGB LEDs |
 | ThinkNode M8 | nRF52840 | SX1262 | AG3352Q | EPD 200x200 (SSD1681) | Watch: clock face, frontlight, buzzer, encoder + button, SC7A20 (fall), PCF8563 RTC, QSPI 2MB; source-only |
 | Wio Tracker L1 | nRF52840 | SX1262 | L76K | OLED 128x64 (SH1106) | 5-way joystick UI, buzzer, QSPI 2MB |
-| LilyGo T-Echo | nRF52840 | SX1262 (TCXO 1.8V) | L76K | EPD 1.54" (SSD1681) | BME280, QSPI, touch-button backlight |
+| LilyGo T-Echo | nRF52840 | SX1262 (TCXO 1.8V) | L76K | EPD 1.54" (SSD1681) | Clock face, BME280, PCF8563 RTC, QSPI, touch-button backlight |
 | Heltec T114 | nRF52840 | SX1262 | - | TFT 240x135 (ST7789V) | Screenless build via `no_display.conf` |
 | Heltec Mesh Node T096 | nRF52840 | SX1262+KCT8103L PA | UC6580 | TFT 160x80 (ST7735S) | Button, LED, battery ADC |
 | Ikoka Nano 30dBm | nRF52840 | SX1262+PA (30dBm) | - | - | RGB LEDs |

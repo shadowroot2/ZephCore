@@ -335,7 +335,7 @@ help
    ├─ start ota (nRF52, ESP32 с WiFi OTA)
    ├─ stop ota (ESP32 с WiFi OTA)
    ├─ reboot
-   └─ shutdown y (при CONFIG_POWEROFF)
+   └─ shutdown (при CONFIG_POWEROFF)
 ```
 
 Показано полное дерево всех вариантов сборки. На устройстве остаются только
@@ -354,10 +354,10 @@ help
   `bl.timeout`, `bl.night_start`, `bl.night_end` и группа `light` — отдельной подсветки
   (`disp_pwr_enable` или `disp_backlight_pwm` в devicetree), `bl.brightness` — PWM-подсветки
   (`disp_backlight_pwm`);
-  настройки часов (`clock.*`, `date.format`) — только у компаньона-часов (`UI_WATCH`, ThinkNode M8),
+  настройки часов (`clock.*`, `date.format`) — только у компаньона-часов (`UI_WATCH`, ThinkNode M1, M5, M8, LilyGo T-Echo),
   группа `help clock`; у репитера и комнатного сервера их нет, заставка там работает с сохранёнными значениями.
 - DFU и запросы источника питания/напряжения при загрузке — по
-  Kconfig-возможностям платформы. `shutdown y` — при `CONFIG_POWEROFF`.
+  Kconfig-возможностям платформы. `shutdown` — при `CONFIG_POWEROFF`, выключает сразу, без подтверждения.
 - `powersaving` и `get pm` — при ESP32 light sleep; на nRF и остальных
   платах команды `powersaving` нет; `get mem`, `get pwr`, `get loop.wakes` —
   при соответствующих диагностических опциях.

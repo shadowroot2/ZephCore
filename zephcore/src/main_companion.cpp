@@ -5511,7 +5511,7 @@ int main(void)
 	mc_display_set_night(companion_mesh.prefs.night_mode != 0, companion_mesh.prefs.bl_night);
 	mc_display_set_charge_light(companion_mesh.prefs.charge_light);
 #endif
-#if UI_ALARMS
+#if UI_ALARM_CLOCK
 	for (int i = 0; i < ALARM_COUNT; i++) {
 		alarm_set((uint8_t)i, (companion_mesh.prefs.alarm_on & (1U << i)) != 0,
 			  companion_mesh.prefs.alarm_min[i], companion_mesh.prefs.alarm_days[i],
@@ -5524,7 +5524,9 @@ int main(void)
 	ui_set_clock_face_timeout_s(companion_mesh.prefs.clock_timeout_s);
 	ui_set_clock_12h(companion_mesh.prefs.clock_12h != 0);
 	ui_set_date_iso(companion_mesh.prefs.date_iso != 0);
+#if UI_WRIST_WAKE
 	ui_set_motion_wake(companion_mesh.prefs.bl_wrist != 0, companion_mesh.prefs.bl_tap != 0);
+#endif
 #endif
 
 	ui_set_node_name(companion_mesh.prefs.node_name);

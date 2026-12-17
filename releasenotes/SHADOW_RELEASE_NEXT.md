@@ -13,6 +13,69 @@ keeps two hours of points.
 ---
 
 
+## ThinkNode M1 and M5 are watches
+
+The M1 and the M5 keep their time in their battery-backed RTC, and now have the M8's watch features: the clock face after
+`clock.timeout`, the НАСТРОЙКИ page (Часы, Будильники, Подсветка, Экран, Оповещения), the five alarms, the
+hourly chime, the СЕКУНДОМЕР and ТАЙМЕР pages, sunrise and sunset on the face. Without an encoder the menus
+work as the chats do: a press steps to the next row, a double press goes back, a hold opens or changes the
+row; on the stopwatch a press starts or pauses and a hold resets. A ringing alarm snoozes on a press and
+stops on a 1.5 s hold. Only the companion is a watch: the M1 and M8 repeaters keep the plain pages
+and lose `clock.timeout` (new board flag `CONFIG_ZEPHCORE_WATCH`).
+
+The clock face can be turned off, and is off by default: НАСТРОЙКИ → Часы → Отображать через steps ВЫКЛ → 5 s →
+… → 300 s → ВЫКЛ, and `set clock.timeout off` (or `0`) does the same; `get clock.timeout` answers `off`. A watch
+that saved a delay keeps it. While the face is off a watch shows the СООБЩЕНИЯ page again.
+
+The LilyGo T-Echo companion is a watch too (its PCF8563 keeps the time): the clock face, the НАСТРОЙКИ page and
+the СЕКУНДОМЕР page (a backlight flash each minute, no beep), without the alarms, chime and timer, as it has no
+buzzer. On its one button a hold enters and changes, a tap steps to the next row and a double tap goes back; on
+the stopwatch a hold starts or pauses and a double tap resets.
+
+## ThinkNode M5: WiFi companion
+
+The M5 companion now carries the WiFi companion transport beside BLE and USB (`help wifi`: `set wifi.ssid`,
+`set wifi.pwd`, `set wifi.enabled 1`), as the Heltec V3 and V4 do. DRAM is at 97.8 % with it.
+
+## One-button chats: entered like the menu
+
+On a one-button board (LilyGo T-Echo) the ЧАТЫ list is now entered as the НАСТРОЙКИ menu is: a hold enters the
+list (Public highlighted), and then opens the highlighted chat, its quick replies and sends one; inside, a tap
+steps the chats, the chat's pages or the reply rows, and a double tap goes one level up. Until the list is
+entered a double tap flips back a page instead of walking the list.
+
+The NAV page is entered the same way ("Держи - открыть"): inside, a tap steps the points, a double tap leaves,
+a hold runs GO!/STOP and a 5 s hold saves the point.
+The СЕКУНДОМЕР page on the T-Echo too: a hold enters it, then a tap starts or pauses, a hold resets and a double
+tap leaves. No page takes the double tap any more before it is entered.
+
+## OFFGRID page: beep and place
+
+Switching OFFGRID on or off from its page now beeps on a board with a buzzer, as the LEDS and sound toggles
+do: seven beeps, then a rising (on) or falling (off) tone, for the mode the radio ended up in. The page now
+stands before BLE. On the GEO page the large coordinates sit closer to the rows above and below them.
+
+## Alarms and the hourly chime without a screen
+
+Companions without a display that have a buzzer and an RTC chip — ThinkNode M3, M6, Muzi Works R1 Neo,
+MeshTracker X1 — get the watch's five alarms and the hourly chime, set from the CLI or the app: `alarm`,
+`set alarm.<n> 7:30`, `set alarm.<n>.days`, `set alarm.<n>.melody`, `set hourbeep on`. A ringing alarm plays its tune
+for up to 2 minutes, past the mute and night mode (the MeshTracker X1 vibrates too); a press snoozes it 5
+minutes, a 1.5 s hold stops it, and that press does nothing else (no SOS, no advert). While an alarm rings, the
+GPS switch and the charger inputs now pass to the node, on every board.
+
+## CLI: `alarm.<n>.melody`, the clock group, tracking before nav
+
+`set alarm.<n>.tune` is now `set alarm.<n>.melody` (the list line reads `melody 1`); the saved alarms keep their
+melody. The app's help always has a `clock` group: `tz`, `clock sync`, `time <epoch>` and `get/set tz.offset`
+moved there from `help sys` (they work as before), and a watch adds its face settings. The group list names
+`tracking` before `nav`.
+
+## Repeater help lists `shutdown`
+
+The repeater's and the bridge's help (USB and remote) list `shutdown` instead of `shutdown y`: on the server roles
+`shutdown` powers off at once, with no confirmation, as it always did. The companion still asks for `shutdown y`.
+
 ## ThinkNode M5: BLE OTA works
 
 `start ota` on the M5 companion answered `Err: no OTA in this build`: the board turned the GATT Service
@@ -775,7 +838,7 @@ Five alarms on the watch: CLOCK → Будильники → Будильник 
 repeat once (the default) / daily / weekdays / weekends, tune: Super Mario, Nokia Tune, the Moonlight Sonata, Für Elise or
 Love&Hate, Mnogotochie,
 with a preview), or `alarm`, `set alarm.<n> 7:30`,
-`set alarm.<n>.days mo,we,fr`, `set alarm.<n>.tune 3`, `set alarm.<n>.name На работу` (`help alarm`). Each alarm
+`set alarm.<n>.days mo,we,fr`, `set alarm.<n>.melody 3`, `set alarm.<n>.name На работу` (`help alarm`). Each alarm
 has a name, «Будильник 1».. by default: the list, the first row of an alarm and the ringing screen show it, cut to
 the panel's width. An alarm rings past the mute and night
 mode, the tune over and over for at most 2 min, the backlight blinking (at night too), the display showing the time and the date where the clock face has them,
@@ -785,7 +848,7 @@ A watch with a vibration motor also buzzes each second while an alarm rings, wha
 
 ## M8: hourly chime, stopwatch and timer, sunrise and sunset
 
-- CLOCK → Оповещения → Каждый час, or `set chime on|off`: two short high beeps at the top of every hour, not
+- CLOCK → Оповещения → Каждый час, or `set hourbeep on|off`: two short high beeps at the top of every hour, not
   with the sound off or at night. Off by default.
 - Two new pages after GPS: СЕКУНДОМЕР (a press starts or pauses it, E resets it; a beep and a
   flash of the backlight each full minute) and ТАЙМЕР, a countdown

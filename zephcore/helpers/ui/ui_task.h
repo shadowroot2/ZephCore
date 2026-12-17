@@ -46,11 +46,24 @@ extern "C" {
 #define UI_TAP_WAKE 0
 #endif
 
-/* A watch with a buzzer has the alarm clocks ("alarm", helpers/ui/alarm.c). */
+/* A watch with a buzzer has the alarm clocks ("alarm", helpers/ui/alarm.c)
+ * on its screens: the alarm list, the ringing screen, the TIMER page. */
 #if UI_WATCH && defined(CONFIG_ZEPHCORE_UI_BUZZER)
 #define UI_ALARMS 1
 #else
 #define UI_ALARMS 0
+#endif
+
+/* The alarm clocks and the hourly chime themselves ("alarm", "hourbeep"): a
+ * watch's, or a companion without a display that has a buzzer and keeps
+ * time in a battery-backed RTC chip; set from the CLI, the key snoozes or
+ * stops a ringing one. */
+#if defined(__ZEPHYR__) && !defined(ZEPHCORE_UI_SERVER) && \
+    defined(CONFIG_ZEPHCORE_UI_BUZZER) && !defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
+    DT_HAS_COMPAT_STATUS_OKAY(zephcore_rtc_i2c)
+#define UI_ALARM_CLOCK 1
+#else
+#define UI_ALARM_CLOCK UI_ALARMS
 #endif
 
 /* Update entry: nRF bootloader DFU, or the ESP32 BLE OTA window. Repeaters and

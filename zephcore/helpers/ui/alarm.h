@@ -1,19 +1,20 @@
 /*
- * ZephCore - alarm clocks (UI_ALARMS: a watch with a buzzer)
+ * ZephCore - alarm clocks (UI_ALARM_CLOCK: a watch with a buzzer, or a
+ * companion without a display with a buzzer and an RTC chip)
  * Copyright (c) 2026 ZephCore
  * SPDX-License-Identifier: MIT
  *
  * Five alarms on local time. A due alarm rings its tune over and over, past
  * the buzzer mute and night mode, with the display lit and its backlight
- * blinking, a vibration motor buzzing, for ALARM_RING_S; the UI's keys
+ * blinking (on a watch), a vibration motor buzzing, for ALARM_RING_S; the UI's keys
  * snooze it ALARM_SNOOZE_S or stop it (ui_task.c alarm_input()). The
- * settings live in NodePrefs ("alarm", "chime"); the mesh thread hands them
+ * settings live in NodePrefs ("alarm", "hourbeep"); the mesh thread hands them
  * over with alarm_set() and alarm_set_chime() and ticks the clock with
  * alarm_tick(), which also sounds the hourly chime.
  *
- * The TIMER page's stopwatch and countdown timer live here too, in RAM; a
- * timer that runs out rings as ALARM_TIMER, three short beeps over and
- * over, and a snooze stops it.
+ * The TIMER page's countdown timer lives here too, in RAM; a timer that
+ * runs out rings as ALARM_TIMER, three short beeps over and over, and a
+ * snooze stops it.
  */
 
 #ifndef ZEPHCORE_ALARM_H
@@ -47,18 +48,11 @@ void alarm_name(uint8_t idx, char *buf, size_t len);
  * or night mode). The first tick only takes the time. */
 int alarm_tick(uint32_t utc, int16_t tz_minutes);
 
-/* The hourly chime ("chime"). */
+/* The hourly chime ("hourbeep"). */
 void alarm_set_chime(bool on);
 bool alarm_chime(void);
 
-/* The stopwatch: start/pause, back to 0, its reading in seconds. Each full
- * minute it runs it beeps once and flashes the backlight. */
-void stopwatch_toggle(void);
-void stopwatch_reset(void);
-uint32_t stopwatch_s(void);
-bool stopwatch_running(void);
-
-/* Both beep at a start or a pause. The countdown timer: start/pause, back to its length, the next length
+/* The countdown timer, which beeps at a start or a pause: start/pause, back to its length, the next length
  * (timer_minutes_next(), stops and resets it), what is left in seconds. */
 void timer_toggle(void);
 void timer_reset(void);

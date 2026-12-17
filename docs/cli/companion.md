@@ -20,12 +20,13 @@
 
 ### BLE CLI: Companion
 
-Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | nav | tracking | geo | wifi | sos | alerts | extra | ui | light | clock | alarm | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `light` — при подсветке, `clock` — при часах-заставке (ThinkNode M8); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
+Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | tracking | nav | geo | wifi | sos | alerts | extra | ui | light | clock | alarm | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `light` — при подсветке, `clock` — всегда (на часах — ещё `clock.format`, `clock.timeout`, `date.format`), `alarm` — у companion с зуммером на часах или без экрана с RTC (ThinkNode M1, M3, M5, M6, M8, Muzi Works R1 Neo, MeshTracker X1); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
 
 ```text
 help
 ├─ id
 │  ├─ get role
+│  ├─ get/set ble.name
 │  ├─ get/set name
 │  ├─ get/set owner.info
 │  ├─ get/set prv.key
@@ -44,11 +45,13 @@ help
 │  └─ get/set radio.fem.rxgain
 ├─ cad
 │  ├─ get cad
+│  ├─ get lbt.stats
 │  ├─ set cad.auto
 │  ├─ set cad.busycap
 │  ├─ set cad.offset
 │  ├─ set cad.reset
-│  └─ set probe.interval
+│  ├─ set probe.interval
+│  └─ get/set cad.ceiling
 ├─ mesh
 │  ├─ advert
 │  ├─ advert.zerohop
@@ -70,6 +73,13 @@ help
 │  ├─ get/set gps duty
 │  ├─ get/set lat
 │  └─ get/set lon
+├─ tracking                    (при GPS)
+│  ├─ tracking [on|off]
+│  ├─ tracking join [<token>|y]
+│  ├─ get/set tracking.group
+│  ├─ get/set tracking.group.key
+│  ├─ get/set tracking.interval
+│  └─ get/set tracking.private
 ├─ nav                         (при GPS)
 │  ├─ nav [start|stop]
 │  ├─ nav telemetry [on|off]
@@ -78,18 +88,11 @@ help
 │  ├─ wp name [n] <name>
 │  ├─ get/set nav.interval
 │  └─ get/set nav.telemetry.interval
-├─ tracking                    (при GPS)
-│  ├─ tracking [on|off]
-│  ├─ tracking join [<token>|y]
-│  ├─ get/set tracking.group
-│  ├─ get/set tracking.group.key
-│  ├─ get/set tracking.interval
-│  └─ get/set tracking.private
 ├─ geo                         (при GPS)
 │  ├─ geo [on|off|save|log]
 │  ├─ get geo.center
 │  ├─ set geo.center [<lat>,<lon>]
-│  └─ get/set geo.radius
+│  └─ get/set geo.radius (метры 50..50000)
 ├─ wifi                         (только WiFi companion)
 │  ├─ get wifi.ip
 │  ├─ get wifi.status
@@ -130,19 +133,25 @@ help
 │  ├─ get/set bl.night (при PWM-подсветке)
 │  ├─ get/set bl.night_end
 │  ├─ get/set bl.night_start
-│  └─ get/set bl.timeout
-├─ clock (при часах-заставке)
-│  ├─ get/set clock.format [12|24]
-│  ├─ get/set date.format [dd.mm.yyyy|yyyy-mm-dd]
-│  └─ get/set clock.timeout (5-300 s)
-├─ alarm (при часах с зуммером)
+│  ├─ get/set bl.tap (часы с SC7A20)
+│  ├─ get/set bl.timeout
+│  └─ get/set bl.wrist (часы с акселерометром)
+├─ clock
+│  ├─ clock sync
+│  ├─ time <epoch>
+│  ├─ tz
+│  ├─ get/set clock.format [12|24] (часы: M1, M5, M8, T-Echo)
+│  ├─ get/set clock.timeout (часы)
+│  ├─ get/set date.format [dd.mm.yyyy|yyyy-mm-dd] (часы)
+│  └─ get/set tz.offset
+├─ alarm (зуммер: часы M1, M5, M8; без экрана с RTC: M3, M6, R1 Neo, MeshTracker X1)
 │  ├─ alarm [1-5] [on|off]
 │  ├─ alarm stop
 │  ├─ get/set alarm.<n> (Ч:ММ)
 │  ├─ get/set alarm.<n>.days
 │  ├─ get/set alarm.<n>.name [текст]
-│  ├─ get/set alarm.<n>.tune (1-6)
-│  └─ get/set chime [on|off]
+│  ├─ get/set alarm.<n>.melody (1-6)
+│  └─ get/set hourbeep
 ├─ power
 │  ├─ bat
 │  ├─ autoshutdown [on|off]
@@ -153,19 +162,16 @@ help
 │  ├─ stats-packets
 │  ├─ stats-radio
 │  ├─ stats-core
-│  └─ clear stats
+│  ├─ clear stats
+│  └─ send.heard <ts>
 └─ sys
    ├─ ver
    ├─ board
    ├─ uptime
-   ├─ tz
-   ├─ clock sync
-   ├─ time <epoch>
    ├─ get dc.restarts
    ├─ get bootloader.ver
-   ├─ get/set tz.offset
-   ├─ start ota
-   ├─ start dfu
+   ├─ start ota (где есть OTA)
+   ├─ start dfu (nRF52)
    ├─ reboot
    ├─ shutdown y
    └─ erase
@@ -348,7 +354,7 @@ help
 - `get/set bl.night_start`, `get/set bl.night_end` — начало и конец ночи по местному времени, формат `Ч:ММ` или `ЧЧ:ММ` (`23:00`, `8:00`); ответ `> 23:00`. По умолчанию `23:00`…`8:00`; начало равно концу — ночи нет. Пока время не установлено, ночи нет.
 - `get/set bl.night` — яркость PWM-подсветки ночью, 1-100 % (по умолчанию 10).
 - `get/set bl.timeout` — читает/задаёт окно авто-гашения подсветки после последнего нажатия, секунды (0..3600); `0` — подсветка не включается вовсе. По умолчанию 10 с. Только платы с отдельной подсветкой (e-paper frontlight); экран BACKLIGHT перед LEDS переключает on/off (со звуковым подтверждением, как LEDS) и при включении возвращает последнее выбранное окно.
-- `get/set clock.timeout` — читает/задаёт, через сколько секунд без нажатий на экране появляются часы-заставка (5..300, по умолчанию 10); сохранённый раньше `0` по-прежнему выключает заставку. Заставка — крупное местное время `ЧЧ:ММ`, дата `ДД.ММ.ГГГГ` и заряд батареи; перерисовывается при смене минуты, на e-paper — и при погасшем экране, без подсветки. Первое нажатие при погасшем экране только зажигает подсветку, следующее (пока она горит) убирает заставку и показывает меню. Тот же параметр меняет пункт Watchface → Timeout на странице CLOCK (5, 10, 15, 20, 30, 45, 60, 120, 300 с). Только платы с `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8).
+- `get/set clock.timeout` — читает/задаёт, через сколько секунд без нажатий на экране появляются часы-заставка (`off` или `0` — заставки нет, это значение по умолчанию; иначе 5..300 с). Заставка — крупное местное время `ЧЧ:ММ`, дата `ДД.ММ.ГГГГ` и заряд батареи; перерисовывается при смене минуты, на e-paper — и при погасшем экране, без подсветки. Первое нажатие при погасшем экране только зажигает подсветку, следующее (пока она горит) убирает заставку и показывает меню. Тот же параметр меняет пункт Watchface → Timeout на странице CLOCK (ВЫКЛ, 5, 10, 15, 20, 30, 45, 60, 120, 300 с). Только companion на часах (`CONFIG_ZEPHCORE_WATCH`: ThinkNode M1, M5, M8, LilyGo T-Echo).
 - `get/set clock.format 12|24` — формат времени на заставке: `24` — `ЧЧ:ММ`, `12` — `Ч:ММ` (полдень и полночь — 12:00) и `AM`/`PM` строкой выше у правого края цифр. Только заставка: верхняя строка и остальные экраны остаются 24-часовыми. Тот же параметр меняет пункт Format → Time на странице CLOCK. Сохраняется (`clock_12h`), по умолчанию `24`. Только платы с `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8).
 - `get/set date.format dd.mm.yyyy|yyyy-mm-dd` — формат даты на заставке: `ДД.ММ.ГГГГ` или `ГГГГ-ММ-ДД`; регистр не важен. Тот же параметр меняет пункт Format → Date на странице CLOCK. Сохраняется (`date_iso`), по умолчанию `dd.mm.yyyy`. Только платы с `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8). В справке приложения и удалённой CLI группа `clock` идёт без диапазонов значений (иначе не помещается в 158 байт), в USB-справке — с ними.
 - `get/set bl.charge fade|on|off` — индикация зарядки подсветкой при погашенном экране и подключённом питании: `fade` — «дышит», `on` — горит, `off` — темно; не при `bl off` и не ночью (`nightmode`). Регистр не важен. Тот же параметр меняют пункт Charge на странице CLOCK и кнопка E при зарядке. Сохраняется (`chg_light`). Только платы с `CONFIG_ZEPHCORE_UI_CHARGE_BREATH` — по умолчанию включено при PWM-подсветке и отсутствии светодиодов (ThinkNode M8); в любой роли, группа `help light`.

@@ -47,9 +47,10 @@
 #include "buzzer.h"
 #endif
 
+#include "alarm.h"
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 #include "display.h"
-#include "alarm.h"
+#include "stopwatch.h"
 #endif
 
 #include <zephyr/kernel.h>
@@ -190,6 +191,9 @@ static struct k_work_delayable advert_defer_work;
 /* Deferred feed step — a second press inside the window walks back. */
 static struct k_work_delayable feed_defer_work;
 #define FEED_DOUBLE_MS 500U
+/* Two keys, no encoder: an entered menu takes the feed's short presses
+ * (menu_tap()). */
+#define UI_MENU_TAPS (!UI_HAS_WHEEL && !ENTER_FROM_HOLD)
 #endif /* !ZEPHCORE_UI_SERVER */
 #endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
 /* ZEPHCORE: GPS HOME press timing and the 5 s navigation repaint. */
@@ -199,8 +203,9 @@ static struct k_work_delayable feed_defer_work;
 #define HOME_SAVE_CONFIRM_MS 3000U
 #define HOME_DOUBLE_MS 500U
 #define HOME_NAV_REFRESH_MS 5000U
-/* One action button (ENTER_FROM_HOLD in ui_pages.h): its NAV map is tap =
- * page, 2 taps = waypoint, hold = GO!, hold of HOME_SAVE_HOLD_MS = save.
+/* One action button (ENTER_FROM_HOLD in ui_pages.h): its NAV map is hold =
+ * enter the page; inside, tap = waypoint, 2 taps = out, hold = GO!, hold of
+ * HOME_SAVE_HOLD_MS = save.
  * The ENTER press arrives after long_delay_ms, which the hold work subtracts
  * to keep the physical threshold. */
 #define HOME_SAVE_HOLD_MS 5000U
@@ -361,7 +366,7 @@ static void feed_hold(void)
 #endif
 }
 
-#if UI_HAS_WHEEL
+#if UI_FEED_FOCUS
 /* ENTER one level down: into the list (its first row, Public, highlighted),
  * then as a hold — the conversation, its quick replies, the reply. */
 static void feed_enter(void)
@@ -377,7 +382,8 @@ static void feed_enter(void)
 	feed_hold();
 }
 
-/* The light key one level up: picker, conversation, list. */
+/* One level up (the light key, a one-button double tap): picker,
+ * conversation, list. */
 static void feed_back(void)
 {
 	struct ui_state *s = get_state();
@@ -525,7 +531,7 @@ static void clock_settings_enter(void)
 			mesh_setting_step(MESH_SETTING_CHIME);
 			break;
 #endif
-#if ZEPHCORE_HAS_LEDS
+#if UI_CLK_HAS_FLASH
 		case UI_CLK_ALERT_FLASH:
 			mesh_setting_step(MESH_SETTING_FLASH);
 			break;
@@ -635,6 +641,23 @@ static void timer_page_enter(void)
 }
 #endif
 
+#if UI_ALARMS
+/* The entered TIMER page's rows, round and round. */
+static void timer_page_step(int dir)
+{
+	struct ui_state *s = get_state();
+
+	s->tmr_sel = (uint8_t)((s->tmr_sel + UI_TMR_ITEMS + dir) % UI_TMR_ITEMS);
+	ui_request_render_now();
+}
+
+static void timer_page_back(void)
+{
+	get_state()->tmr_level = 0;
+	ui_request_render_now();
+}
+#endif
+
 /* The light key one level up, back onto the section it came from. */
 static void clock_settings_back(void)
 {
@@ -670,6 +693,30 @@ static void clock_settings_step(int dir)
 
 #endif /* !ZEPHCORE_UI_SERVER */
 #ifndef ZEPHCORE_UI_SERVER
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+/* Without an encoder the CLOCK, TIMER and STOPWATCH pages measure the
+ * ENTER press as the feed does: short and hold are different acts. */
+static bool enter_measured_page(void)
+{
+#if UI_WATCH && UI_MENU_TAPS
+	if (ui_pages_current() == UI_PAGE_CLOCK) {
+		return true;
+	}
+#endif
+#if UI_WATCH && UI_MENU_TAPS
+	if (ui_pages_current() == UI_PAGE_STOPWATCH) {
+		return true;
+	}
+#endif
+#if UI_ALARMS && UI_MENU_TAPS
+	if (ui_pages_current() == UI_PAGE_TIMER) {
+		return true;
+	}
+#endif
+	return false;
+}
+#endif
+
 /* The first screen's SOS launch: 1 short + 1 long — the short arms a
  * window, the hold inside it starts the SOS. */
 static void sos_arm_launch(void)
@@ -697,6 +744,27 @@ static void home_hold_handler(struct k_work *work)
 		}
 		return;
 	}
+#if UI_WATCH && UI_MENU_TAPS
+	/* Without an encoder the menus take the feed's press map: the hold
+	 * is the choice of the highlighted row (enter_measured_page()). */
+	if (ui_pages_current() == UI_PAGE_CLOCK) {
+		clock_settings_enter();
+		return;
+	}
+#endif
+#if UI_ALARMS && UI_MENU_TAPS
+	if (ui_pages_current() == UI_PAGE_TIMER) {
+		timer_page_enter();
+		return;
+	}
+#endif
+#if UI_WATCH && UI_MENU_TAPS
+	if (ui_pages_current() == UI_PAGE_STOPWATCH) {
+		stopwatch_reset();
+		ui_request_render_now();
+		return;
+	}
+#endif
 	/* The list: a hold is the choice of the highlighted conversation.
 	 * Inside one it opens the quick-reply picker; on the picker it
 	 * takes the row. */
@@ -718,7 +786,7 @@ static void home_hold_handler(struct k_work *work)
 		ui_request_render_now();
 		return;
 	}
-#if UI_HAS_WHEEL
+#if UI_FEED_FOCUS
 	/* Outside the NAV page the hold enters it, as a press does. */
 	if (!st->nav_focus) {
 		st->nav_focus = true;
@@ -808,8 +876,13 @@ static void action_home_key_short(void)
 	return;
 #endif
 #if ENTER_FROM_HOLD
-	/* No double press exists: a short hold toggles navigation. */
-	mesh_nav_toggle();
+	/* One action button: the first hold enters the page, then a short
+	 * hold toggles navigation. */
+	if (!get_state()->nav_focus) {
+		get_state()->nav_focus = true;
+	} else {
+		mesh_nav_toggle();
+	}
 	ui_request_render_now();
 #else
 	struct ui_state *st = get_state();
@@ -948,8 +1021,11 @@ static void clock_face_work_handler(struct k_work *work)
 #if ZEPHCORE_HAS_GPS && !defined(ZEPHCORE_UI_SERVER)
 	    page == UI_PAGE_GPS_HOME ||
 #endif
+#if UI_WATCH
+	    page == UI_PAGE_STOPWATCH ||
+#endif
 #if UI_ALARMS
-	    page == UI_PAGE_STOPWATCH || page == UI_PAGE_TIMER ||
+	    page == UI_PAGE_TIMER ||
 #endif
 	    false) {
 		clock_face_arm();
@@ -1222,7 +1298,19 @@ static void feed_defer_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
 	/* Single-press timeout: step forward on the list, in the chat or
-	 * on the quick-reply picker. */
+	 * on the quick-reply picker, or on an entered menu's rows. */
+#if UI_WATCH && UI_MENU_TAPS
+	if (ui_pages_current() == UI_PAGE_CLOCK && get_state()->clk_level > 0) {
+		clock_settings_step(1);
+		return;
+	}
+#endif
+#if UI_ALARMS && UI_MENU_TAPS
+	if (ui_pages_current() == UI_PAGE_TIMER && get_state()->tmr_level > 0) {
+		timer_page_step(1);
+		return;
+	}
+#endif
 	if (ui_pages_current() != UI_PAGE_PUBLIC) {
 		return;
 	}
@@ -1232,6 +1320,20 @@ static void feed_defer_handler(struct k_work *work)
 		feed_page_next();
 	} else {
 		chat_list_next();
+	}
+}
+#endif
+
+#if (UI_WATCH || UI_ALARMS) && UI_MENU_TAPS
+/* A short press on an entered menu, as on the feed: one steps the rows
+ * after a beat (feed_defer_handler), a second inside it goes a level up. */
+static void menu_tap(void (*back)(void))
+{
+	if (k_work_delayable_is_pending(&feed_defer_work)) {
+		k_work_cancel_delayable(&feed_defer_work);
+		back();
+	} else {
+		k_work_reschedule(&feed_defer_work, K_MSEC(FEED_DOUBLE_MS));
 	}
 }
 #endif
@@ -1335,9 +1437,9 @@ static void action_page_enter(void)
 		break;
 #endif
 		if (ENTER_FROM_HOLD) {
-			/* One action button: the hold is the choice — the
-			 * highlighted conversation, or the picker row. */
-			feed_hold();
+			/* One action button: the hold enters the list, then
+			 * takes the highlighted conversation or picker row. */
+			feed_enter();
 			break;
 		}
 		/* A short ENTER walks: one press steps the list, the chat
@@ -1390,15 +1492,36 @@ static void action_page_enter(void)
 
 #if UI_WATCH
 	case UI_PAGE_CLOCK:
+#if UI_MENU_TAPS
+		if (get_state()->clk_level > 0) {
+			menu_tap(clock_settings_back);
+			break;
+		}
+#endif
 		clock_settings_enter();
 		break;
 #endif
-#if UI_ALARMS
+#if UI_WATCH
 	case UI_PAGE_STOPWATCH:
-		stopwatch_toggle();
+		/* One action button: the hold enters the page, then resets. */
+		if (ENTER_FROM_HOLD && !get_state()->sw_focus) {
+			get_state()->sw_focus = true;
+		} else if (ENTER_FROM_HOLD) {
+			stopwatch_reset();
+		} else {
+			stopwatch_toggle();
+		}
 		ui_request_render_now();
 		break;
+#endif
+#if UI_ALARMS
 	case UI_PAGE_TIMER:
+#if UI_MENU_TAPS
+		if (get_state()->tmr_level > 0) {
+			menu_tap(timer_page_back);
+			break;
+		}
+#endif
 		timer_page_enter();
 		break;
 #endif
@@ -1765,7 +1888,9 @@ void ui_shutdown(void)
  * swallowed. Armed only when the wake press was a raw code with an action
  * code still to come. */
 static bool display_woken_pending;
+#endif
 
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) || UI_ALARM_CLOCK
 static bool is_ui_action_code(uint16_t code)
 {
 	switch (code) {
@@ -1774,6 +1899,7 @@ static bool is_ui_action_code(uint16_t code)
 	case INPUT_KEY_D:
 	case INPUT_KEY_C:
 	case INPUT_KEY_E:
+	case INPUT_KEY_H:
 	case INPUT_KEY_POWER:
 	case INPUT_KEY_F:
 	case INPUT_KEY_RIGHT:
@@ -1786,7 +1912,7 @@ static bool is_ui_action_code(uint16_t code)
 		return false;
 	}
 }
-#endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
+#endif
 
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY)
 /* A rotary encoder detent (INPUT_REL_WHEEL, +1 clockwise). It wakes the
@@ -1832,10 +1958,7 @@ static void ui_wheel(int dir)
 #endif
 #if UI_ALARMS
 	if (ui_pages_current() == UI_PAGE_TIMER && get_state()->tmr_level > 0) {
-		struct ui_state *s = get_state();
-
-		s->tmr_sel = (uint8_t)((s->tmr_sel + UI_TMR_ITEMS - dir) % UI_TMR_ITEMS);
-		ui_request_render_now();
+		timer_page_step(-dir);
 		return;
 	}
 #endif
@@ -1875,34 +1998,51 @@ static void ui_wheel(int dir)
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
 /* 2 taps of the one action button, whichever code the board gives them
- * (KEY_LEFT, or KEY_B where 2 taps otherwise toggle the LEDs). On the NAV
- * page: the next waypoint. On the feed: step the list of conversations or
- * the picker rows back up — "Отмена" is the way out of those — and inside a
- * conversation go back to the list. False anywhere else. */
+ * (KEY_LEFT, or KEY_B where 2 taps otherwise toggle the LEDs). On the
+ * entered NAV page: out of it. On the entered feed: step the picker rows back
+ * up — "Отмена" is the way out of those — else one level up (conversation,
+ * out of the list). False anywhere else, so the page flips back. */
 static bool one_button_double_tap(void)
 {
 	if (!ENTER_FROM_HOLD) {
 		return false;
 	}
 	if (ui_pages_current() == UI_PAGE_GPS_HOME) {
-		mesh_wp_cycle();
+		/* The entered NAV page: out of it. */
+		if (!get_state()->nav_focus) {
+			return false;
+		}
+		get_state()->home_save_confirm = 0;
+		get_state()->nav_focus = false;
+		ui_request_render_now();
 		return true;
 	}
-	if (ui_pages_current() != UI_PAGE_PUBLIC) {
+#if UI_WATCH
+	/* The entered CLOCK page: a level up; the entered STOPWATCH page:
+	 * out of it. */
+	if (ui_pages_current() == UI_PAGE_CLOCK && get_state()->clk_level > 0) {
+		clock_settings_back();
+		return true;
+	}
+	if (ui_pages_current() == UI_PAGE_STOPWATCH && get_state()->sw_focus) {
+		get_state()->sw_focus = false;
+		ui_request_render_now();
+		return true;
+	}
+#endif
+	if (ui_pages_current() != UI_PAGE_PUBLIC || !get_state()->feed_focus) {
 		return false;
 	}
 	if (get_state()->qr_open) {
 		qr_picker_step(-1);
-	} else if (get_state()->chat_open) {
-		chat_close();
 	} else {
-		chat_list_next();
+		feed_back();
 	}
 	return true;
 }
 #endif
 
-#if UI_ALARMS
+#if UI_ALARM_CLOCK
 /* A ringing alarm: a key held this long stops it. */
 #define ALARM_HOLD_MS 1500
 
@@ -1914,22 +2054,39 @@ static void alarm_hold_handler(struct k_work *work)
 
 static K_WORK_DELAYABLE_DEFINE(alarm_hold_work, alarm_hold_handler);
 
-/* Takes every key while an alarm rings: the light key (E) stops it, any
- * other press (the encoder's) snoozes it, and one held ALARM_HOLD_MS stops
- * it too, for a watch without the light key. */
+/* Set by a raw key press taken for a ringing alarm: the action code the
+ * longpress / multi-tap filters make of it later is swallowed too, so the
+ * press does not also send an advert or arm an SOS. */
+static bool alarm_action_pending;
+
+/* Takes the user's keys while an alarm rings: the light key (E) stops it,
+ * any other press (the encoder's, the action key) snoozes it, and one held
+ * ALARM_HOLD_MS stops it too, for a board without the light key. The
+ * status inputs on the bus (GPS switch, charger) pass. */
 static bool alarm_input(const struct input_event *evt)
 {
 	if (evt->type != INPUT_EV_KEY) {
 		return alarm_ringing() >= 0;
 	}
+	bool action = is_ui_action_code(evt->code);
+
+	if (!action && evt->code != INPUT_KEY_0 && evt->code != INPUT_KEY_A &&
+	    evt->code != INPUT_KEY_L) {
+		return false;
+	}
 	if (evt->value) {
+		if (action && alarm_action_pending) {
+			alarm_action_pending = false;
+			return true;
+		}
 		if (alarm_ringing() < 0) {
 			return false;
 		}
 		if (evt->code == INPUT_KEY_L) {
 			alarm_stop();
 		} else {
-			k_work_reschedule(&alarm_hold_work, K_MSEC(ALARM_HOLD_MS));
+			alarm_action_pending = !action;
+			k_work_schedule(&alarm_hold_work, K_MSEC(ALARM_HOLD_MS));
 		}
 		return true;
 	}
@@ -1947,7 +2104,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 {
 	ARG_UNUSED(user_data);
 
-#if UI_ALARMS
+#if UI_ALARM_CLOCK
 	if (alarm_input(evt)) {
 		return;
 	}
@@ -2052,7 +2209,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 			return;
 		}
 #endif
-#if UI_ALARMS
+#if UI_WATCH
 		/* On the STOPWATCH page it resets the stopwatch. */
 		if (evt->value && mc_display_is_on() &&
 		    ui_pages_current() == UI_PAGE_STOPWATCH && !get_state()->clock_face) {
@@ -2062,14 +2219,15 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 			ui_request_render_now();
 			return;
 		}
+#endif
+#if UI_ALARMS
 		/* On the entered TIMER page it is the way back to the page. */
 		if (evt->value && mc_display_is_on() &&
 		    ui_pages_current() == UI_PAGE_TIMER && get_state()->tmr_level > 0 &&
 		    !get_state()->clock_face) {
 			mc_display_reset_auto_off();
 			clock_face_arm();
-			get_state()->tmr_level = 0;
-			ui_request_render_now();
+			timer_page_back();
 			return;
 		}
 #endif
@@ -2142,7 +2300,8 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		    (ui_pages_current() == UI_PAGE_GPS_HOME ||
 		     ui_pages_current() == UI_PAGE_GEO ||
 		     ui_pages_current() == UI_PAGE_PUBLIC ||
-		     ui_pages_current() == UI_PAGE_MESSAGES)) {
+		     ui_pages_current() == UI_PAGE_MESSAGES ||
+		     enter_measured_page())) {
 			home_press_active = false;
 			if (!k_work_delayable_is_pending(&home_hold_work)) {
 				/* Hold already fired; the release ends it. */
@@ -2153,9 +2312,11 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 				/* The short press of the SOS pair: arm. */
 				sos_arm_launch();
 			} else if (ui_pages_current() == UI_PAGE_PUBLIC ||
-				   ui_pages_current() == UI_PAGE_GEO) {
-				/* Short press walks the list or the chat, or
-				 * turns geo on/off; the hold is the other act. */
+				   ui_pages_current() == UI_PAGE_GEO ||
+				   enter_measured_page()) {
+				/* Short press walks the list, the chat or a
+				 * menu, or turns geo on/off; the hold is the
+				 * other act. */
 				action_page_enter();
 			} else {
 				action_home_key_short();
@@ -2260,13 +2421,36 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		 * picker it steps the rows.  Everywhere else it is the
 		 * window; on two-button boards KEY_1 comes from the page
 		 * key and stays a window flip. */
+#if UI_WATCH
+		/* On the entered CLOCK page it steps the rows. */
+		if (ENTER_FROM_HOLD && ui_pages_current() == UI_PAGE_CLOCK &&
+		    get_state()->clk_level > 0) {
+			clock_settings_step(1);
+			break;
+		}
+		/* On the entered STOPWATCH page it starts or pauses. */
+		if (ENTER_FROM_HOLD && ui_pages_current() == UI_PAGE_STOPWATCH &&
+		    get_state()->sw_focus) {
+			stopwatch_toggle();
+			ui_request_render_now();
+			break;
+		}
+#endif
 #ifndef ZEPHCORE_UI_SERVER
+		/* On the entered NAV page it walks the points. */
+		if (ENTER_FROM_HOLD && ui_pages_current() == UI_PAGE_GPS_HOME &&
+		    get_state()->nav_focus) {
+			mesh_wp_cycle();
+			break;
+		}
 		if (ENTER_FROM_HOLD && ui_pages_current() == UI_PAGE_PUBLIC &&
-		    get_state()->chat_open) {
+		    get_state()->feed_focus) {
 			if (get_state()->qr_open) {
 				qr_picker_step(1);
-			} else {
+			} else if (get_state()->chat_open) {
 				feed_page_next();
+			} else {
+				chat_list_next();
 			}
 			break;
 		}
@@ -2391,7 +2575,8 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		 * (home_hold_handler).  A running SOS owns the short press:
 		 * that is the cancel. */
 		if (ui_pages_current() == UI_PAGE_PUBLIC ||
-		    ui_pages_current() == UI_PAGE_MESSAGES) {
+		    ui_pages_current() == UI_PAGE_MESSAGES ||
+		    enter_measured_page()) {
 			if (companion_sos_cancel_available()) {
 				enter_press_at = k_uptime_get_32();
 				enter_captured = true;

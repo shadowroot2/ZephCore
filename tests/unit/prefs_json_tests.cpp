@@ -385,23 +385,23 @@ TEST(pjson_quick_reply, "UNIT-PJSON-015",
     CHECK(q.quick_reply[2][sizeof(q.quick_reply[2]) - 1] == '\0');
 }
 
-TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to 10 s, survives prefs.json, is capped at 3600") {
+TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to off, survives prefs.json, is capped at 3600") {
 	NodePrefs p = defaults();
-	CHECK(p.clock_timeout_s == 10);
+	CHECK(p.clock_timeout_s == 0);
 
-	p.clock_timeout_s = 0;
+	p.clock_timeout_s = 45;
 	MemStream companion, server;
 	CHECK(companionPrefsToJson(p, companion));
 	CHECK(serverPrefsToJson(p, server));
 	NodePrefs client = defaults(), repeater = defaults();
 	CHECK(companionPrefsFromJson(client, companion));
 	CHECK(serverPrefsFromJson(repeater, server));
-	CHECK(client.clock_timeout_s == 0 && repeater.clock_timeout_s == 0);
+	CHECK(client.clock_timeout_s == 45 && repeater.clock_timeout_s == 45);
 
 	MemStream missing("{zc:{}}");
 	NodePrefs m = defaults();
 	CHECK(companionPrefsFromJson(m, missing));
-	CHECK(m.clock_timeout_s == 10);
+	CHECK(m.clock_timeout_s == 0);
 
 	MemStream big("{zc:{clock_to:9999}}");
 	NodePrefs b = defaults();
@@ -539,20 +539,20 @@ TEST(pjson_backlight_timeout_step, "UNIT-PJSON-026", "The BACKLIGHT page without
 	CHECK(stepBacklightTimeout(p) == 0 && p.bl_timeout_ms == 0);
 }
 
-TEST(pjson_clock_face_step, "UNIT-PJSON-025", "Watchface Timeout steps 5, 10, 15, 20, 30, 45, 60, 120, 300 s and round") {
+TEST(pjson_clock_face_step, "UNIT-PJSON-025", "Watchface Timeout steps off, 5, 10, 15, 20, 30, 45, 60, 120, 300 s and round") {
 	NodePrefs p = defaults();
 	p.clock_timeout_s = 5;
 
-	static const uint16_t expect[] = { 10, 15, 20, 30, 45, 60, 120, 300, 5 };
+	static const uint16_t expect[] = { 10, 15, 20, 30, 45, 60, 120, 300, 0, 5 };
 	for (uint16_t s : expect) {
 		CHECK(stepClockFaceTimeout(p) == s && p.clock_timeout_s == s);
 	}
-	p.clock_timeout_s = 0;		// never, saved before 5..300
+	p.clock_timeout_s = 0;		// off
 	CHECK(stepClockFaceTimeout(p) == 5);
 	p.clock_timeout_s = 25;		// between steps
 	CHECK(stepClockFaceTimeout(p) == 30);
 	p.clock_timeout_s = 3600;
-	CHECK(stepClockFaceTimeout(p) == 5);
+	CHECK(stepClockFaceTimeout(p) == 0);
 }
 
 TEST(pjson_charge_light, "UNIT-PJSON-022", "clock.charge: default fade, prefs.json, out of range back to fade") {

@@ -851,8 +851,16 @@ if(CONFIG_ZEPHCORE_UI_BUZZER)
   )
 endif()
 
-# Alarm clocks: a watch (the clock face) with a buzzer, UI_ALARMS.
-if(CONFIG_ZEPHCORE_UI_BUZZER AND CONFIG_ZEPHCORE_UI_CLOCK_FACE)
+# The stopwatch: every watch (the clock face, UI_WATCH).
+if(CONFIG_ZEPHCORE_UI_CLOCK_FACE)
+  target_sources(app PRIVATE
+    helpers/ui/stopwatch.c
+  )
+endif()
+
+# Alarm clocks: a buzzer; the file holds code only under UI_ALARM_CLOCK
+# (ui_task.h), which also needs a watch or an RTC chip.
+if(CONFIG_ZEPHCORE_UI_BUZZER)
   target_sources(app PRIVATE
     helpers/ui/alarm.c
   )

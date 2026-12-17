@@ -172,9 +172,6 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #if REPEATER_HELP_HAS_DISPLAY_ROTATE
 		"\nget/set display.rotate"
 #endif
-#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
-		"\nget/set clock.timeout"
-#endif
 		"\nget/set input.rotate\nget/set tz.offset"
 #if MC_DISPLAY_HAS_BACKLIGHT
 		"\nhelp light"
@@ -278,7 +275,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 		"reboot"
 #if defined(CONFIG_POWEROFF)
-		"\nshutdown y"
+		"\nshutdown"
 #endif
 		);
 #if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)

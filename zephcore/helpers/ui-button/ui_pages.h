@@ -42,6 +42,11 @@ extern "C" {
  * key backs out level by level. */
 #define UI_HAS_WHEEL DT_HAS_COMPAT_STATUS_OKAY(gpio_qdec)
 
+/* The feed's list is entered before it is walked (feed_focus): with the
+ * encoder, and on one action button, where a hold enters it, a tap steps
+ * its rows and a double tap backs out, as on the CLOCK menu. */
+#define UI_FEED_FOCUS (UI_HAS_WHEEL || ENTER_FROM_HOLD)
+
 /* ========== Page Definitions ========== */
 enum ui_page {
 	UI_PAGE_MESSAGES = 0,   /* MSG count + connection status */
@@ -80,6 +85,14 @@ enum ui_page {
 /* The fall detector's accelerometer: the test CMake and the CLI use. */
 #define UI_HAS_FALL (DT_NODE_EXISTS(DT_ALIAS(accel_power)) || \
 	DT_HAS_COMPAT_STATUS_OKAY(silan_sc7a20))
+/* Оповещения -> Вспышка (leds.radio) where the radio activity light is the
+ * PWM backlight (lora-tx-pwm-led on disp_backlight_pwm, the M8); a board
+ * with an LED of its own shows the activity there. */
+#if DT_NODE_EXISTS(DT_ALIAS(lora_tx_pwm_led)) && DT_NODE_EXISTS(DT_NODELABEL(disp_backlight_pwm))
+#define UI_CLK_HAS_FLASH DT_SAME_NODE(DT_ALIAS(lora_tx_pwm_led), DT_NODELABEL(disp_backlight_pwm))
+#else
+#define UI_CLK_HAS_FLASH 0
+#endif
 /* Экран holds display.rotate and input.rotate; without both it is left out. */
 #define UI_CLK_HAS_SCREEN (MC_DISPLAY_ROTATE_SUPPORTED || UI_HAS_WHEEL)
 enum ui_clk_section {
@@ -131,7 +144,7 @@ enum ui_clk_alert_item {
 #if UI_ALARMS
 	UI_CLK_ALERT_CHIME,	/* chime: the hourly chime */
 #endif
-#if ZEPHCORE_HAS_LEDS
+#if UI_CLK_HAS_FLASH
 	UI_CLK_ALERT_FLASH,	/* the activity flash (leds.radio), the LEDS page */
 #endif
 #if UI_HAS_FALL
@@ -195,7 +208,7 @@ struct ui_state {
 	 * screen to show it and no RAM to spare for it. */
 	struct ui_chat_list chats;	/* channels first, then direct chats */
 	uint8_t  chat_sel;		/* list index in display order */
-	bool     feed_focus;		/* UI_HAS_WHEEL: the list is entered */
+	bool     feed_focus;		/* UI_FEED_FOCUS: the list is entered */
 	bool     chat_open;		/* inside the selected conversation */
 	struct ui_feed_cursor chat_view; /* row at the top of its feed */
 	/* The quick-reply picker over an open conversation: the non-empty
@@ -299,6 +312,7 @@ struct ui_state {
 	 * section clk_sec (Будильники: its alarms), 3 the settings of alarm
 	 * clk_alarm; clk_sel the highlighted row on that level. */
 	uint8_t  clk_level;
+	bool     sw_focus;		/* ENTER_FROM_HOLD: the STOPWATCH page is entered */
 	uint8_t  clk_sec;
 	uint8_t  clk_sel;
 	uint8_t  clk_alarm;
@@ -324,7 +338,7 @@ struct ui_state {
 	uint32_t home_status_until;  /* HOME_STATUS_SAVED expiry (0 = none) */
 	uint32_t home_save_confirm;  /* uptime ms when save confirm started (0=idle) */
 	bool nav_active;
-	bool nav_focus;		/* UI_HAS_WHEEL: the NAV page is entered */
+	bool nav_focus;		/* UI_FEED_FOCUS: the NAV page is entered */
 	uint32_t home_wrong_way_until; /* "Wrong WAY!" while uptime < this (0=idle) */
 #endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
 };
@@ -389,7 +403,7 @@ uint32_t ui_pages_flash_remaining_ms(void);
 
 /**
  * Milliseconds until the page shown needs drawing again by itself: the
- * next second of a running stopwatch or timer on the TIMER page; 0 for none.
+ * next second of a running stopwatch or timer on its page; 0 for none.
  */
 uint32_t ui_pages_refresh_ms(void);
 
