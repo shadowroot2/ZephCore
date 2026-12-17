@@ -22,8 +22,8 @@ extern "C" {
 #define MELODY_SHUTDOWN    "Shutdown:d=4,o=5,b=100:8g5,16e5,16c5"
 /* Rising arpeggio: DFU entry must not sound like the falling shutdown. */
 #define MELODY_DFU_ENTER   "dfu:d=4,o=5,b=140:8c5,8e5,8g5"
-/* BLE OTA: "o-TE-a", low, high, middle; DFU is a plain rise. */
-#define MELODY_OTA_ENTER   "ota:d=4,o=5,b=140:8d5,8a5,8e5"
+/* BLE OTA: the DFU rise an octave higher and quicker. */
+#define MELODY_OTA_ENTER   "ota:d=16,o=6,b=180:c6,e6,8g6"
 /* Tone contour mimicking the word "Navigation": Nav-i-ga-tion.
  * The tail repeats the buzz/leds-style rising and falling ending. */
 #define MELODY_NAV_ON      "NAVon:d=32,o=6,b=320:16c6,16e6,16g6,16c7,8e7"

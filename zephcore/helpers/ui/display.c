@@ -246,6 +246,7 @@ static inline void backlight_set(bool on)
  * number of toggles per blink, so the backlight ends where it started. */
 static struct k_work_delayable backlight_blink_work;
 static uint8_t backlight_blink_toggles_left;
+static bool backlight_blink_past_night;
 
 static void backlight_blink_handler(struct k_work *work)
 {
@@ -253,7 +254,7 @@ static void backlight_blink_handler(struct k_work *work)
 	if (backlight_blink_toggles_left == 0 || mc_display_get_auto_off_ms() == 0) {
 		return;
 	}
-	if (night) {
+	if (night && !backlight_blink_past_night) {
 		/* Cut short where the display wants it. */
 		backlight_blink_toggles_left = 0;
 		backlight_set(disp_on);
@@ -266,12 +267,13 @@ static void backlight_blink_handler(struct k_work *work)
 	}
 }
 
-void mc_display_backlight_blink(uint8_t times)
+void mc_display_backlight_blink(uint8_t times, bool past_night)
 {
-	if (!disp_initialized || mc_display_get_auto_off_ms() == 0 || night ||
-	    backlight_blink_toggles_left > 0) {
+	if (!disp_initialized || mc_display_get_auto_off_ms() == 0 ||
+	    (night && !past_night) || backlight_blink_toggles_left > 0) {
 		return;
 	}
+	backlight_blink_past_night = past_night;
 	backlight_blink_toggles_left = (uint8_t)(times * 2U);
 	k_work_reschedule(&backlight_blink_work, K_MSEC(150));
 }

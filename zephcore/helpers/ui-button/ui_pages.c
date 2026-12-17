@@ -2164,6 +2164,24 @@ static void render_backlight(void)
 }
 #endif /* MC_DISPLAY_HAS_BACKLIGHT */
 
+#if UI_WATCH
+/* A local minute of the day on the CLOCK page: H:MM, or H:MM AM|PM when
+ * state.clock_12h. */
+static const char *clock_minute_text(uint16_t minute, char *buf, size_t len)
+{
+	if (state.clock_12h) {
+		char hm[6];
+		bool pm;
+
+		ui_format_12h(minute * 60U, hm, sizeof(hm), &pm);
+		snprintf(buf, len, "%s %s", hm, pm ? "PM" : "AM");
+	} else {
+		snprintf(buf, len, "%u:%02u", minute / 60U, minute % 60U);
+	}
+	return buf;
+}
+#endif
+
 #if UI_ALARMS
 /* The section row's value: the time, or ВЫКЛ. */
 #define UI_CLK_ALARM_SECTION (-1)
@@ -2180,18 +2198,23 @@ static const char *clock_alarm_value(int idx, int item, char *buf, size_t len)
 		if (!on) {
 			return "ВЫКЛ";
 		}
-		snprintf(buf, len, "%u:%02u", minute / 60U, minute % 60U);
-		return buf;
+		return clock_minute_text(minute, buf, len);
 	case MESH_ALARM_ON:
 		return on ? "ВКЛ" : "ВЫКЛ";
 	case MESH_ALARM_HOUR:
-		snprintf(buf, len, "%02u", minute / 60U);
+		if (state.clock_12h) {
+			unsigned h = (minute / 60U) % 12U;
+
+			snprintf(buf, len, "%u %s", h ? h : 12U, minute >= 12U * 60U ? "PM" : "AM");
+		} else {
+			snprintf(buf, len, "%02u", minute / 60U);
+		}
 		return buf;
 	case MESH_ALARM_MINUTE:
 		snprintf(buf, len, "%02u", minute % 60U);
 		return buf;
 	case MESH_ALARM_DAYS:
-		return days == ALARM_DAYS_ONCE ? "Раз" :
+		return days == ALARM_DAYS_ONCE ? "Один раз" :
 		       days == ALARM_DAYS_DAILY ? "Ежедн." :
 		       days == ALARM_DAYS_WEEKDAYS ? "Пн-Пт" :
 		       days == ALARM_DAYS_WEEKENDS ? "Сб-Вс" : "Свои";
@@ -2240,10 +2263,7 @@ static const char *clock_bl_value(int item, char *buf, size_t len)
 		if (start == end) {
 			return "ВЫКЛ";
 		}
-		uint16_t m = item == UI_CLK_NIGHT_FROM ? start : end;
-
-		snprintf(buf, len, "%u:%02u", m / 60U, m % 60U);
-		return buf;
+		return clock_minute_text(item == UI_CLK_NIGHT_FROM ? start : end, buf, len);
 	}
 #if UI_WRIST_WAKE
 	case UI_CLK_WRIST:
@@ -2301,7 +2321,7 @@ static const char *clock_screen_value(int item)
 #endif
 #if UI_HAS_WHEEL
 	case UI_CLK_SCREEN_INPUT:
-		return zephcore_input_is_flipped() ? "Обратно" : "Прямо";
+		return zephcore_input_is_flipped() ? "Против часовой" : "По часовой";
 #endif
 	default:
 		return "";
@@ -2325,15 +2345,16 @@ static void render_clock_settings(void)
 #endif
 	};
 	static const char *const face_items[UI_CLK_FACE_ITEMS] = {
-		"Отображать через", "Пояс", "Время", "Дата"
+		"Отображать через", "Часовой пояс", "Формат времени", "Формат даты"
 	};
 	static const char *const bl_items[UI_CLK_BL_ITEMS] = {
+		"Таймаут",
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		"Яркость", "Яркость ночью",
 #else
 		"Подсветка",
 #endif
-		"Таймаут", "Ночной режим", "Ночь с", "Ночь до",
+		"Ночной режим", "Ночь с", "Ночь до",
 #if UI_WRIST_WAKE
 		"Подъём запястья",
 #endif
@@ -2378,7 +2399,7 @@ static void render_clock_settings(void)
 #endif
 #if UI_ALARMS
 	static const char *const alarm_items[MESH_ALARM_FIELDS] = {
-		"Включён", "Час", "Минуты", "Повтор", "Мелодия"
+		"Включён", "Часы", "Минуты", "Повтор", "Мелодия"
 	};
 	/* Будильники lists the alarms; one of them, its settings. */
 	bool alarm = state.clk_sec == UI_CLK_SEC_ALARMS;
@@ -2407,7 +2428,7 @@ static void render_clock_settings(void)
 				tz_offset_format_label(state.tz_offset_min, buf, sizeof(buf));
 				v = buf;
 			} else if (face) {
-				v = i == UI_CLK_TIME_FORMAT ? (state.clock_12h ? "12ч" : "24ч") :
+				v = i == UI_CLK_TIME_FORMAT ? (state.clock_12h ? "AM/PM" : "24ч") :
 				    (state.date_iso ? "гггг-мм-дд" : "дд.мм.гггг");
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
 			} else if (alerts) {
@@ -3128,6 +3149,74 @@ static void face_icon_draw(int x, int y, const struct face_icon *icon)
 	mc_display_xbm(x, y + MAX(0, (FONT_H - icon->h) / 2), icon->bits, icon->w, icon->h);
 }
 
+/* The face's time and date, local: HH:MM, or H:MM with *ampm "AM"/"PM"
+ * when state.clock_12h; the date YYYY-MM-DD when state.date_iso. Left at
+ * "--:--" and "" until the clock is set. */
+static void face_time(char hhmm[6], char date[11], const char **ampm)
+{
+	*ampm = NULL;
+	if (state.rtc_epoch <= 1735689600) {
+		return;
+	}
+	ui_format_local_clock(state.rtc_epoch, hhmm, 6, date, 11);
+	if (state.date_iso) {
+		ui_format_local_date(state.rtc_epoch, true, date, 11);
+	}
+	if (state.clock_12h) {
+		bool pm;
+
+		ui_format_12h(ui_local_day_seconds(state.rtc_epoch), hhmm, 6, &pm);
+		*ampm = pm ? "PM" : "AM";
+	}
+}
+
+/* The face's rows between the top row and the date, evenly spaced: the
+ * messages waiting, the clock at `scale`, the uptime; the date one row
+ * above the bottom. */
+struct face_rows {
+	int msg_y;
+	int time_y;
+	int scale;
+	int up_y;
+	int date_y;
+};
+
+static void face_rows(struct face_rows *r)
+{
+	int top = TOP_BAR_Y + FONT_H;
+	int date_h = 7 * FACE_DATE_SCALE;
+	int avail;
+	int gap;
+
+	r->date_y = DISP_H - LINE_H - date_h - 2;
+	avail = r->date_y - top;
+	r->scale = MAX(1, MIN(DISP_W / 30, (avail - 2 * FONT_H - 8) / 8));
+	gap = MAX(0, (avail - 2 * FONT_H - 7 * r->scale) / 4);
+	r->msg_y = top + gap;
+	r->time_y = r->msg_y + FONT_H + gap;
+	r->up_y = r->time_y + 7 * r->scale + gap;
+}
+
+/* The time at the face's place and size, AM/PM on the row above, flush with
+ * the digits' right; the date under it all. */
+static void face_draw_time(const struct face_rows *r, const char *hhmm, const char *date,
+			   const char *ampm)
+{
+	int time_w = (int)strlen(hhmm) * 6 * r->scale - r->scale;
+	int x = (DISP_W - time_w) / 2;
+
+	mc_display_text_scaled(MAX(0, x), MAX(0, r->time_y), hhmm, r->scale);
+	if (ampm) {
+		mc_display_text(MIN(DISP_W, x + time_w) - 2 * FONT_W, r->msg_y, ampm, false);
+	}
+	if (date[0]) {
+		int date_w = (int)strlen(date) * 6 * FACE_DATE_SCALE - FACE_DATE_SCALE;
+
+		mc_display_text_scaled(MAX(0, (DISP_W - date_w) / 2), r->date_y, date,
+				       FACE_DATE_SCALE);
+	}
+}
+
 /* Watch face. Top row: a battery (filled to the charge) and the percentage
  * left, and in the right corner the icons of what is on — BLE (the rune
  * between dots while a client is connected), tracking, geofence,
@@ -3144,23 +3233,11 @@ static void render_clock(void)
 	char hhmm[6] = "--:--";
 	char date[11] = "";
 	char buf[32];	/* UTF-8 uptime "12д 3ч 15м" */
-	const char *ampm = NULL;
+	const char *ampm;
+	struct face_rows rows;
 	int x;
 
-	if (state.rtc_epoch > 1735689600) {
-		ui_format_local_clock(state.rtc_epoch, hhmm, sizeof(hhmm),
-				      date, sizeof(date));
-		if (state.date_iso) {
-			ui_format_local_date(state.rtc_epoch, true, date, sizeof(date));
-		}
-		if (state.clock_12h) {
-			bool pm;
-
-			ui_format_12h(ui_local_day_seconds(state.rtc_epoch), hhmm,
-				      sizeof(hhmm), &pm);
-			ampm = pm ? "PM" : "AM";
-		}
-	}
+	face_time(hhmm, date, &ampm);
 
 	/* Top left: the battery, a bolt on external power, the percentage. */
 	if (state.battery_mv > 0) {
@@ -3222,26 +3299,10 @@ static void render_clock(void)
 		mc_display_text(x - FACE_ICON_GAP + 1, TOP_BAR_Y, sats, false);
 	}
 
-	/* Between the top row and the date, evenly spaced: the messages waiting
-	 * (only while there are any; its place is kept), the clock, the uptime. */
-	int top = TOP_BAR_Y + FONT_H;
-	int date_h = 7 * FACE_DATE_SCALE;
-	int date_y = DISP_H - LINE_H - date_h - 2;
-	int avail = date_y - top;
-	int scale = MAX(1, MIN(DISP_W / 30, (avail - 2 * FONT_H - 8) / 8));
-	int gap = MAX(0, (avail - 2 * FONT_H - 7 * scale) / 4);
-	int msg_y = top + gap;
-	int y = msg_y + FONT_H + gap;
-	int up_y = y + 7 * scale + gap;
-
-	int time_w = (int)strlen(hhmm) * 6 * scale - scale;
-
-	x = (DISP_W - time_w) / 2;
-	mc_display_text_scaled(MAX(0, x), MAX(0, y), hhmm, scale);
-	/* 12-hour clock: AM/PM on the row above, flush with the digits' right. */
-	if (ampm) {
-		mc_display_text(MIN(DISP_W, x + time_w) - 2 * FONT_W, msg_y, ampm, false);
-	}
+	/* The messages waiting (only while there are any; its place is kept),
+	 * the clock, the uptime, the date. */
+	face_rows(&rows);
+	face_draw_time(&rows, hhmm, date, ampm);
 #ifndef ZEPHCORE_UI_SERVER
 	if (state.msg_count > 0) {
 		int w;
@@ -3249,11 +3310,9 @@ static void render_clock(void)
 		snprintf(buf, sizeof(buf), "%u", state.msg_count);
 		w = msg_icon.w + FACE_ICON_GAP + (int)strlen(buf) * FONT_W;
 		x = (DISP_W - w) / 2;
-		face_icon_draw(x, msg_y, &msg_icon);
-		mc_display_text(x + msg_icon.w + FACE_ICON_GAP, msg_y, buf, false);
+		face_icon_draw(x, rows.msg_y, &msg_icon);
+		mc_display_text(x + msg_icon.w + FACE_ICON_GAP, rows.msg_y, buf, false);
 	}
-#else
-	ARG_UNUSED(msg_y);
 #endif
 
 	uint32_t up_s = (uint32_t)(k_uptime_get() / 1000);
@@ -3264,14 +3323,7 @@ static void render_clock(void)
 	} else {
 		snprintf(buf, sizeof(buf), "%uч %uм", up_s / 3600U, (up_s % 3600U) / 60U);
 	}
-	draw_centered(up_y, buf);
-
-	if (date[0]) {
-		int date_w = (int)strlen(date) * 6 * FACE_DATE_SCALE - FACE_DATE_SCALE;
-
-		mc_display_text_scaled(MAX(0, (DISP_W - date_w) / 2), date_y, date,
-				       FACE_DATE_SCALE);
-	}
+	draw_centered(rows.up_y, buf);
 }
 
 #if UI_ALARMS
@@ -3285,42 +3337,41 @@ static const uint8_t bell_bits[] = {	/* a bell: an alarm is ringing */
 };
 static const struct face_icon bell_icon = { bell_bits, 24, 22 };
 
-/* A ringing alarm owns the panel: a bell, which alarm, the time now as
- * large as the clock face's, and the keys. */
+/* A ringing alarm owns the panel: the time and the date where the clock
+ * face has them, the bell in the messages' row, the alarm's name in the
+ * uptime's, twice the font's size where it fits, the keys at the bottom. */
+#define ALARM_NAME_SCALE 2
+
 static void render_alarm(int idx)
 {
 	char hhmm[6] = "--:--";
-	char buf[32];
-
-	if (state.rtc_epoch > 1735689600) {
-		ui_format_local_clock(state.rtc_epoch, hhmm, sizeof(hhmm), buf, sizeof(buf));
-		if (state.clock_12h) {
-			bool pm;
-
-			ui_format_12h(ui_local_day_seconds(state.rtc_epoch), hhmm, sizeof(hhmm), &pm);
-		}
-	}
-	int y = TOP_BAR_Y + 4;
-
-	mc_display_xbm((DISP_W - bell_icon.w) / 2, y, bell_icon.bits, bell_icon.w, bell_icon.h);
-	y += bell_icon.h + 4;
+	char date[11] = "";
 	char name[ALARM_NAME_SIZE];
+	const char *ampm;
+	struct face_rows rows;
+	int name_w;
+
+	face_time(hhmm, date, &ampm);
+	face_rows(&rows);
+	face_draw_time(&rows, hhmm, date, ampm);
+	mc_display_xbm((DISP_W - bell_icon.w) / 2,
+		       MAX(0, rows.msg_y + (FONT_H - bell_icon.h) / 2),
+		       bell_icon.bits, bell_icon.w, bell_icon.h);
 
 	alarm_name((uint8_t)idx, name, sizeof(name));
-	clip_cols(name, MAX_CHARS);
-	draw_centered(y, name);
-	y += LINE_H + 6;
-
-	int scale = MAX(1, MIN(DISP_W / 30, ((int)DISP_H - 2 * LINE_H - 8 - y) / 8));
-	int time_w = (int)strlen(hhmm) * 6 * scale - scale;
-
-	mc_display_text_scaled(MAX(0, (DISP_W - time_w) / 2), y, hhmm, scale);
+	name_w = text_cols(name) * 6 * ALARM_NAME_SCALE - ALARM_NAME_SCALE;
+	if (name_w <= (int)DISP_W) {
+		mc_display_text_scaled((DISP_W - name_w) / 2,
+				       rows.up_y + (FONT_H - 8 * ALARM_NAME_SCALE) / 2,
+				       name, ALARM_NAME_SCALE);
+	} else {
+		clip_cols(name, MAX_CHARS);
+		draw_centered(rows.up_y, name);
+	}
 #if UI_HAS_WHEEL
-	draw_centered((int)DISP_H - 2 * LINE_H, "Энкодер - на 5 мин");
-	draw_centered((int)DISP_H - LINE_H, "E - выключить");
+	draw_centered((int)DISP_H - LINE_H, "E - выкл, энкодер - 5 мин");
 #else
-	draw_centered((int)DISP_H - 2 * LINE_H, "Нажми - на 5 мин");
-	draw_centered((int)DISP_H - LINE_H, "Держи - выключить");
+	draw_centered((int)DISP_H - LINE_H, "Держи - выкл, нажми - 5 мин");
 #endif
 }
 #endif

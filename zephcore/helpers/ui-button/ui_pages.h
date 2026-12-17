@@ -105,11 +105,11 @@ enum ui_clk_face_item {
 	UI_CLK_FACE_ITEMS
 };
 enum ui_clk_bl_item {
+	UI_CLK_TIMEOUT,		/* the lit window (stepBacklightWindow) */
 	UI_CLK_BRIGHTNESS,	/* off -> 10 ... 100 % -> off (stepBacklightLevel) */
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 	UI_CLK_NIGHT_LEVEL,	/* bl.night: the backlight at night */
 #endif
-	UI_CLK_TIMEOUT,		/* the lit window (stepBacklightWindow) */
 	UI_CLK_NIGHT,		/* nightmode on|off */
 	UI_CLK_NIGHT_FROM,	/* bl.night_start */
 	UI_CLK_NIGHT_TO,	/* bl.night_end */

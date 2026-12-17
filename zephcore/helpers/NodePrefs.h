@@ -968,10 +968,10 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->night_start_min = 23 * 60; // the night of nightmode: 23:00..8:00
 	prefs->night_end_min = 8 * 60;
 	prefs->night_mode = 0;            // no night mode
-	prefs->alarm_on = 0;              // alarms off, 7:00 on weekdays
+	prefs->alarm_on = 0;              // alarms off, 7:00 once
 	for (int i = 0; i < ALARM_COUNT; i++) {
 		prefs->alarm_min[i] = 7 * 60;
-		prefs->alarm_days[i] = ALARM_DAYS_WEEKDAYS;
+		prefs->alarm_days[i] = ALARM_DAYS_ONCE;
 		prefs->alarm_tune[i] = 0;
 		prefs->alarm_name[i][0] = '\0';
 	}

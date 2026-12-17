@@ -21,22 +21,39 @@ LOG_MODULE_REGISTER(zephcore_alarm, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
 
 #define RING_CHECK_MS 1000
 
-/* Classics in the public domain, and the findme tune. */
+/* The alarm tunes, by prefs.alarm_tune. */
 static const char *const tunes[ALARM_TUNES] = {
-	/* Grieg, Peer Gynt: Morning Mood */
-	"morning:d=8,o=6,b=100:g,e,d,c,d,e,g,e,d,c,d,e,d,e,g,e,g,a,e,a,g,e,d,4c,4p",
+	MELODY_FINDME,
+	/* Tárrega, Gran Vals: the Nokia tune */
+	"nokia:d=4,o=5,b=225:8e6,8d6,f#,g#,8c#6,8b,d,e,8b,8a,c#,e,2a,2p",
+	/* Beethoven, Sonata No. 14: Moonlight, the first four bars, twice */
+	"moon:d=8,o=5,b=110:"
+	"g#,c#6,e6,g#,c#6,e6,g#,c#6,e6,g#,c#6,e6,"
+	"a,c#6,e6,a,c#6,e6,a,d6,f#6,a,d6,f#6,g#,c6,f#6,g#,c#6,e6,g#,c#6,d#6,f#,c6,d#6,"
+	"e,g#,c#6,g#,c#6,e6,g#,c#6,e6,g#,c#6,e6,"
+	"g#,c#6,e6,g#,c#6,e6,g#,c#6,e6,g#,c#6,e6,"
+	"a,c#6,e6,a,c#6,e6,a,d6,f#6,a,d6,f#6,g#,c6,f#6,g#,c#6,e6,g#,c#6,d#6,f#,c6,d#6,"
+	"e,g#,c#6,g#,c#6,e6,g#,c#6,e6,g#,c#6,e6,"
+	"2c#6,4p",
 	/* Beethoven: Für Elise */
 	"elise:d=8,o=5,b=125:e6,d#6,e6,d#6,e6,b,d6,c6,4a,p,c,e,a,4b,p,e,g#,b,4c6,p,e,"
 	"e6,d#6,e6,d#6,e6,b,d6,c6,4a,p,c,e,a,4b,p,d,c6,b,2a,4p",
-	/* Beethoven, Symphony No. 9: Ode to Joy */
-	"joy:d=4,o=5,b=160:e,e,f,g,g,f,e,d,c,c,d,e,e.,8d,2d,e,e,f,g,g,f,e,d,c,c,d,e,d.,8c,2c,p",
-	/* Mozart: Eine kleine Nachtmusik */
-	"nacht:d=8,o=5,b=140:4g,16p,d,4g,16p,d,g,d,g,b,4d6,4p,4c6,16p,a,4c6,16p,a,c6,a,f#,a,4d,4p",
-	MELODY_FINDME,
+	/* Michael Kiwanuka: Love and Hate, four bars */
+	"love:d=16,o=4,b=84:"
+	"16f,8g,16f,8g.,16c5,16p,16c5,16p,16c5,8a#,8g,"
+	"16f,8g,16f,8g.,16c5,16p,16c5,16p,16c5,8a#,8g,"
+	"16f,8g,16f,8g.,16c5,16p,16c5,16p,16c5,8a#,8g,"
+	"16f,8g,16f,8g.,16c5,16p,16c5,16p,16c5,8a#,8g",
+	/* Mnogotochie: Shchemit v dushe toska, the chorus piano riff */
+	"mnogo:d=16,o=5,b=90:"
+	"8c6,8b5,8a5,8f5,8a4,8f5,8c5,8a5,"
+	"8f6,8c6,8d6,c6,a5,g5,d5,g5,p,8f6,8e6,"
+	"8c6,8b5,8a5,8f5,8a4,8f5,8c5,8a5,"
+	"8f6,8c6,8d6,c6,a5,g5,d5,g5,p,8f6,8e6",
 };
 
 const char *const alarm_tune_names[ALARM_TUNES] = {
-	"Утро", "К Элизе", "Ода радости", "Серенада", "Марио",
+	"Super Mario", "Nokia Tune", "Sonate", "Fur Elise", "Love&Hate", "Mnogotochie",
 };
 
 /* Written by the mesh thread, read by the UI and the ring work. */
@@ -118,7 +135,8 @@ static void ring_start(uint8_t idx)
 }
 
 /* On the system workqueue, with the rendering: keeps the tune going and
- * the display lit until a press or ALARM_RING_S. */
+ * the display lit, its backlight blinking twice a second, until a press or
+ * ALARM_RING_S. */
 static void ring_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -138,6 +156,7 @@ static void ring_handler(struct k_work *work)
 		mc_display_on();
 	}
 	mc_display_reset_auto_off();
+	mc_display_backlight_blink(2, true);
 	ui_request_render();
 	k_work_reschedule(&ring_work, K_MSEC(RING_CHECK_MS));
 }

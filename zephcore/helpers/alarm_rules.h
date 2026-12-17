@@ -19,7 +19,7 @@ extern "C" {
 #endif
 
 #define ALARM_COUNT 5
-#define ALARM_TUNES 5
+#define ALARM_TUNES 6
 /* An alarm's name in bytes with the NUL: 16 Cyrillic letters. */
 #define ALARM_NAME_SIZE 33
 

@@ -55,7 +55,7 @@ GPS (`nogps`, the Heltec V3 in particular) failed to compile.
 
 ## `start ota` and `start dfu` play their tune
 
-The bootloader entry tunes (OTA "o-TE-a", DFU rising) played only when the update was started from the screen
+The bootloader entry tunes (OTA a high quick rise, DFU the same rise an octave lower) played only when the update was started from the screen
 or a key; `start ota` and `start dfu` from USB, the app or LoRa were silent. The tune now belongs to the reboot
 into the bootloader itself, so every way in plays it, once.
 
@@ -146,7 +146,7 @@ On the T-Echo a single press now turns the page 200 ms sooner: the button waits 
 ## OTA page on nRF52 boards with a screen
 
 Every nRF52 board with a display, client or server, gets an OTA page; the menu now ends OTA, DFU, power off. It reads `BLE OTA`,
-`Войти в OTA`; press twice (`Нажми подтвердить` in between), the buzzer plays three notes said like "o-TE-a" (D, A, E: up then down; DFU is a plain C-E-G rise), and the node does what `start ota` does:
+`Войти в OTA`; press twice (`Нажми подтвердить` in between), the buzzer plays a quick C-E-G rise an octave above the DFU one, and the node does what `start ota` does:
 it reboots into the bootloader's BLE DFU and leaves `OTA MODE` on the screen. No USB cable needed. On
 the phone, nRF Connect / nRF DFU uploads `<board>-<role>-OTA-<commit>.zip`. Joystick boards (Wio
 Tracker L1 1W, GAT562) get a `BLE OTA` item in System → Device, confirmed with a second ENTER. ESP32
@@ -384,10 +384,10 @@ watch.
 
 ## The M8 CLOCK page in Russian
 
-The CLOCK page, titled НАСТРОЙКИ, reads Часы (Отображать через `10с`, Пояс `UTC+3`, Время `24ч`/`12ч`,
-Дата `дд.мм.гггг`/`гггг-мм-дд`), Будильники (Будильник 1..5), Подсветка (Яркость `50%`, Яркость ночью `10%`,
-Таймаут, Ночной режим, Ночь с / Ночь до `23:00`/`8:00`/`ВЫКЛ`, Подъём запястья, Двойной тап, Зарядка `Дыхание`/`ВКЛ`/`ВЫКЛ`),
-Экран (Поворот `0°`/`180°`, Энкодер `Прямо`/`Обратно`) and Оповещения (Звук `ВКЛ`/`ВЫКЛ`, Вспышка
+The CLOCK page, titled НАСТРОЙКИ, reads Часы (Отображать через `10с`, Часовой пояс `UTC+3`, Формат времени `24ч`/`AM/PM`,
+Формат даты `дд.мм.гггг`/`гггг-мм-дд`), Будильники (Будильник 1..5), Подсветка (Таймаут, Яркость `50%`, Яркость ночью `10%`,
+Ночной режим, Ночь с / Ночь до `23:00`/`8:00`/`ВЫКЛ` (`11:00 PM`/`8:00 AM` with the AM/PM format), Подъём запястья, Двойной тап, Зарядка `Дыхание`/`ВКЛ`/`ВЫКЛ`),
+Экран (Поворот `0°`/`180°`, Энкодер `По часовой`/`Против часовой`) and Оповещения (Звук `ВКЛ`/`ВЫКЛ`, Вспышка
 `ВЫКЛ`/`TX`/`RX`/`ВКЛ`, Падение, Чувствит. `1`–`5`). Each row runs the CLI command that sets it
 (`tz.offset`, `nightmode`, `bl.night_start`/`bl.night_end`, `bl.night`, `bl.wrist`, `bl.tap`, `leds`/`leds.radio`, `fall`, `fall.sens`,
 `display.rotate`, `input.rotate`) on the main thread, with the same checks, and saves to `prefs.json`. `input.rotate` now also reverses a
@@ -771,13 +771,15 @@ heartbeat LED (not on the ThinkNode M8, whose `leds [on|off]` and `leds.radio` d
 
 ## M8: alarm clocks
 
-Five alarms on the watch: CLOCK → Будильники → Будильник 1..5 (on/off, hour, minutes in 5 min steps, repeat
-once / daily / weekdays / weekends, tune: Grieg's Morning Mood, Für Elise, Ode to Joy, Eine kleine Nachtmusik or
-the Mario theme, with a preview), or `alarm`, `set alarm.<n> 7:30`,
+Five alarms on the watch: CLOCK → Будильники → Будильник 1..5 (on/off, hour, `7 AM` with the AM/PM format, minutes in 5 min steps,
+repeat once (the default) / daily / weekdays / weekends, tune: Super Mario, Nokia Tune, the Moonlight Sonata, Für Elise or
+Love&Hate, Mnogotochie,
+with a preview), or `alarm`, `set alarm.<n> 7:30`,
 `set alarm.<n>.days mo,we,fr`, `set alarm.<n>.tune 3`, `set alarm.<n>.name На работу` (`help alarm`). Each alarm
 has a name, «Будильник 1».. by default: the list, the first row of an alarm and the ringing screen show it, cut to
 the panel's width. An alarm rings past the mute and night
-mode, the tune over and over for at most 2 min, the display showing a bell, the name and the time now; button E or
+mode, the tune over and over for at most 2 min, the backlight blinking (at night too), the display showing the time and the date where the clock face has them,
+a bell above the time and the name, larger, under it; button E or
 `alarm stop` stops it, the encoder's press snoozes it 5 min (a press held 1.5 s stops it too). A once alarm switches itself off after it rings. On any watch with a buzzer.
 
 ## Chat list: the unread count stays on its row

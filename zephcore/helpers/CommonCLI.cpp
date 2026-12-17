@@ -2263,7 +2263,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		}
 #if UI_ALARMS
 	} else if (memcmp(config, "alarm.", 6) == 0) {
-		/* alarm.<n> H:MM, alarm.<n>.days <repeat>, alarm.<n>.tune <1-5>,
+		/* alarm.<n> H:MM, alarm.<n>.days <repeat>, alarm.<n>.tune <1-6>,
 		 * alarm.<n>.name [text] (none: back to "Будильник N") */
 		const char *rest;
 		int i = alarmIndex(&config[6], &rest);
@@ -2302,7 +2302,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		}
 		if (!ok) {
 			strcpy(reply, "Error: alarm.<1-5> H:MM | .days once|daily|weekdays|weekends|mo,tu,... "
-				      "| .tune <1-5> | .name <up to 32 bytes>");
+				      "| .tune <1-6> | .name <up to 32 bytes>");
 		} else {
 			savePrefs();
 			alarmApply(_prefs, i);

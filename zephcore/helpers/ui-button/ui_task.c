@@ -2623,7 +2623,7 @@ void ui_notify(enum ui_event event)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && !IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		/* No buzzer to announce a message (e-paper T-Echo): flash the
 		 * backlight twice so it is noticeable without a phone. */
-		mc_display_backlight_blink(2);
+		mc_display_backlight_blink(2, false);
 #endif
 	}
 

@@ -1277,9 +1277,11 @@ section, a level per alarm whose first row is the name (`mesh_alarm_step()` → 
 on one of its days falls between the previous local time and this one (`alarm_due()`, host-tested; a gap over
 `ALARM_CATCH_UP_S` is a clock jump and rings nothing); the caller switches a once alarm off and saves. Ringing
 runs on the system workqueue: `buzzer_play_force()` (past the mute and night mode) again whenever the tune ends,
-the display kept lit and `render_alarm()` owning the panel, for `ALARM_RING_S`. While it rings the UI takes
+the display kept lit, its backlight blinking twice each second (`mc_display_backlight_blink(2, true)`, at night
+too, at the night brightness), and `render_alarm()` owning the panel, for `ALARM_RING_S`. While it rings the UI takes
 every key (`alarm_input()`): the light key (`INPUT_KEY_L`) stops it, any other press snoozes it `ALARM_SNOOZE_S`, and
-one held `ALARM_HOLD_MS` stops it too (a watch without the light key). `render_alarm()` draws a bell and the time now.
+one held `ALARM_HOLD_MS` stops it too (a watch without the light key). `render_alarm()` draws the time and the date where the clock face has them (`face_rows()`, `face_draw_time()`),
+the bell in the messages' row and the name in the uptime's, at twice the font where it fits.
 
 ### 7.6 WiFi / MQTT / TCP Transports
 
