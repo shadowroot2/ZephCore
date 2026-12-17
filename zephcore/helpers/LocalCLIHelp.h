@@ -66,6 +66,7 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #endif
 #if UI_ALARMS
 #define CLI_ALARM_HELP "alarm [1-5] [on|off]\r\nalarm stop\r\n"
+#define CLI_CHIME_HELP "get/set chime [on|off]\r\n"
 #define CLI_ALARM_GETSET_HELP \
 	"get/set alarm.<n> (H:MM)\r\n" \
 	"get/set alarm.<n>.days [once|daily|weekdays|weekends|mo,tu,...]\r\n" \
@@ -73,6 +74,7 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 	"get/set alarm.<n>.tune (1-6)\r\n"
 #else
 #define CLI_ALARM_HELP ""
+#define CLI_CHIME_HELP ""
 #define CLI_ALARM_GETSET_HELP ""
 #endif
 
@@ -148,6 +150,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 		"get/set ble.name\r\n"
 		"get/set cad.ceiling (5-59 s)\r\n"
+		CLI_CHIME_HELP
 		CLI_CLOCK_FACE_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		"get/set display.rotate\r\n"

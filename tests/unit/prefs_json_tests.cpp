@@ -323,10 +323,10 @@ TEST(pjson_shadow_tz_migration, "UNIT-PJSON-010", "ShadoW minute timezones migra
 
 TEST(pjson_geo_radius_guard, "UNIT-PJSON-011", "geo.radius 0 on flash means unset and out-of-range clamps") {
     NodePrefs p = defaults();
-    CHECK(p.geo_radius_m == 1000);
+    CHECK(p.geo_radius_m == 300);
     p.geo_radius_m = 0;
     sanitizeNodePrefs(&p);
-    CHECK(p.geo_radius_m == 1000);
+    CHECK(p.geo_radius_m == 300);
     p.geo_radius_m = 10;
     sanitizeNodePrefs(&p);
     CHECK(p.geo_radius_m == 50);
@@ -349,7 +349,7 @@ TEST(pjson_geo_defaults, "UNIT-PJSON-012", "initNodePrefs puts the Almaty defaul
     NodePrefs p = defaults();
     CHECK(p.home_lat[0] == 43.241117 && p.home_lon[0] == 76.927301);
     CHECK(p.geo_lat_e7 == 432411170 && p.geo_lon_e7 == 769273010);
-    CHECK(p.geo_saved == 0 && p.geo_radius_m == 1000 && p.geo_on == 0);
+    CHECK(p.geo_saved == 0 && p.geo_radius_m == 300 && p.geo_on == 0);
     CHECK(p.geo_last_in_utc == 0 && p.geo_last_out_utc == 0);
 }
 
@@ -638,4 +638,21 @@ TEST(pjson_sos_alerts_groups, "UNIT-PJSON-027", "sos and alerts groups: defaults
 	CHECK(std::strcmp(b.sos_group_name, "#sos") == 0 && b.sos_private == 0);
 	CHECK(std::strcmp(b.alerts_group_name, "#zephcore") == 0 && b.alerts_private == 0);
 	CHECK(b.group_announce == GROUP_ANNOUNCE_ALL);
+}
+
+TEST(pjson_chime, "UNIT-PJSON-030", "chime: off by default, kept in prefs.json, a bad byte back to off") {
+	NodePrefs p = defaults();
+	CHECK(p.chime == 0);
+
+	p.chime = 1;
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, out));
+	CHECK(back.chime == 1);
+
+	MemStream bad("{zc:{chime:7}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.chime == 0);
 }

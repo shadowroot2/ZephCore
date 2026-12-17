@@ -498,7 +498,7 @@ for the four rows and the press hint (128x64) drops the hint.
 
 ## GEO page
 
-The default geofence radius is now 1 km (was 3 km); a node that saved a radius keeps it.
+The default geofence radius is now 300 m (was 3 km); a node that saved a radius keeps it.
 
 The joystick UI (Wio Tracker L1, L1 1W, GAT562-30S) has it too: Tools → Geofence shows the same rows, OK
 toggles geo, a long OK saves the centre, Back returns. The `geo` CLI was already on every companion with GPS.
@@ -781,6 +781,20 @@ the panel's width. An alarm rings past the mute and night
 mode, the tune over and over for at most 2 min, the backlight blinking (at night too), the display showing the time and the date where the clock face has them,
 a bell above the time and the name, larger, under it; button E or
 `alarm stop` stops it, the encoder's press snoozes it 5 min (a press held 1.5 s stops it too). A once alarm switches itself off after it rings. On any watch with a buzzer.
+A watch with a vibration motor also buzzes each second while an alarm rings, whatever the notification mode.
+
+## M8: hourly chime, stopwatch and timer, sunrise and sunset
+
+- CLOCK → Оповещения → Каждый час, or `set chime on|off`: two short high beeps at the top of every hour, not
+  with the sound off or at night. Off by default.
+- Two new pages after GPS: СЕКУНДОМЕР (a press starts or pauses it, E resets it; a beep and a
+  flash of the backlight each full minute) and ТАЙМЕР, a countdown
+  of 1 to 120 min (1 by default): its length, start/pause and reset; both keep running off their page, and a
+  timer that runs out rings like an alarm named «Таймер». A start or a pause of either beeps. Not kept over a reboot. The clock face does not
+  cover these two pages, nor НАВИГАЦИЯ.
+- The clock face shows the sunrise and sunset at the node's position (`set lat`/`set lon` or the GPS) under
+  the time, `Полярный день` / `Полярная ночь` beyond the polar circle, and the uptime moves to the bottom row;
+  without a position the uptime stays under the time.
 
 ## Chat list: the unread count stays on its row
 

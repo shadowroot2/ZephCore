@@ -5518,6 +5518,7 @@ int main(void)
 			  companion_mesh.prefs.alarm_tune[i]);
 		alarm_set_name((uint8_t)i, companion_mesh.prefs.alarm_name[i]);
 	}
+	alarm_set_chime(companion_mesh.prefs.chime != 0);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	ui_set_clock_face_timeout_s(companion_mesh.prefs.clock_timeout_s);

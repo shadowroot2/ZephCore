@@ -1165,7 +1165,7 @@ the low-battery policy, both keeping their 8 s grace so the notice reaches the a
 **Geofence (`geo`, companion)**
 
 One saved point (`prefs.geo_lat_e7/geo_lon_e7`, via `geo save`, a bare `set geo.center` or `set geo.center <lat>,<lon>`) and one radius in meters
-(`prefs.geo_radius_m`, default 1000, range 50..50000) guard the node itself (ADR 0017). `geo on` pins
+(`prefs.geo_radius_m`, default 300, range 50..50000) guard the node itself (ADR 0017). `geo on` pins
 the GPS at 500 s when it is the only user (see the ownership rules above) and is refused only while a
 point save is running. The toggle persists (`prefs.geo_on`): a stored `on` re-pins the duty at boot and
 the first fix reports the zone state once (`geofence_boot_arm`). `geo save` (also a bare `set geo.center`) is the `wp save` pipeline
@@ -1278,10 +1278,22 @@ on one of its days falls between the previous local time and this one (`alarm_du
 `ALARM_CATCH_UP_S` is a clock jump and rings nothing); the caller switches a once alarm off and saves. Ringing
 runs on the system workqueue: `buzzer_play_force()` (past the mute and night mode) again whenever the tune ends,
 the display kept lit, its backlight blinking twice each second (`mc_display_backlight_blink(2, true)`, at night
-too, at the night brightness), and `render_alarm()` owning the panel, for `ALARM_RING_S`. While it rings the UI takes
+too, at the night brightness), a vibration motor buzzing each second past the notification mode (`haptic_alert()`;
+a no-op without a `ti,drv2605` node), and `render_alarm()` owning the panel, for `ALARM_RING_S`. While it rings the UI takes
 every key (`alarm_input()`): the light key (`INPUT_KEY_L`) stops it, any other press snoozes it `ALARM_SNOOZE_S`, and
 one held `ALARM_HOLD_MS` stops it too (a watch without the light key). `render_alarm()` draws the time and the date where the clock face has them (`face_rows()`, `face_draw_time()`),
 the bell in the messages' row and the name in the uptime's, at twice the font where it fits.
+The same tick sounds the hourly chime (`chime`, `alarm_set_chime()`): when no alarm fired and none rings and the
+tick passes the top of a local hour (`chime_due()`, host-tested, the same `ALARM_CATCH_UP_S` bound),
+`buzzer_play(MELODY_CHIME)`, which keeps the mute and night mode. The **STOPWATCH** and **TIMER** pages
+(`UI_PAGE_STOPWATCH`, `UI_PAGE_TIMER`, after GPS) drive a stopwatch and a countdown timer kept in `alarm.c` in RAM
+(uptime-based under `timer_lock`, not saved), on the UI thread. STOPWATCH: ENTER starts or pauses it, the light key
+resets it; each full minute it runs, `sw_minute_work` beeps once (`buzzer_play()`) and flashes the backlight
+(`mc_display_backlight_blink(1, false)`), both keeping the mute and night mode. TIMER: `tmr_level` 0 the page, 1 its rows (`enum ui_tmr_item`), ENTER runs the highlighted one, the
+encoder walks them, the light key goes back. Lengths step through `TIMER_MINUTES` (`timer_minutes_next()`); readings
+are `timer_format()` (both host-tested). A timer that runs out (`timer_work` on the system workqueue) rings as
+`ALARM_TIMER` (index `ALARM_COUNT`, three short beeps and a pause, `TIMER_TUNE`, named «Таймер»), and a snooze stops it. While one runs and the
+page is up, `ui_pages_refresh_ms()` has the render work draw it again at the next second.
 
 ### 7.6 WiFi / MQTT / TCP Transports
 
@@ -1407,8 +1419,14 @@ With `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (ThinkNode M8) a **clock face** covers the 
 seconds without a press (`clock_timeout_s`, default 10, 5..300 from the CLI, a `0` saved earlier = never; applied at boot on every role): local `HH:MM`
 in the 6x8 font magnified to the panel (`mc_display_text_scaled()`) — with `clock.format 12`, `H:MM`
 (`ui_format_12h()`) and `AM`/`PM` on the row above, flush with the digits' right; above it, under the top row, an envelope with the
-count of messages waiting for the app (companion, only while there are any; its row is kept), under it the uptime,
-and the date `DD.MM.YYYY` (or `YYYY-MM-DD`, `date.format`) one row above the bottom in the 6x8 font at 3x. The top row has on the left a battery icon,
+count of messages waiting for the app (companion, only while there are any; its row is kept), under it the
+sunrise at the left edge and sunset at the right (an arrow up and down off a horizon, `face_sun_draw()`, half a row gap
+above the uptime's row) on today's local date at the node's
+`node_lat`/`node_lon` (`ui_set_face_position()`, pushed by the companion housekeeping; `sun_times()` in
+`helpers/sun_times.h`, the NOAA sunrise equation, host-tested against the almanac within 3 min), in the face's time
+format, or `Полярный день` / `Полярная ночь`, with the uptime then on the bottom row, else the uptime in its place
+(server roles, a node at 0,0), then the date `DD.MM.YYYY` (or `YYYY-MM-DD`, `date.format`) midway between that row
+and the bottom row in the 6x8 font at 3x. The top row has on the left a battery icon,
 terminal to the right, its inside filled to the charge from the left (`face_battery_draw()`, 30x13, 25 px at
 100 %), followed by the percentage, and in the right corner an icon for each thing that is on: BLE (the rune
 between dots while a BLE client is connected), tracking, geofence (`ui_set_geofence()`), navigation and the
@@ -1416,7 +1434,8 @@ GPS (the pin filled while there is a fix) with the satellites in view, no number
 never a repaint of its own: it moves with the minute or any other redraw); no top bar or page dots. A new message count repaints the face silently with the display off, as it does the Messages page.
 It is not a page: navigation is unchanged. On the face a press with the display off only lights it and a press
 while it is lit takes the face down (both consumed like a wake); every other press restarts the wait. It does not
-come up while navigation is active. While it is up, `ui_set_clock()` schedules a render when the minute turns
+come up while navigation is active, nor over the NAV, STOPWATCH and TIMER pages (`clock_face_work_handler()`
+re-arms the wait). While it is up, `ui_set_clock()` schedules a render when the minute turns
 over, so it lags the minute by up to one clock push (companion housekeeping, 5 s; repeater and room server, the
 maintenance wake, up to 60 s). E-paper renders with the display off, so the face stays current after the auto-off
 with the backlight off; other panels render only while on.

@@ -69,6 +69,8 @@ enum ui_page {
 	UI_PAGE_SHUTDOWN,       /* Hibernate / power off */
 	UI_PAGE_STATUS,         /* Repeater status (uptime, time, packets) */
 	UI_PAGE_CLOCK,          /* ZEPHCORE: watch settings, in place of BACKLIGHT */
+	UI_PAGE_STOPWATCH,      /* ZEPHCORE: a watch's stopwatch */
+	UI_PAGE_TIMER,          /* ZEPHCORE: a watch's countdown timer */
 	UI_PAGE_COUNT
 };
 
@@ -126,6 +128,9 @@ enum ui_clk_bl_item {
 };
 enum ui_clk_alert_item {
 	UI_CLK_ALERT_MODE,	/* Buzzer: on <-> off */
+#if UI_ALARMS
+	UI_CLK_ALERT_CHIME,	/* chime: the hourly chime */
+#endif
 #if ZEPHCORE_HAS_LEDS
 	UI_CLK_ALERT_FLASH,	/* the activity flash (leds.radio), the LEDS page */
 #endif
@@ -134,6 +139,13 @@ enum ui_clk_alert_item {
 	UI_CLK_ALERT_FALL_SENS,	/* fall.sens 1..5 */
 #endif
 	UI_CLK_ALERT_ITEMS
+};
+/* The TIMER page's rows (UI_ALARMS). */
+enum ui_tmr_item {
+	UI_TMR_MINUTES,		/* the timer's length, timer_minutes_next() */
+	UI_TMR_TIMER,		/* the timer: start <-> pause */
+	UI_TMR_TIMER_RESET,	/* the timer back to its length */
+	UI_TMR_ITEMS
 };
 enum ui_clk_screen_item {
 #if MC_DISPLAY_ROTATE_SUPPORTED
@@ -278,6 +290,9 @@ struct ui_state {
 	bool     clock_12h;
 	uint16_t clock_face_timeout_s;	/* "clock.timeout", for the CLOCK page */
 	bool     date_iso;		/* the face's date as YYYY-MM-DD */
+	bool     pos_valid;		/* the node's position, for the sun */
+	int32_t  pos_lat_e6;
+	int32_t  pos_lon_e6;
 	bool     wrist_wake;		/* bl.wrist is running */
 	bool     tap_wake;		/* bl.tap is running */
 	/* The CLOCK page: 0 the page, 1 its sections, 2 the settings of
@@ -287,6 +302,9 @@ struct ui_state {
 	uint8_t  clk_sec;
 	uint8_t  clk_sel;
 	uint8_t  clk_alarm;
+	/* The TIMER page: 0 the page, 1 its rows; tmr_sel the highlighted one. */
+	uint8_t  tmr_level;
+	uint8_t  tmr_sel;
 
 	/* Offgrid mode (client repeat) */
 	bool     offgrid_enabled;    /* true = forwarding packets */
@@ -368,6 +386,12 @@ void ui_pages_render(void);
  * page content.
  */
 uint32_t ui_pages_flash_remaining_ms(void);
+
+/**
+ * Milliseconds until the page shown needs drawing again by itself: the
+ * next second of a running stopwatch or timer on the TIMER page; 0 for none.
+ */
+uint32_t ui_pages_refresh_ms(void);
 
 /**
  * Render a splash screen.

@@ -25,6 +25,9 @@ int haptic_init(void);
 /** Play a short notification buzz. No-op if disabled or uninitialized. */
 void haptic_pulse(void);
 
+/** The same buzz past the notification mode: a ringing alarm. */
+void haptic_alert(void);
+
 /** Enable or disable vibration. Driven by the notification mode. */
 void haptic_set_enabled(bool enabled);
 

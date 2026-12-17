@@ -92,6 +92,7 @@ protected:
 		def("bl_wrist", _p->bl_wrist);
 		def("bl_tap", _p->bl_tap);
 		def("alarm_on", _p->alarm_on);
+		def("chime", _p->chime);
 		for (int i = 0; i < ALARM_COUNT; i++) {
 			static const char *const keys[ALARM_COUNT][4] = {
 				{ "alarm1_min", "alarm1_days", "alarm1_tune", "alarm1_name" },

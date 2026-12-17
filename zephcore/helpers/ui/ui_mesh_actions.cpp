@@ -652,6 +652,12 @@ static void settings_apply(uint32_t settings)
 		buzzer_play(s_mesh->prefs.bl_tap ? MELODY_LED_ON : MELODY_LED_OFF);
 #endif
 	}
+#if UI_ALARMS
+	if (settings & BIT(MESH_SETTING_CHIME)) {
+		settings_cli(p.chime ? "set chime off" : "set chime on");
+		buzzer_play(s_mesh->prefs.chime ? MELODY_CHIME : MELODY_LED_OFF);
+	}
+#endif
 	ui_request_render();
 }
 #endif
@@ -1024,6 +1030,14 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 			}
 		}
 	}
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	/* The face: the sun at this node. */
+	{
+		const NodePrefs &p = s_mesh->prefs;
+
+		ui_set_face_position(p.node_lat != 0.0 || p.node_lon != 0.0, p.node_lat, p.node_lon);
+	}
+#endif
 #endif
 
 	/* Update offline queue message count */

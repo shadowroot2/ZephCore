@@ -225,6 +225,8 @@ void ui_set_clock_face_timeout_s(uint16_t seconds);
 void ui_set_clock_12h(bool on);
 /** The clock face's date as YYYY-MM-DD, else DD.MM.YYYY ("date.format"). */
 void ui_set_date_iso(bool on);
+/** The node's position for the face's sunrise and sunset; !valid: none. */
+void ui_set_face_position(bool valid, double lat, double lon);
 #endif
 
 /**

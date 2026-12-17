@@ -257,6 +257,9 @@ struct NodePrefs {
 	 * that is on; each one's local minute, repeat (ALARM_DAYS_*), tune and
 	 * name (UTF-8, "" for "Будильник N"). */
 	uint8_t alarm_on;
+	/* A short chime at the top of every hour ("chime"), not past the
+	 * buzzer mute or night mode. */
+	uint8_t chime;
 	uint16_t alarm_min[ALARM_COUNT];
 	uint8_t alarm_days[ALARM_COUNT];
 	uint8_t alarm_tune[ALARM_COUNT];
@@ -799,6 +802,7 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->date_iso            = saneBool<uint8_t>(p->date_iso, 0);
 	p->bl_wrist            = saneBool<uint8_t>(p->bl_wrist, 0);
 	p->bl_tap              = saneBool<uint8_t>(p->bl_tap, 0);
+	p->chime               = saneBool<uint8_t>(p->chime, 0);
 	/* Defaults that are on, not off. */
 	p->rx_boost            = saneBool<uint8_t>(p->rx_boost, 1);
 	p->fem_rxgain          = saneBool<uint8_t>(p->fem_rxgain, 1);
@@ -981,6 +985,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->date_iso = 0;              // DD.MM.YYYY on the clock face
 	prefs->bl_wrist = 0;              // no wrist raise
 	prefs->bl_tap = 0;                // no double tap
+	prefs->chime = 0;                 // no hourly chime
 	prefs->v_contact_enabled = 1;     // Default ON — v-contact loopback admin chat (companion)
 	prefs->v_battery_alert_mv = 0xFFFF; // Sentinel: derive from board auto-shutdown threshold
 	prefs->wifi_enabled = 1;          // as upstream: WiFi still stays off until an SSID is set

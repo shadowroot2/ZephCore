@@ -23,6 +23,7 @@
 #include <helpers/buzzer_gate.h>
 #include <helpers/led_gate.h>
 #include <helpers/tz_offset.h>
+#include <helpers/sun_times.h>
 #if UI_HAS_FALL
 #include <FallDetector.h>
 #endif
@@ -232,6 +233,10 @@ static const enum ui_page active_pages[] = {
 	UI_PAGE_GPS,
 #else
 	UI_PAGE_SOS,
+#endif
+#if UI_ALARMS
+	UI_PAGE_STOPWATCH,
+	UI_PAGE_TIMER,
 #endif
 #if defined(CONFIG_ZEPHCORE_UI_BUZZER) && !UI_WATCH
 	UI_PAGE_BUZZER,		/* a watch has it as CLOCK -> Alerts */
@@ -738,6 +743,10 @@ static const char *tiny_page_title(enum ui_page p)
 	case UI_PAGE_STATUS:    return "СТАТУС";
 #if UI_WATCH
 	case UI_PAGE_CLOCK:     return "НАСТРОЙКИ";
+#endif
+#if UI_ALARMS
+	case UI_PAGE_STOPWATCH: return "СЕКУНДОМЕР";
+	case UI_PAGE_TIMER:     return "ТАЙМЕР";
 #endif
 	default:                return "";
 	}
@@ -1555,8 +1564,24 @@ static void render_sos_mono(void)
 	bool recent = state.sos_sent_time > 0 &&
 		(now - state.sos_sent_time) < 2000;
 
-	draw_centered(centered_row_above_hint(0, 1),
-		      state.sos_waiting_fix ? "Отменить SOS" : "Отправить SOS");
+	/* Large where it fits: the verb, then SOS at twice its size, both as far
+	 * as the width allows, centred between the content top and the hint. */
+	const char *verb = state.sos_waiting_fix ? "Отменить" : "Отправить";
+	int s1 = MIN(3, (int)DISP_W / (text_cols(verb) * 6));
+	int s2 = MIN(2 * s1, (int)DISP_W / (3 * 6));
+	int h = 8 * s1 + 4 + 7 * s2;
+
+	if (s1 >= 2 && CONTENT_Y + h <= HINT_Y - LINE_H) {
+		int y = CONTENT_Y + (HINT_Y - CONTENT_Y - h) / 2;
+		int w1 = text_cols(verb) * 6 * s1 - s1;
+		int w2 = 3 * 6 * s2 - s2;
+
+		mc_display_text_scaled(((int)DISP_W - w1) / 2, y, verb, s1);
+		mc_display_text_scaled(((int)DISP_W - w2) / 2, y + 8 * s1 + 4, "SOS", s2);
+	} else {
+		draw_centered(centered_row_above_hint(0, 1),
+			      state.sos_waiting_fix ? "Отменить SOS" : "Отправить SOS");
+	}
 	if (state.sos_waiting_fix) {
 		draw_centered(HINT_Y, "Нажми для отмены");
 	} else if (recent) {
@@ -1798,9 +1823,39 @@ static void render_geo(void)
 	int press_y = hint_y - LINE_H;
 	const char *hint = sv == UI_GEO_SAVE_WAITING ? "" :
 			   state.geo_enabled ? "Выключить геозону" : "Включить геозону";
+	/* On a mono panel the centre's latitude and longitude stand a row
+	 * each, magnified as far as the longer fits the width (at most 3x), when
+	 * the page still fits with them; else one row "lat,lon". */
+	char lat[16], lon[16];
+	int big = 1;
+	int extra = 0;	/* what the two large rows take over the one row */
+
+	if (!color && sv != UI_GEO_SAVE_WAITING) {
+		int cols = MAX(coord_e7_str(lat, sizeof(lat), state.geo_lat_e7),
+			       coord_e7_str(lon, sizeof(lon), state.geo_lon_e7));
+
+		big = MIN(3, (int)DISP_W / (cols * 6));
+		extra = 2 * (8 * big + 2) - LINE_H;
+		if (big < 2 || CONTENT_Y + n * LINE_H + extra > press_y) {
+			big = 1;
+			extra = 0;
+		}
+	}
 	for (int i = 0; i < n && y + LINE_H <= press_y; i++, y += LINE_H) {
-		/* The centre's coordinates (row 1) stand centred. */
-		if (color && i == 1) {
+		if (i == 1 && big > 1) {
+			int row_h = 8 * big + 2;
+
+			for (int k = 0; k < 2; k++) {
+				const char *c = k == 0 ? lat : lon;
+				int w = (int)strlen(c) * 6 * big - big;
+
+				mc_display_text_scaled(((int)DISP_W - w) / 2, y + 1, c, big);
+				y += row_h;
+			}
+			/* The loop adds the row the centre would have taken. */
+			y -= LINE_H;
+		} else if (color && i == 1) {
+			/* The centre's coordinates (row 1) stand centred. */
 			draw_centered_color(y, lines[i], UI_COLOR_LABEL);
 		} else if (color) {
 			mc_display_color_text(0, y, lines[i], i == 0 && state.geo_enabled ?
@@ -1810,10 +1865,16 @@ static void render_geo(void)
 		} else {
 			mc_display_text(0, y, lines[i], false);
 		}
-		/* Blank rows after the toggle and after the centre, each only
-		 * where all the rows still fit with it. */
-		if ((i == 0 && CONTENT_Y + (n + 1) * LINE_H <= press_y) ||
-		    (i == 1 && CONTENT_Y + (n + 2) * LINE_H <= press_y)) {
+		/* The large centre stands midway between the toggle and the
+		 * radius, the rows below it down to the press hint. Else blank
+		 * rows after the toggle and after the centre, each only where all
+		 * the rows still fit with it. */
+		if (big > 1) {
+			if (i <= 1) {
+				y += (press_y - CONTENT_Y - n * LINE_H - extra) / 2;
+			}
+		} else if ((i == 0 && CONTENT_Y + (n + 1) * LINE_H <= press_y) ||
+			   (i == 1 && CONTENT_Y + (n + 2) * LINE_H <= press_y)) {
 			y += LINE_H;
 		}
 	}
@@ -2288,6 +2349,10 @@ static const char *clock_bl_value(int item, char *buf, size_t len)
 static const char *clock_alert_value(int item, char *buf, size_t len)
 {
 	switch (item) {
+#if UI_ALARMS
+	case UI_CLK_ALERT_CHIME:
+		return alarm_chime() ? "ВКЛ" : "ВЫКЛ";
+#endif
 #if ZEPHCORE_HAS_LEDS
 	case UI_CLK_ALERT_FLASH: {
 		static const char *const radio[] = { "TX", "RX", "ВКЛ" };
@@ -2367,6 +2432,9 @@ static void render_clock_settings(void)
 	};
 	static const char *const alert_items[UI_CLK_ALERT_ITEMS] = {
 		"Звук",
+#if UI_ALARMS
+		"Каждый час",
+#endif
 #if ZEPHCORE_HAS_LEDS
 		"Вспышка",
 #endif
@@ -3116,6 +3184,17 @@ static const struct face_icon nav_icon = { nav_bits, 11, 11 };
 #endif
 #endif
 
+#if UI_WATCH
+static const uint8_t sunrise_bits[] = {	/* an arrow up off the horizon */
+	0x10, 0x38, 0x7C, 0x10, 0x10, 0x00, 0xFE,
+};
+static const uint8_t sunset_bits[] = {	/* an arrow down to the horizon */
+	0x10, 0x10, 0x7C, 0x38, 0x10, 0x00, 0xFE,
+};
+static const struct face_icon sunrise_icon = { sunrise_bits, 7, 7 };
+static const struct face_icon sunset_icon = { sunset_bits, 7, 7 };
+#endif
+
 #define FACE_ICON_GAP   4
 #define FACE_DATE_SCALE 3	/* the 6x8 font, 18x24 a cell */
 #define FACE_BATT_TERM_W 3	/* the terminal, on the right */
@@ -3171,9 +3250,10 @@ static void face_time(char hhmm[6], char date[11], const char **ampm)
 }
 
 /* The face's rows between the top row and the date, evenly spaced: the
- * messages waiting, the clock at `scale`, the uptime; the date one row
- * above the bottom. */
+ * messages waiting, the clock at `scale`, the uptime; then the date, midway
+ * between the uptime and the bottom row. */
 struct face_rows {
+	int gap;	/* between the rows */
 	int msg_y;
 	int time_y;
 	int scale;
@@ -3192,9 +3272,12 @@ static void face_rows(struct face_rows *r)
 	avail = r->date_y - top;
 	r->scale = MAX(1, MIN(DISP_W / 30, (avail - 2 * FONT_H - 8) / 8));
 	gap = MAX(0, (avail - 2 * FONT_H - 7 * r->scale) / 4);
+	r->gap = gap;
 	r->msg_y = top + gap;
 	r->time_y = r->msg_y + FONT_H + gap;
 	r->up_y = r->time_y + 7 * r->scale + gap;
+	/* The date midway between the uptime's row and the bottom row. */
+	r->date_y = (r->up_y + FONT_H + (int)DISP_H - LINE_H - date_h) / 2;
 }
 
 /* The time at the face's place and size, AM/PM on the row above, flush with
@@ -3216,6 +3299,40 @@ static void face_draw_time(const struct face_rows *r, const char *hhmm, const ch
 				       FACE_DATE_SCALE);
 	}
 }
+
+#if UI_WATCH
+/* The face's sun row at y: the sunrise at the left edge and the sunset at
+ * the right, at the node's position on today's local date, in the face's
+ * format, or the polar day or night centred. False without a position or a
+ * set clock. */
+static bool face_sun_draw(int y)
+{
+	uint16_t rise, set;
+	char a[12], b[12];
+	enum sun_day sun;
+
+	if (!state.pos_valid || state.rtc_epoch <= 1735689600) {
+		return false;
+	}
+	sun = sun_times(state.rtc_epoch + (int32_t)state.tz_offset_min * 60, state.tz_offset_min,
+			state.pos_lat_e6 / 1e6, state.pos_lon_e6 / 1e6, &rise, &set);
+	if (sun != SUN_RISES_SETS) {
+		draw_centered(y, sun == SUN_POLAR_DAY ? "Полярный день" : "Полярная ночь");
+		return true;
+	}
+	clock_minute_text(rise, a, sizeof(a));
+	clock_minute_text(set, b, sizeof(b));
+
+	int text_gap = 2;
+	int x = (int)DISP_W - (int)strlen(b) * FONT_W;
+
+	face_icon_draw(0, y, &sunrise_icon);
+	mc_display_text(sunrise_icon.w + text_gap, y, a, false);
+	face_icon_draw(x - text_gap - sunset_icon.w, y, &sunset_icon);
+	mc_display_text(x, y, b, false);
+	return true;
+}
+#endif
 
 /* Watch face. Top row: a battery (filled to the charge) and the percentage
  * left, and in the right corner the icons of what is on — BLE (the rune
@@ -3315,6 +3432,16 @@ static void render_clock(void)
 	}
 #endif
 
+	/* The uptime under the clock, or on the bottom row below the sun where
+	 * the node is. */
+	int up_y = rows.up_y;
+
+#if UI_WATCH
+	/* The sun half a gap nearer the time than the uptime's row. */
+	if (face_sun_draw(rows.up_y - rows.gap / 2)) {
+		up_y = (int)DISP_H - LINE_H;
+	}
+#endif
 	uint32_t up_s = (uint32_t)(k_uptime_get() / 1000);
 
 	if (up_s >= 86400U) {
@@ -3323,7 +3450,7 @@ static void render_clock(void)
 	} else {
 		snprintf(buf, sizeof(buf), "%uч %uм", up_s / 3600U, (up_s % 3600U) / 60U);
 	}
-	draw_centered(rows.up_y, buf);
+	draw_centered(up_y, buf);
 }
 
 #if UI_ALARMS
@@ -3375,6 +3502,84 @@ static void render_alarm(int idx)
 #endif
 }
 #endif
+#endif
+
+#if UI_ALARMS
+/* The scale of a stopwatch or timer reading: the clock face's where it
+ * fits the width. */
+static int timer_reading_scale(const char *text)
+{
+	return MAX(1, MIN((int)DISP_W / 30, (int)DISP_W / ((int)strlen(text) * 6)));
+}
+
+/* A reading centred across at y; returns its height. */
+static int timer_reading_draw(int y, uint32_t seconds)
+{
+	char buf[16];
+	int scale, w;
+
+	timer_format(seconds, buf, sizeof(buf));
+	scale = timer_reading_scale(buf);
+	w = (int)strlen(buf) * 6 * scale - scale;
+	mc_display_text_scaled(MAX(0, ((int)DISP_W - w) / 2), y, buf, scale);
+	return 8 * scale;
+}
+
+/* The STOPWATCH page: its reading large in the middle of the panel,
+ * Запущен / Пауза above it; a press starts or pauses it, the light key
+ * resets it (ui_task.c). */
+static void render_stopwatch(void)
+{
+	char buf[16];
+	uint32_t s = stopwatch_s();
+	int scale;
+	int y;
+
+	timer_format(s, buf, sizeof(buf));
+	scale = timer_reading_scale(buf);
+	/* The digits' 7 lit rows on the panel's middle. */
+	y = ((int)DISP_H - 7 * scale) / 2;
+	draw_centered(y - 2 * LINE_H, stopwatch_running() ? "Запущен" : s ? "Пауза" : "");
+	timer_reading_draw(y, s);
+	draw_centered((int)DISP_H - LINE_H,
+		      stopwatch_running() ? "Пауза / E - сброс" : "Старт / E - сброс");
+}
+
+/* The TIMER page: what is left, large, then its rows; entered, the encoder
+ * moves along the rows and a press runs one. */
+static void render_timer(void)
+{
+	static const char *const labels[UI_TMR_ITEMS] = { "Минуты", "", "Сброс" };
+	char reading[16];
+	int scale;
+	int y;
+
+	timer_format(timer_left_s(), reading, sizeof(reading));
+	scale = timer_reading_scale(reading);
+	/* The rows under the reading's place; the digits' 7 lit rows midway
+	 * between the separator and them. */
+	y = CONTENT_Y + LINE_H / 2 + 8 * scale + LINE_H;
+	timer_reading_draw(SEP_Y + 1 + (y - SEP_Y - 1 - 7 * scale) / 2, timer_left_s());
+	for (int i = 0; i < UI_TMR_ITEMS; i++) {
+		char buf[8] = "";
+		const char *v = buf;
+		const char *label = labels[i];
+
+		if (i == UI_TMR_TIMER) {
+			label = timer_running() ? "Пауза" : "Старт";
+		} else if (i == UI_TMR_MINUTES) {
+			snprintf(buf, sizeof(buf), "%u", timer_minutes());
+		}
+		mc_display_text(0, y, label, false);
+		mc_display_text(DISP_W - text_cols(v) * FONT_W, y, v, false);
+		if (state.tmr_level > 0 && i == state.tmr_sel) {
+			mc_display_invert_rect(0, y, (int)DISP_W, LINE_H);
+		}
+		y += LINE_H;
+	}
+	draw_centered((int)DISP_H - LINE_H,
+		      state.tmr_level == 0 ? "Нажми для выбора" : "Нажми / E - назад");
+}
 #endif
 
 static void render_status(void)
@@ -3549,6 +3754,10 @@ static const page_render_fn renderers[] = {
 #if UI_WATCH
 	[UI_PAGE_CLOCK]     = render_clock_settings,
 #endif
+#if UI_ALARMS
+	[UI_PAGE_STOPWATCH] = render_stopwatch,
+	[UI_PAGE_TIMER]     = render_timer,
+#endif
 };
 
 /* ========== Public API ========== */
@@ -3614,6 +3823,20 @@ void ui_pages_render(void)
 /* Milliseconds until the tiny-panel title flash expires (0 when not flashing).
  * The UI task uses this to schedule the one follow-up render that swaps the
  * flashed title for page content. */
+uint32_t ui_pages_refresh_ms(void)
+{
+#if UI_ALARMS
+	enum ui_page page = active_pages[current_page_idx];
+
+	if (!state.clock_face && alarm_ringing() < 0 &&
+	    ((page == UI_PAGE_STOPWATCH && stopwatch_running()) ||
+	     (page == UI_PAGE_TIMER && timer_running()))) {
+		return 1000U - k_uptime_get_32() % 1000U;
+	}
+#endif
+	return 0;
+}
+
 uint32_t ui_pages_flash_remaining_ms(void)
 {
 	if (!ui_tiny()) {

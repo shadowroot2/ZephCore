@@ -7,6 +7,7 @@
 #include "alarm.h"
 #include "buzzer.h"
 #include "display.h"
+#include "haptic.h"
 #include "ui_task.h"
 
 #include <zephyr/kernel.h>
@@ -67,14 +68,30 @@ static struct {
 static struct k_spinlock name_lock;	/* a name is copied whole */
 
 static uint32_t last_local;
+static bool chime_on;
 static atomic_t ring;		/* index + 1, 0 = silent */
 static uint8_t snoozed;		/* index + 1 of the snoozed one */
 static int64_t ring_until;
 
 static void ring_handler(struct k_work *work);
 static void snooze_handler(struct k_work *work);
+static void timer_handler(struct k_work *work);
+static void sw_minute_handler(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(ring_work, ring_handler);
+static K_WORK_DELAYABLE_DEFINE(sw_minute_work, sw_minute_handler);
 static K_WORK_DELAYABLE_DEFINE(snooze_work, snooze_handler);
+static K_WORK_DELAYABLE_DEFINE(timer_work, timer_handler);
+
+/* The stopwatch and the countdown timer, in uptime ms: a running one counts
+ * from its start, a paused one keeps what it had. */
+static struct k_spinlock timer_lock;
+static int64_t sw_start;
+static int64_t sw_kept;
+static bool sw_running;
+static uint8_t tm_minutes = TIMER_MINUTES_DEFAULT;
+static int64_t tm_end;
+static int64_t tm_left = TIMER_MINUTES_DEFAULT * 60000LL;
+static bool tm_running;
 
 void alarm_set(uint8_t idx, bool on, uint16_t minute, uint8_t days, uint8_t tune)
 {
@@ -113,6 +130,10 @@ void alarm_set_name(uint8_t idx, const char *name)
 
 void alarm_name(uint8_t idx, char *buf, size_t len)
 {
+	if (idx == ALARM_TIMER) {
+		snprintf(buf, len, "Таймер");
+		return;
+	}
 	idx = idx < ALARM_COUNT ? idx : 0;
 	K_SPINLOCK(&name_lock) {
 		if (alarms[idx].name[0] != '\0') {
@@ -123,6 +144,19 @@ void alarm_name(uint8_t idx, char *buf, size_t len)
 	}
 }
 
+/* The stopwatch's mark of each full minute, and the confirm of a start or
+ * a pause of either: one short beep. */
+#define SW_MINUTE_TUNE "pik:d=32,o=7,b=200:e"
+
+/* The timer's ring: three short beeps and a pause, over and over. */
+#define TIMER_TUNE "timer:d=16,o=7,b=160:c,p,c,p,c,2p"
+
+/* The tune of an alarm or the timer. */
+static const char *ring_tune(int idx)
+{
+	return idx < ALARM_COUNT ? tunes[alarms[idx].tune] : TIMER_TUNE;
+}
+
 static void ring_start(uint8_t idx)
 {
 	k_work_cancel_delayable(&snooze_work);
@@ -130,7 +164,7 @@ static void ring_start(uint8_t idx)
 	atomic_set(&ring, idx + 1);
 	ring_until = k_uptime_get() + ALARM_RING_S * 1000LL;
 	LOG_INF("alarm %u rings", idx + 1U);
-	buzzer_play_force(tunes[alarms[idx].tune]);
+	buzzer_play_force(ring_tune(idx));
 	k_work_reschedule(&ring_work, K_NO_WAIT);
 }
 
@@ -150,8 +184,9 @@ static void ring_handler(struct k_work *work)
 		return;
 	}
 	if (!buzzer_is_playing()) {
-		buzzer_play_force(tunes[alarms[idx].tune]);
+		buzzer_play_force(ring_tune(idx));
 	}
+	haptic_alert();
 	if (!mc_display_is_on()) {
 		mc_display_on();
 	}
@@ -186,6 +221,8 @@ int alarm_tick(uint32_t utc, int16_t tz_minutes)
 	}
 	if (fired >= 0) {
 		ring_start((uint8_t)fired);
+	} else if (chime_on && alarm_ringing() < 0 && chime_due(prev, local)) {
+		buzzer_play(MELODY_CHIME);
 	}
 	return fired;
 }
@@ -200,6 +237,10 @@ void alarm_snooze(void)
 	int idx = alarm_ringing();
 
 	if (idx < 0) {
+		return;
+	}
+	if (idx == ALARM_TIMER) {
+		alarm_stop();
 		return;
 	}
 	atomic_set(&ring, 0);
@@ -232,4 +273,142 @@ void alarm_preview(uint8_t tune)
 	}
 }
 
+void alarm_set_chime(bool on)
+{
+	chime_on = on;
+}
+
+bool alarm_chime(void)
+{
+	return chime_on;
+}
+
+/* Each full minute the stopwatch runs: a beep (not past the mute or night
+ * mode) and a flash of the backlight; on the system workqueue. */
+static void sw_minute_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	bool running;
+	int64_t ms = 0;
+
+	K_SPINLOCK(&timer_lock) {
+		running = sw_running;
+		if (running) {
+			ms = sw_kept + k_uptime_get() - sw_start;
+			k_work_reschedule(&sw_minute_work, K_MSEC(60000 - ms % 60000));
+		}
+	}
+	if (running && alarm_ringing() < 0) {
+		buzzer_play(SW_MINUTE_TUNE);
+		mc_display_backlight_blink(1, false);
+	}
+}
+
+void stopwatch_toggle(void)
+{
+	K_SPINLOCK(&timer_lock) {
+		int64_t now = k_uptime_get();
+
+		if (sw_running) {
+			sw_kept += now - sw_start;
+			k_work_cancel_delayable(&sw_minute_work);
+		} else {
+			sw_start = now;
+			k_work_reschedule(&sw_minute_work, K_MSEC(60000 - sw_kept % 60000));
+		}
+		sw_running = !sw_running;
+	}
+	buzzer_play(SW_MINUTE_TUNE);
+}
+
+void stopwatch_reset(void)
+{
+	K_SPINLOCK(&timer_lock) {
+		k_work_cancel_delayable(&sw_minute_work);
+		sw_running = false;
+		sw_kept = 0;
+	}
+}
+
+uint32_t stopwatch_s(void)
+{
+	int64_t ms;
+
+	K_SPINLOCK(&timer_lock) {
+		ms = sw_kept + (sw_running ? k_uptime_get() - sw_start : 0);
+	}
+	return (uint32_t)(ms / 1000);
+}
+
+bool stopwatch_running(void)
+{
+	return sw_running;
+}
+
+/* Runs out on the system workqueue: rings as ALARM_TIMER and stands ready
+ * at its length again. */
+static void timer_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	K_SPINLOCK(&timer_lock) {
+		tm_running = false;
+		tm_left = tm_minutes * 60000LL;
+	}
+	ring_start(ALARM_TIMER);
+}
+
+void timer_toggle(void)
+{
+	K_SPINLOCK(&timer_lock) {
+		int64_t now = k_uptime_get();
+
+		if (tm_running) {
+			tm_left = MAX(0, tm_end - now);
+			k_work_cancel_delayable(&timer_work);
+		} else {
+			tm_end = now + tm_left;
+			k_work_reschedule(&timer_work, K_MSEC(tm_left));
+		}
+		tm_running = !tm_running;
+	}
+	buzzer_play(SW_MINUTE_TUNE);
+}
+
+void timer_reset(void)
+{
+	K_SPINLOCK(&timer_lock) {
+		k_work_cancel_delayable(&timer_work);
+		tm_running = false;
+		tm_left = tm_minutes * 60000LL;
+	}
+}
+
+void timer_step_minutes(void)
+{
+	K_SPINLOCK(&timer_lock) {
+		tm_minutes = timer_minutes_next(tm_minutes);
+	}
+	timer_reset();
+}
+
+uint8_t timer_minutes(void)
+{
+	return tm_minutes;
+}
+
+uint32_t timer_left_s(void)
+{
+	int64_t ms;
+
+	K_SPINLOCK(&timer_lock) {
+		ms = tm_running ? MAX(0, tm_end - k_uptime_get()) : tm_left;
+	}
+	/* Rounded up: 0:00 only as it runs out. */
+	return (uint32_t)((ms + 999) / 1000);
+}
+
+bool timer_running(void)
+{
+	return tm_running;
+}
 #endif /* UI_ALARMS */

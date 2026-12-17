@@ -520,6 +520,11 @@ static void clock_settings_enter(void)
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
 	} else if (s->clk_sec == UI_CLK_SEC_ALERTS) {
 		switch (s->clk_sel) {
+#if UI_ALARMS
+		case UI_CLK_ALERT_CHIME:
+			mesh_setting_step(MESH_SETTING_CHIME);
+			break;
+#endif
 #if ZEPHCORE_HAS_LEDS
 		case UI_CLK_ALERT_FLASH:
 			mesh_setting_step(MESH_SETTING_FLASH);
@@ -602,6 +607,33 @@ static void clock_settings_enter(void)
 	}
 	ui_request_render_now();
 }
+
+#if UI_ALARMS
+/* The TIMER page, ENTER: into its rows, then the highlighted row's action
+ * (the timer lives in alarm.c, off the mesh). */
+static void timer_page_enter(void)
+{
+	struct ui_state *s = get_state();
+
+	if (s->tmr_level == 0) {
+		s->tmr_level = 1;
+		s->tmr_sel = 0;
+	} else {
+		switch (s->tmr_sel) {
+		case UI_TMR_TIMER:
+			timer_toggle();
+			break;
+		case UI_TMR_MINUTES:
+			timer_step_minutes();
+			break;
+		default:
+			timer_reset();
+			break;
+		}
+	}
+	ui_request_render_now();
+}
+#endif
 
 /* The light key one level up, back onto the section it came from. */
 static void clock_settings_back(void)
@@ -872,6 +904,8 @@ static void render_work_handler(struct k_work *work)
 
 		if (flash_ms > 0) {
 			k_work_reschedule(&render_work, K_MSEC(flash_ms + 20));
+		} else if (ui_pages_refresh_ms() > 0) {
+			k_work_reschedule(&render_work, K_MSEC(ui_pages_refresh_ms()));
 		}
 	}
 }
@@ -905,7 +939,19 @@ static void clock_face_work_handler(struct k_work *work)
 		return;
 	}
 #endif
-	if (s->nav_active) {
+	/* Not over a navigation, nor over the pages that are watched: NAV,
+	 * the stopwatch and the timer. */
+	enum ui_page page = ui_pages_current();
+
+	ARG_UNUSED(page);	/* a board with neither */
+	if (s->nav_active ||
+#if ZEPHCORE_HAS_GPS && !defined(ZEPHCORE_UI_SERVER)
+	    page == UI_PAGE_GPS_HOME ||
+#endif
+#if UI_ALARMS
+	    page == UI_PAGE_STOPWATCH || page == UI_PAGE_TIMER ||
+#endif
+	    false) {
 		clock_face_arm();
 		return;
 	}
@@ -945,6 +991,22 @@ void ui_set_date_iso(bool on)
 	get_state()->date_iso = on;
 	if (ui_initialized) {
 		schedule_render();
+	}
+}
+
+void ui_set_face_position(bool valid, double lat, double lon)
+{
+	struct ui_state *s = get_state();
+	int32_t lat_e6 = valid ? (int32_t)(lat * 1e6) : 0;
+	int32_t lon_e6 = valid ? (int32_t)(lon * 1e6) : 0;
+
+	if (s->pos_valid != valid || s->pos_lat_e6 != lat_e6 || s->pos_lon_e6 != lon_e6) {
+		s->pos_valid = valid;
+		s->pos_lat_e6 = lat_e6;
+		s->pos_lon_e6 = lon_e6;
+		if (ui_initialized && s->clock_face) {
+			schedule_render();
+		}
 	}
 }
 
@@ -1329,6 +1391,15 @@ static void action_page_enter(void)
 #if UI_WATCH
 	case UI_PAGE_CLOCK:
 		clock_settings_enter();
+		break;
+#endif
+#if UI_ALARMS
+	case UI_PAGE_STOPWATCH:
+		stopwatch_toggle();
+		ui_request_render_now();
+		break;
+	case UI_PAGE_TIMER:
+		timer_page_enter();
 		break;
 #endif
 
@@ -1759,6 +1830,15 @@ static void ui_wheel(int dir)
 		return;
 	}
 #endif
+#if UI_ALARMS
+	if (ui_pages_current() == UI_PAGE_TIMER && get_state()->tmr_level > 0) {
+		struct ui_state *s = get_state();
+
+		s->tmr_sel = (uint8_t)((s->tmr_sel + UI_TMR_ITEMS - dir) % UI_TMR_ITEMS);
+		ui_request_render_now();
+		return;
+	}
+#endif
 #if UI_HAS_WHEEL && !defined(ZEPHCORE_UI_SERVER)
 	if (ui_pages_current() == UI_PAGE_GPS_HOME && get_state()->nav_focus) {
 		mesh_wp_step(dir);
@@ -1969,6 +2049,27 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 			mc_display_reset_auto_off();
 			clock_face_arm();
 			clock_settings_back();
+			return;
+		}
+#endif
+#if UI_ALARMS
+		/* On the STOPWATCH page it resets the stopwatch. */
+		if (evt->value && mc_display_is_on() &&
+		    ui_pages_current() == UI_PAGE_STOPWATCH && !get_state()->clock_face) {
+			mc_display_reset_auto_off();
+			clock_face_arm();
+			stopwatch_reset();
+			ui_request_render_now();
+			return;
+		}
+		/* On the entered TIMER page it is the way back to the page. */
+		if (evt->value && mc_display_is_on() &&
+		    ui_pages_current() == UI_PAGE_TIMER && get_state()->tmr_level > 0 &&
+		    !get_state()->clock_face) {
+			mc_display_reset_auto_off();
+			clock_face_arm();
+			get_state()->tmr_level = 0;
+			ui_request_render_now();
 			return;
 		}
 #endif

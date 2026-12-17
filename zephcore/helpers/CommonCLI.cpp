@@ -1503,6 +1503,8 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		strcpy(reply, _prefs->bl_wrist ? "> on" : "> off");
 #endif
 #if UI_ALARMS
+	} else if (strcmp(config, "chime") == 0) {
+		strcpy(reply, _prefs->chime ? "> on" : "> off");
 	} else if (memcmp(config, "alarm.", 6) == 0) {
 		/* alarm.<n>, alarm.<n>.days, alarm.<n>.tune, alarm.<n>.name */
 		const char *rest;
@@ -2262,6 +2264,18 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			snprintf(reply, CLI_REPLY_SIZE, "OK - clock.format=%s", val);
 		}
 #if UI_ALARMS
+	} else if (memcmp(config, "chime ", 6) == 0) {
+		int on = cliOnOff(&config[6], cliDefaults()->chime);
+
+		if (on < 0) {
+			strcpy(reply, "Error: chime on|off");
+		} else {
+			_prefs->chime = (uint8_t)on;
+			savePrefs();
+			alarm_set_chime(on != 0);
+			ui_request_render();
+			snprintf(reply, CLI_REPLY_SIZE, "OK - chime=%s", on ? "on" : "off");
+		}
 	} else if (memcmp(config, "alarm.", 6) == 0) {
 		/* alarm.<n> H:MM, alarm.<n>.days <repeat>, alarm.<n>.tune <1-6>,
 		 * alarm.<n>.name [text] (none: back to "Будильник N") */

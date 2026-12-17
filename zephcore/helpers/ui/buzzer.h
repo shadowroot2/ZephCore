@@ -23,6 +23,8 @@ extern "C" {
 /* Rising arpeggio: DFU entry must not sound like the falling shutdown. */
 #define MELODY_DFU_ENTER   "dfu:d=4,o=5,b=140:8c5,8e5,8g5"
 /* BLE OTA: the DFU rise an octave higher and quicker. */
+/* The hourly chime: two short high notes. */
+#define MELODY_CHIME       "chime:d=16,o=6,b=180:e7,p,e7"
 #define MELODY_OTA_ENTER   "ota:d=16,o=6,b=180:c6,e6,8g6"
 /* Tone contour mimicking the word "Navigation": Nav-i-ga-tion.
  * The tail repeats the buzz/leds-style rising and falling ending. */

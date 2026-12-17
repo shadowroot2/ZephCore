@@ -67,3 +67,34 @@ TEST(alarm_days_text, "UNIT-UI-021", "Repeat steps the presets and reads/writes 
     CHECK(alarm_days_parse("monday") == -1);
     CHECK(alarm_days_parse("") == -1);
 }
+
+TEST(chime_due_hour, "UNIT-UI-022", "The chime sounds once as a tick passes the top of an hour; a clock jump is silent") {
+    uint32_t eight = MONDAY + 8 * 3600U;
+
+    CHECK(chime_due(eight - 5, eight));
+    CHECK(chime_due(eight - 3, eight + 2));
+    CHECK(!chime_due(eight, eight + 5));                            /* already chimed */
+    CHECK(!chime_due(eight - 10, eight - 5));
+    CHECK(chime_due(MONDAY - 5, MONDAY));                           /* midnight */
+    CHECK(!chime_due(eight - ALARM_CATCH_UP_S - 1, eight));
+    CHECK(chime_due(eight - ALARM_CATCH_UP_S, eight));
+    CHECK(!chime_due(eight + 60, eight));                           /* clock moved back */
+}
+
+TEST(timer_lengths, "UNIT-UI-023", "Timer lengths step round the list; readings are M:SS, then H:MM:SS") {
+    CHECK(timer_minutes_next(1) == 2);
+    CHECK(timer_minutes_next(5) == 10);
+    CHECK(TIMER_MINUTES_DEFAULT == 1);
+    CHECK(timer_minutes_next(120) == 1);
+    CHECK(timer_minutes_next(7) == 1);
+
+    char buf[12];
+    timer_format(0, buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "0:00") == 0);
+    timer_format(5 * 60 + 7, buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "5:07") == 0);
+    timer_format(3599, buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "59:59") == 0);
+    timer_format(3600 + 2 * 60 + 3, buf, sizeof(buf));
+    CHECK(std::strcmp(buf, "1:02:03") == 0);
+}

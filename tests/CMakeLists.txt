@@ -59,6 +59,7 @@ add_executable(zephcore_unit
   unit/wrist_raise_tests.cpp
   unit/tap_detect_tests.cpp
   unit/alarm_rules_tests.cpp
+  unit/sun_times_tests.cpp
   support/hash_capture.cpp
   support/identity_utils_boundary.cpp
   ${PRODUCTION}/src/Dispatcher.cpp

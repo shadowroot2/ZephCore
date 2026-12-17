@@ -123,6 +123,7 @@ enum mesh_setting {
 	MESH_SETTING_INPUT,		/* input.rotate on <-> off */
 	MESH_SETTING_WRIST,		/* bl.wrist on <-> off */
 	MESH_SETTING_TAP,		/* bl.tap on <-> off */
+	MESH_SETTING_CHIME,		/* chime on <-> off */
 };
 void mesh_setting_step(enum mesh_setting setting);
 /* A watch's alarm row (UI_ALARMS): its next value, as mesh_setting_step. */

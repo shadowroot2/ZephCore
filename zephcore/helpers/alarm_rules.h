@@ -3,8 +3,9 @@
  * Copyright (c) 2026 ZephCore
  * SPDX-License-Identifier: MIT
  *
- * When an alarm rings and how its repeat reads, on local time (UTC plus the
- * display offset). No hardware: host tests pin it.
+ * When an alarm or the hourly chime rings and how an alarm's repeat reads,
+ * on local time (UTC plus the display offset); the countdown timer's lengths
+ * and the stopwatch's reading. No hardware: host tests pin it.
  */
 
 #ifndef ZEPHCORE_ALARM_RULES_H
@@ -12,6 +13,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #ifdef __cplusplus
@@ -132,6 +134,44 @@ static inline int alarm_days_parse(const char *s)
 		s += s[2] == ',' ? 3 : 2;
 	}
 	return days == 0 ? -1 : days;
+}
+
+/* The hourly chime: a tick that passes the top of an hour, (prev, now],
+ * both local epochs; a clock jump chimes nothing. */
+static inline bool chime_due(uint32_t prev, uint32_t now)
+{
+	return now > prev && now - prev <= ALARM_CATCH_UP_S && now / 3600U != prev / 3600U;
+}
+
+/* The countdown timer's lengths in minutes, stepped round by the TIMER
+ * page; a length off the list goes to the first. */
+static const uint8_t TIMER_MINUTES[] = { 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120 };
+#define TIMER_MINUTES_DEFAULT 1
+
+static inline uint8_t timer_minutes_next(uint8_t minutes)
+{
+	size_t n = sizeof(TIMER_MINUTES) / sizeof(TIMER_MINUTES[0]);
+
+	for (size_t i = 0; i + 1 < n; i++) {
+		if (TIMER_MINUTES[i] == minutes) {
+			return TIMER_MINUTES[i + 1];
+		}
+	}
+	return TIMER_MINUTES[0];
+}
+
+/* A stopwatch or timer reading: M:SS under an hour, else H:MM:SS. */
+static inline void timer_format(uint32_t seconds, char *buf, size_t len)
+{
+	if (len == 0) {
+		return;
+	}
+	if (seconds >= 3600U) {
+		snprintf(buf, len, "%u:%02u:%02u", (unsigned)(seconds / 3600U),
+			 (unsigned)(seconds / 60U % 60U), (unsigned)(seconds % 60U));
+	} else {
+		snprintf(buf, len, "%u:%02u", (unsigned)(seconds / 60U), (unsigned)(seconds % 60U));
+	}
 }
 
 #ifdef __cplusplus
