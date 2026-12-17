@@ -2345,7 +2345,7 @@ static void render_clock_settings(void)
 #endif
 	};
 	static const char *const face_items[UI_CLK_FACE_ITEMS] = {
-		"Отображать через", "Часовой пояс", "Формат времени", "Формат даты"
+		"Отображать через", "Часовой пояс", "Формат времени", "Вид даты"
 	};
 	static const char *const bl_items[UI_CLK_BL_ITEMS] = {
 		"Таймаут",
