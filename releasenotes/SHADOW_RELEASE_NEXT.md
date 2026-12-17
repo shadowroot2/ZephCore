@@ -49,6 +49,11 @@ a hold runs GO!/STOP and a 5 s hold saves the point.
 The СЕКУНДОМЕР page on the T-Echo too: a hold enters it, then a tap starts or pauses, a hold resets and a double
 tap leaves. No page takes the double tap any more before it is entered.
 
+## Larger text on the action pages
+
+On mono screens the centred rows of the BLE, ADVERT, OFFGRID, DFU, BLE OTA and Выключение pages are drawn larger:
+the 6x8 font magnified as far as the row fits the width (up to 3x), where that beats the page font.
+
 ## OFFGRID page: beep and place
 
 Switching OFFGRID on or off from its page now beeps on a board with a buzzer, as the LEDS and sound toggles

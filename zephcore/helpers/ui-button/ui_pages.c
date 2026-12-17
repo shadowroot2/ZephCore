@@ -500,6 +500,43 @@ static void draw_centered(int y, const char *text)
 	mc_display_text(x, y, text, false);
 }
 
+/* A mono page's centred rows above the hint, each in the 6x8 font magnified
+ * as far as it fits the width (at most 3x) where that is larger than the
+ * page font, else in the page font; the block centred between the content
+ * top and the hint. The plain rows where the block does not fit. */
+static void draw_centered_large(const char *const *rows, int n)
+{
+	int scale[4];
+	int h = 0;
+
+	n = MIN(n, (int)ARRAY_SIZE(scale));
+	for (int i = 0; i < n; i++) {
+		int s = MIN(3, (int)DISP_W / (MAX(1, text_cols(rows[i])) * 6));
+
+		scale[i] = 6 * s > FONT_W ? s : 0;
+		h += (scale[i] ? 8 * scale[i] + 2 : LINE_H) + (i ? 4 : 0);
+	}
+	if (CONTENT_Y + h > HINT_Y) {
+		for (int i = 0; i < n; i++) {
+			draw_centered(centered_row_above_hint(i, n), rows[i]);
+		}
+		return;
+	}
+	int y = CONTENT_Y + (HINT_Y - CONTENT_Y - h) / 2;
+
+	for (int i = 0; i < n; i++) {
+		if (scale[i]) {
+			int w = text_cols(rows[i]) * 6 * scale[i] - scale[i];
+
+			mc_display_text_scaled(((int)DISP_W - w) / 2, y + 1, rows[i], scale[i]);
+			y += 8 * scale[i] + 2 + 4;
+		} else {
+			draw_centered(y, rows[i]);
+			y += LINE_H + 4;
+		}
+	}
+}
+
 static void draw_centered_color(int y, const char *text, uint16_t color)
 {
 	int len = text_cols(text);
@@ -1390,9 +1427,10 @@ static void render_traffic(void)
 #ifndef ZEPHCORE_UI_SERVER
 static void render_bluetooth_mono(void)
 {
-	draw_centered(centered_row_above_hint(0, 1),
-		      !state.ble_enabled ? "BLE: ВЫКЛ" :
-		      ble_link_up() ? "BLE: подключен" : "BLE: ожидание");
+	const char *row = !state.ble_enabled ? "BLE: ВЫКЛ" :
+			  ble_link_up() ? "BLE: подключен" : "BLE: ожидание";
+
+	draw_centered_large(&row, 1);
 	draw_centered(HINT_Y, state.ble_enabled ? "Выключить Bluetooth" : "Включить Bluetooth");
 }
 
@@ -1519,8 +1557,9 @@ static void render_advert_mono(void)
 	bool just_sent = (state.advert_sent_time > 0 &&
 			  (now - state.advert_sent_time) < 2000);
 
-	draw_centered(centered_row_above_hint(0, 2), "Advert соседям");
-	draw_centered(centered_row_above_hint(1, 2), "(2 нажатия: Flood)");
+	static const char *const rows[] = { "Advert соседям", "(2 нажатия: Flood)" };
+
+	draw_centered_large(rows, 2);
 
 	if (just_sent) {
 		draw_centered(HINT_Y, state.advert_was_flood ?
@@ -2926,11 +2965,11 @@ static void render_offgrid_mono(void)
 {
 	char buf[32];
 
-	draw_centered(centered_row_above_hint(0, 2), "Режим OFFGRID");
-
 	snprintf(buf, sizeof(buf), "Статус: %s",
 		 state.offgrid_enabled ? "ВКЛ" : "ВЫКЛ");
-	draw_centered(centered_row_above_hint(1, 2), buf);
+	const char *const rows[] = { "Режим OFFGRID", buf };
+
+	draw_centered_large(rows, 2);
 
 	if (state.offgrid_confirm_time != 0) {
 		draw_centered(HINT_Y, "Нажми подтвердить");
@@ -3013,12 +3052,13 @@ static const char *dfu_usb_text(int font_w)
 /* Without USB: the line above under the title, no hint, presses ignored. */
 static void render_dfu_mono(void)
 {
+	const char *const rows[] = { UI_DFU_ACTION_LABEL, dfu_usb_text(FONT_W) };
+
 	if (ui_pages_dfu_needs_usb()) {
-		draw_centered(centered_row_above_hint(0, 2), UI_DFU_ACTION_LABEL);
-		draw_centered(centered_row_above_hint(1, 2), dfu_usb_text(FONT_W));
+		draw_centered_large(rows, 2);
 		return;
 	}
-	draw_centered(centered_row_above_hint(0, 1), UI_DFU_ACTION_LABEL);
+	draw_centered_large(rows, 1);
 	if (mesh_ble_ota_remaining_s() > 0) {
 		draw_centered(HINT_Y, "BLE OTA открыто");
 	} else if (state.dfu_confirm_time != 0) {
@@ -3073,7 +3113,9 @@ static void render_ota(void)
 		return;
 	}
 #endif
-	draw_centered(centered_row_above_hint(0, 1), "BLE OTA");
+	static const char *const row = "BLE OTA";
+
+	draw_centered_large(&row, 1);
 	draw_centered(HINT_Y, hint);
 }
 #endif
@@ -3101,7 +3143,9 @@ static void render_dfu(void)
 
 static void render_shutdown_mono(void)
 {
-	draw_centered(centered_row_above_hint(0, 1), "Выключение");
+	static const char *const row = "Выключение";
+
+	draw_centered_large(&row, 1);
 	draw_centered(HINT_Y, state.shutdown_confirm_time != 0 ?
 		      "Нажми подтвердить" : "Нажми запуск");
 }

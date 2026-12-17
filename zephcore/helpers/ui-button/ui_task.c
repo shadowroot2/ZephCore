@@ -1436,12 +1436,12 @@ static void action_page_enter(void)
 		feed_enter();
 		break;
 #endif
-		if (ENTER_FROM_HOLD) {
-			/* One action button: the hold enters the list, then
-			 * takes the highlighted conversation or picker row. */
-			feed_enter();
-			break;
-		}
+#if ENTER_FROM_HOLD
+		/* One action button: the hold enters the list, then takes the
+		 * highlighted conversation or picker row. */
+		feed_enter();
+		break;
+#endif
 		/* A short ENTER walks: one press steps the list, the chat
 		 * or the picker forward after a beat; a second press walks
 		 * the picker rows back up — "Отмена" is the way out of
@@ -2036,7 +2036,9 @@ static bool one_button_double_tap(void)
 	if (get_state()->qr_open) {
 		qr_picker_step(-1);
 	} else {
+#if UI_FEED_FOCUS
 		feed_back();
+#endif
 	}
 	return true;
 }
