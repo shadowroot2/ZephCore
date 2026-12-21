@@ -14,6 +14,43 @@ keeps two hours of points.
 
 
 
+## Step counter: ThinkNode M8, M3, T1000-E
+
+A companion with an accelerometer counts steps: ThinkNode M8, M3 and T1000-E, from the CLI (`steps [on|off]`)
+and with the midnight report on all three; the M8 also on its screens. A new ШАГИ page, before СЕКУНДОМЕР, shows the day's steps
+large in the middle (`99 000`, the word `шагов` under it) and turns the counter on or off with a press; the CLI has `steps [on|off]` (off by default;
+bare `steps` gives the state and the day's count, `> on, today 4312`). While it counts, the face shows footprints
+and the steps since local midnight above the time at the left, on the AM/PM and bell row. The threshold floats
+with the signal, as in Analog Devices' pedometer, behind a 2.5 Hz filter, so a weak walk and a pocket count
+while shaking does not; a walk counts once eight regular steps came in a row, so hand movements stay out; the count lives in RAM and starts
+again at midnight and after a reboot. At midnight the day's count (`👣 Шаги за 20.12.2026: 8342`) comes to
+the v-contact at once and goes to the tracking group, whether tracking runs or not, at a random point within
+5 minutes, as a repeater's battery statistics do, so watches do not transmit together. While it is on the accelerometer runs all the time, which costs some
+battery. With the step counter, fall detection and the gesture lights off, the accelerometer sleeps, now also
+right after a reboot. Built for M8, M1, M3, M5 and T1000-E; not yet checked on the wrist or in a pocket.
+
+## Sunrise and sunset notices
+
+Every companion posts `🌅 Рассвет 08:58, закат в 15:57` at sunrise and `🌇 Закат 15:57` at sunset to the
+v-contact, from the node's position and `tz.offset`, once the clock is set. On by default; `sunset [on|off]` in the
+CLI (also remotely), and НАСТРОЙКИ → Оповещения → Рассвет/закат on a screen with a buzzer. Bare `sunset` shows today's
+times. A boot or a clock change never reports a sunrise or sunset already past; polar day and night report
+nothing. Not yet checked on hardware.
+
+## A sound for every on/off toggle in the settings
+
+On a screen with a buzzer, every on/off toggle in НАСТРОЙКИ confirms with a sound, Падение, Поворот and Энкодер
+now too, and so do the BLUETOOTH, WIFI (to the end, before its restart) and bridge pages. The settings (Каждый
+час too), the alarms, the STEPS, BLUETOOTH, WIFI and bridge pages and the backlight play only the ending: a high note for on, a
+low one for off. The counted beeps (two for tracking, three for sound, four for LEDs, five for GPS, six for Geo,
+seven for OFFGRID) stay with the button actions they tell apart.
+
+## No restart notice at boot
+
+The companion no longer posts `Перезагрузка: <cause>` to the v-contact after every start. The cause stays in
+the boot log and in `get pwrmgt.bootreason`; `Прошлое выключение: низкий заряд` after a low-battery shutdown
+still comes.
+
 ## A bell on the watch face while an alarm is on
 
 A watch with a buzzer, and so with alarms (ThinkNode M8 among them), shows a filled bell on the clock face while at least

@@ -20,6 +20,8 @@
 #include "display.h"
 #include "alarm.h"
 #include "stopwatch.h"
+#include "steps.h"
+#include <helpers/steps_text.h>
 #include <helpers/backlight_steps.h>
 #include <helpers/buzzer_gate.h>
 #include <helpers/led_gate.h>
@@ -232,6 +234,9 @@ static const enum ui_page active_pages[] = {
 	UI_PAGE_GPS,
 #else
 	UI_PAGE_SOS,
+#endif
+#if UI_STEPS
+	UI_PAGE_STEPS,
 #endif
 #if UI_WATCH
 	UI_PAGE_STOPWATCH,
@@ -793,6 +798,9 @@ static const char *tiny_page_title(enum ui_page p)
 #endif
 #if UI_ALARMS
 	case UI_PAGE_TIMER:     return "ТАЙМЕР";
+#endif
+#if UI_STEPS
+	case UI_PAGE_STEPS:     return "ШАГИ";
 #endif
 	default:                return "";
 	}
@@ -2416,6 +2424,10 @@ static const char *clock_alert_value(int item, char *buf, size_t len)
 		snprintf(buf, len, "%u", fall_detector_get_sensitivity());
 		return buf;
 #endif
+#ifndef ZEPHCORE_UI_SERVER
+	case UI_CLK_ALERT_SUN:
+		return mesh_sun_notice_enabled() ? "ВКЛ" : "ВЫКЛ";
+#endif
 	default:
 		ARG_UNUSED(buf);
 		ARG_UNUSED(len);
@@ -2488,6 +2500,9 @@ static void render_clock_settings(void)
 #endif
 #if UI_HAS_FALL
 		"Падение", "Чувствит.",
+#endif
+#ifndef ZEPHCORE_UI_SERVER
+		"Рассвет/закат",
 #endif
 	};
 #if UI_CLK_HAS_SCREEN
@@ -3252,6 +3267,18 @@ static const uint8_t sunset_bits[] = {	/* an arrow down to the horizon */
 static const struct face_icon sunrise_icon = { sunrise_bits, 7, 7 };
 static const struct face_icon sunset_icon = { sunset_bits, 7, 7 };
 #endif
+#if UI_STEPS
+/* Footprints: the day's steps. */
+static const uint8_t steps_bits[] = {
+	0x70, 0x00, 0xF8, 0x00, 0xF8, 0x00, 0xF8, 0x00, 0x71, 0xC0, 0x03, 0xE0,
+	0x73, 0xE0, 0x73, 0xE0, 0x01, 0xC0, 0x00, 0x00, 0x01, 0xC0, 0x01, 0xC0,
+};
+static const uint8_t steps_small_bits[] = {
+	0xC0, 0xC0, 0xD8, 0x18, 0xD8, 0x00, 0x18,
+};
+static const struct face_icon steps_icon = { steps_bits, 11, 12 };
+static const struct face_icon steps_small_icon = { steps_small_bits, 5, 7 };
+#endif
 #if UI_ALARMS
 /* Bells, filled: an alarm is on. A little taller than the capitals of the
  * 10x16 and the 6x8 font beside them (AM/PM). */
@@ -3437,8 +3464,9 @@ static bool face_sun_draw(int y)
  * above, at its right, when state.clock_12h; the date YYYY-MM-DD when
  * state.date_iso), above it an envelope with the count of
  * messages waiting for the app while there are any, under it the uptime, and
- * the date one row above the bottom, the 6x8 font at FACE_DATE_SCALE. The
- * 6x8 cell has a blank last column and row. */
+ * the date one row above the bottom, the 6x8 font at FACE_DATE_SCALE; the
+ * day's steps at the left of the AM/PM row while counted. The 6x8 cell has
+ * a blank last column and row. */
 static void render_clock(void)
 {
 	char hhmm[6] = "--:--";
@@ -3522,6 +3550,18 @@ static void render_clock(void)
 
 		face_icon_draw(ampm ? right - 2 * FONT_W - 2 - bell->w : right - bell->w,
 			       rows.msg_y, bell);
+	}
+#endif
+#if UI_STEPS
+	/* The day's steps at the left of the AM/PM row while counted, as far in
+	 * from the left edge as AM/PM is from the right one. */
+	if (steps_enabled()) {
+		const struct face_icon *feet = FONT_H >= 16 ? &steps_icon : &steps_small_icon;
+		int left = (int)DISP_W - face_time_right(&rows, hhmm);
+
+		snprintf(buf, sizeof(buf), "%u", (unsigned)steps_today());
+		face_icon_draw(left, rows.msg_y, feet);
+		mc_display_text(left + feet->w + 2, rows.msg_y, buf, false);
 	}
 #endif
 #ifndef ZEPHCORE_UI_SERVER
@@ -3656,6 +3696,35 @@ static void render_stopwatch(void)
 	draw_centered((int)DISP_H - LINE_H,
 		      stopwatch_running() ? "Пауза/держи - сброс" : "Старт/держи - сброс");
 #endif
+}
+#endif
+
+#if UI_STEPS
+/* The STEPS page: the day's steps large in the middle of the panel, "99 000"
+ * as wide as the panel takes, the noun under them, the counter's state above;
+ * a press turns it on or off (ui_task.c). */
+#define STEPS_WORD_SCALE 3
+static void render_steps(void)
+{
+	char buf[14];
+	uint32_t n = steps_today();
+	const char *word = steps_text_word(n);
+	bool on = steps_enabled();
+	int scale, w, y, h;
+
+	steps_text_count(n, buf, sizeof(buf));
+	scale = timer_reading_scale(buf);
+	/* The digits and the noun, 7 lit rows each, a third of the digits'
+	 * height apart, on the panel's middle. */
+	h = 7 * scale + 7 * scale / 3 + 7 * STEPS_WORD_SCALE;
+	y = ((int)DISP_H - h) / 2;
+	draw_centered(MAX(CONTENT_Y, y - LINE_H - 4), on ? "Шагомер: ВКЛ" : "Шагомер: ВЫКЛ");
+	w = (int)strlen(buf) * 6 * scale - scale;
+	mc_display_text_scaled(MAX(0, ((int)DISP_W - w) / 2), y, buf, scale);
+	y += 7 * scale + 7 * scale / 3;
+	w = text_cols(word) * 6 * STEPS_WORD_SCALE - STEPS_WORD_SCALE;
+	mc_display_text_scaled(MAX(0, ((int)DISP_W - w) / 2), y, word, STEPS_WORD_SCALE);
+	draw_centered((int)DISP_H - LINE_H, on ? "Выключить шагомер" : "Включить шагомер");
 }
 #endif
 
@@ -3873,6 +3942,9 @@ static const page_render_fn renderers[] = {
 #endif
 #if UI_WATCH
 	[UI_PAGE_STOPWATCH] = render_stopwatch,
+#if UI_STEPS
+	[UI_PAGE_STEPS]     = render_steps,
+#endif
 #endif
 #if UI_ALARMS
 	[UI_PAGE_TIMER]     = render_timer,
@@ -3948,6 +4020,10 @@ uint32_t ui_pages_refresh_ms(void)
 	enum ui_page page = active_pages[current_page_idx];
 
 	bool ticking = page == UI_PAGE_STOPWATCH && stopwatch_running();
+
+#if UI_STEPS
+	ticking = ticking || (page == UI_PAGE_STEPS && steps_enabled());
+#endif
 
 #if UI_ALARMS
 	ticking = (ticking || (page == UI_PAGE_TIMER && timer_running())) &&

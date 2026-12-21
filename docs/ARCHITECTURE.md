@@ -715,13 +715,14 @@ contact named `v<node_name>` that exists only toward the connected app.
 Incoming messages receive a redirect to the app's Command Line; commands do
 not run in this chat. The firmware uses it to emit unsolicited notices:
 CLI and button state changes (GPS, buzzer mode, LEDs), button-initiated
-power-off, a one-shot low-battery alert and a restart-reason message
-(every cause `zephcore_boot_reset_cause_str()` can label — offline-queue only,
-so routine power-on "noise" costs nothing over the air). Two causes are silent
-when they are the only ones raised: a debugger reset, and a low-power wake
-(button or GPIO wake from System OFF), which would otherwise announce itself
-after every power cycle. A VBUS wake from System OFF on nRF52840 reports `POR`
-and is not silent. All of them still appear in the boot log.
+power-off, a one-shot low-battery alert, `Прошлое выключение: низкий заряд` at the boot after a low-battery
+shutdown, on a companion with the step counter the day's steps, and sunrise and sunset (`sunset [on|off]`, prefs
+`sun_notice`, on by default). The sun notices need the clock set (not before `FIRMWARE_BUILD_EPOCH`) and a
+position (`node_lat`/`node_lon` not both 0); the main thread's 5 s housekeeping tick runs `sun_notice_tick()`
+(`helpers/sun_notice.h`, host-tested) over `sun_times()`, which reports an event only when one tick to the next
+(at most 10 min apart, forward) crosses it, so a boot, a clock sync or a jump never reports one already past.
+Polar day and night report nothing. A reboot announces nothing: its hardware cause is in the boot log and in
+`get pwrmgt.bootreason`.
 With an app connected, button-initiated power-off queues `Powering off: button`
 on the mesh thread and leaves eight seconds for the app to fetch it before
 System OFF. The RP2040 has no System OFF in Zephyr: `adapters/board/rp2040_poweroff.c` implements
@@ -807,8 +808,7 @@ repeater's `StatsFormatHelper` JSON, so `stats-core`/`stats-radio`/
 `stats-packets` return real data over USB and the v-contact.
 
 **Notices ride the offline queue** — emitted while nothing is connected, they
-are delivered on the first app connect/sync. RAM-backed: lost on reboot (the
-restart-reason message partially compensates) and bounded by
+are delivered on the first app connect/sync. RAM-backed: lost on reboot and bounded by
 `CONFIG_ZEPHCORE_OFFLINE_QUEUE_SIZE`.
 
 **Settings** (companion `v.*` CLI namespace, prefs offsets 152–154 plus
@@ -1246,13 +1246,16 @@ starts at `CONFIG_ZEPHCORE_LED_DEFAULT_BRIGHTNESS` (100; `sensecap_solar` 10).
 ### 7.5a Accelerometer (`adapters/sensors/AccelStream`, `FallDetector`)
 
 `AccelStream` owns the accelerometer (SC7A20 or the T1000-E's QMA6100P): its power rail, initialisation and
-read-error recovery. Users (`ACCEL_USER_FALL`, `_WRIST`) call `accel_stream_start(user, fn)`; the first
+read-error recovery. Users (`ACCEL_USER_FALL`, `_WRIST`, `_STEPS`) call `accel_stream_start(user, fn)`; the first
 one powers the chip, the last `accel_stream_stop()` powers it down. Samples, in mg and stamped with the uptime they
 were taken at, reach every user in order on the stream's own workqueue (`accel_wq`: an e-paper refresh holds the system
 workqueue longer than the FIFO lasts); a `NULL` sample means the chip was re-initialised
 after five failed reads. The SC7A20 runs at 50 Hz into its 32-deep FIFO in stream mode, emptied every 240 ms (the
 board's INT lines are not wired: the M8 probe found neither on a free nRF pin); the QMA6100P is read one sample per
-20 ms. `FallDetector` is one such user and keeps only its state machine.
+20 ms. `FallDetector` is one such user and keeps only its state machine. The SC7A20 has no power switch of its
+own on the M8 (it shares the I2C_EN rail with the RTC), so stopping powers it down by `CTRL_REG1 = 0`; at boot,
+after the users have started, `accel_stream_park()` does the same for a chip no user started that answers its
+ID, since a warm reboot can leave the rail up and the chip sampling.
 
 On a watch (`UI_WRIST_WAKE`, `UI_TAP_WAKE` in `ui_task.h`) `ui_set_motion_wake()` adds two more, started only
 while the clock face is up (`motion_wake_apply()` on the face's show and leave):
@@ -1267,6 +1270,28 @@ while the clock face is up (`motion_wake_apply()` on the face's show and leave):
 
 Both detectors are pure and pinned by host tests. Either one submits a work item on the system workqueue that
 lights the display as a key press does, only while the clock face is up and the display is off.
+
+A companion with an accelerometer counts steps (`UI_STEP_COUNTER` in `ui_task.h`: ThinkNode M8, M3, T1000-E;
+`helpers/ui/steps.c`, prefs `steps`, off by default; a watch also shows them, `UI_STEPS`): the third user, started
+by `steps_enable()` on the main thread and running whether the face is up or not, so the chip stays on at 50 Hz
+while it is enabled (on the T1000-E, without a FIFO, a read every 20 ms). The detector (`helpers/step_counter.h`, host-tested) takes the magnitude
+through two one-pole low-passes (about 2.5 Hz together) and follows its envelope, highs and lows each drawn back
+to the signal over about 1.3 s. The threshold floats in the envelope's middle, as in Analog Devices' pedometer
+((max + min) / 2): a step is a rise of an eighth of the envelope above the middle and a fall as far below it,
+while the envelope spans at least 100 mg (a walk from about 90 mg either way; noise and 5-10 Hz shaking up to 1 g
+count nothing). Unlike a fixed threshold it follows a weak walk and a pocket, where a step has a second, smaller
+peak. Steps
+0.25 s or less apart are one step, a gap over 2 s ends a walk; a walk counts once 8 steps came in a row, each
+interval within a third of the one before, then every step. The count is an atomic in RAM, lost on a reboot;
+`steps_tick()` on the main thread's housekeeping tick (5 s) zeroes it when the local day (`tz.offset`) changes and
+hands back the day that ended, if the counter was on and the clock moved one day on.
+`companion_steps_process()` then sends `👣 Шаги за DD.MM.YYYY: N` (the date in `date.format`) to the v-contact at
+once and to the tracking group, whether tracking runs or not, at a random point up to 5 min after midnight (as a
+repeater's `bat.stats`), retrying every 10 s while the queue refuses it; a report not yet sent gives way to the
+next day's.
+The face draws it at the left of the AM/PM row; the STEPS page (`UI_PAGE_STEPS`, before STOPWATCH) shows it large, `99 000` with the
+noun under it (`helpers/steps_text.h`, host-tested), and
+toggles the counter, redrawn every second while counting.
 
 ### 7.5b Alarm clocks (`helpers/ui/alarm.c`, `helpers/alarm_rules.h`)
 

@@ -656,3 +656,42 @@ TEST(pjson_chime, "UNIT-PJSON-030", "chime: off by default, kept in prefs.json, 
 	CHECK(companionPrefsFromJson(b, bad));
 	CHECK(b.chime == 0);
 }
+
+TEST(pjson_steps, "UNIT-PJSON-031", "steps: off by default, kept in prefs.json, a bad byte back to off") {
+	NodePrefs p = defaults();
+	CHECK(p.steps == 0);
+
+	p.steps = 1;
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, out));
+	CHECK(back.steps == 1);
+
+	MemStream bad("{zc:{steps:7}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.steps == 0);
+}
+
+TEST(pjson_sun, "UNIT-PJSON-032", "sunset: on by default and in an old prefs.json, kept off, a bad byte back to on") {
+	NodePrefs p = defaults();
+	CHECK(p.sun_notice == 1);
+
+	MemStream old("{zc:{steps:1}}");
+	NodePrefs o = defaults();
+	CHECK(companionPrefsFromJson(o, old));
+	CHECK(o.sun_notice == 1);
+
+	p.sun_notice = 0;
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, out));
+	CHECK(back.sun_notice == 0);
+
+	MemStream bad("{zc:{sunset:7}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.sun_notice == 1);
+}

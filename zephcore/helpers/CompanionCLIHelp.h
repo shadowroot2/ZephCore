@@ -17,6 +17,9 @@
 #define UI_WRIST_WAKE 0
 #define UI_TAP_WAKE 0
 #endif
+#ifndef UI_STEP_COUNTER
+#define UI_STEP_COUNTER 0
+#endif
 #ifndef UI_ALARMS
 #define UI_ALARMS 0
 #endif
@@ -195,10 +198,19 @@ static_assert(sizeof(COMPANION_REMOTE_WIFI_HELP) <= 158,
 	      "remote WiFi help must fit prefixed remote CLI");
 
 /* The clock settings (watch boards): the CLOCK page's values and the face. */
+#if UI_STEP_COUNTER
+#define COMPANION_STEPS_HELP "steps [on|off]\n"
+#else
+#define COMPANION_STEPS_HELP ""
+#endif
 #if UI_WATCH
 #define COMPANION_CLOCK_HELP \
-	"get/set clock.format [12|24]\nget/set date.format [dd.mm.yyyy|yyyy-mm-dd]\n" \
-	"get/set clock.timeout"
+	COMPANION_STEPS_HELP "get/set clock.format [12|24]\n" \
+	"get/set date.format [dd.mm.yyyy|yyyy-mm-dd]\nget/set clock.timeout"
+#elif UI_STEP_COUNTER
+#define COMPANION_CLOCK_HELP "steps [on|off]"
+#endif
+#ifdef COMPANION_CLOCK_HELP
 /* The ranges are in the USB help: with them the group fits neither frame. */
 static_assert(sizeof(COMPANION_CLOCK_HELP) <= 158,
 	      "clock help must fit the prefixed remote CLI reply");
@@ -208,10 +220,11 @@ static_assert(sizeof(COMPANION_CLOCK_HELP) <= 158,
  * CLOCK page's values and the face. */
 #if UI_WATCH
 #define COMPANION_APP_CLOCK_HELP \
-	"clock sync\ntime <epoch>\ntz\nget/set clock.format [12|24]\nget/set clock.timeout\n" \
-	"get/set date.format [dd.mm.yyyy|yyyy-mm-dd]\nget/set tz.offset"
+	"clock sync\n" COMPANION_STEPS_HELP "time <epoch>\ntz\nget/set clock.format [12|24]\n" \
+	"get/set clock.timeout\nget/set date.format [dd.mm.yyyy|yyyy-mm-dd]\nget/set tz.offset"
 #else
-#define COMPANION_APP_CLOCK_HELP "clock sync\ntime <epoch>\ntz\nget/set tz.offset"
+#define COMPANION_APP_CLOCK_HELP \
+	"clock sync\n" COMPANION_STEPS_HELP "time <epoch>\ntz\nget/set tz.offset"
 #endif
 static_assert(sizeof(COMPANION_APP_CLOCK_HELP) <= 158,
 	      "clock help must fit the prefixed remote CLI reply");
@@ -331,7 +344,7 @@ static inline const char *companion_app_cli_help(const char *line)
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		       "fall on|off\nget/set fall.sens (1-5)\n"
 #endif
-		       "get/set v.contact\noffgrid on|off";
+		       "sunset [on|off]\nget/set v.contact\noffgrid on|off";
 	}
 	if (strcmp(line, "help ui") == 0) {
 		return ""
@@ -409,7 +422,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 		       " | light"
 #endif
-#if UI_WATCH
+#ifdef COMPANION_CLOCK_HELP
 		       " | clock"
 #endif
 		       " | power | stat | sys";
@@ -472,15 +485,12 @@ static inline const char *companion_remote_cli_help(const char *line)
 		return "alerts join [<token>|y]\nautoshutdown.alert\nget alerts.group";
 	}
 	if (strcmp(line, "help extra") == 0) {
-		return ""
+		return "sunset [on|off]"
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-		       "findme"
-#endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER) && defined(ZEPHCORE_FALL_DETECTOR)
-		       "\n"
+		       "\nfindme"
 #endif
 #if defined(ZEPHCORE_FALL_DETECTOR)
-		       "fall on|off\nget/set fall.sens (1-5)"
+		       "\nfall on|off\nget/set fall.sens (1-5)"
 #endif
 		       ;
 	}
@@ -523,7 +533,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 		       "get/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout";
 	}
 #endif
-#if UI_WATCH
+#ifdef COMPANION_CLOCK_HELP
 	if (strcmp(line, "help clock") == 0) {
 		return COMPANION_CLOCK_HELP;
 	}
@@ -583,6 +593,16 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		return true;
 	}
 #endif
+#if UI_STEP_COUNTER
+	if (strcmp(cmd, "steps") == 0 || strcmp(cmd, "steps on") == 0 ||
+	    strcmp(cmd, "steps off") == 0) {
+		return true;
+	}
+#endif
+	if (strcmp(cmd, "sunset") == 0 || strcmp(cmd, "sunset on") == 0 ||
+	    strcmp(cmd, "sunset off") == 0) {
+		return true;
+	}
 	static const char *const exact[] = {
 		"get radio", "get freq", "get af", "get dutycycle", "get int.thresh", "get cad",
 		"get radio.rxgain", "get tx", "get rxdelay", "get agc.reset.interval",

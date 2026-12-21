@@ -76,6 +76,7 @@ enum ui_page {
 	UI_PAGE_CLOCK,          /* ZEPHCORE: watch settings, in place of BACKLIGHT */
 	UI_PAGE_STOPWATCH,      /* ZEPHCORE: a watch's stopwatch */
 	UI_PAGE_TIMER,          /* ZEPHCORE: a watch's countdown timer */
+	UI_PAGE_STEPS,          /* ZEPHCORE: a watch's step counter */
 	UI_PAGE_COUNT
 };
 
@@ -150,6 +151,9 @@ enum ui_clk_alert_item {
 #if UI_HAS_FALL
 	UI_CLK_ALERT_FALL,	/* fall on|off */
 	UI_CLK_ALERT_FALL_SENS,	/* fall.sens 1..5 */
+#endif
+#ifndef ZEPHCORE_UI_SERVER
+	UI_CLK_ALERT_SUN,	/* sunset on|off: sunrise and sunset notices */
 #endif
 	UI_CLK_ALERT_ITEMS
 };

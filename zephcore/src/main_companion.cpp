@@ -23,8 +23,6 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #include <adapters/clock/ZephyrRTCClock.h>
 #include <adapters/clock/ZephyrRTCDiscover.h>
 #include <zephyr/bluetooth/bluetooth.h>
-#include <zephyr/drivers/hwinfo.h>
-#include <helpers/boot_info.h>
 #include <helpers/LoopWakeStats.h>
 #include "mesh_events.h"
 #include <zephyr/sys/reboot.h>
@@ -33,6 +31,7 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #include <helpers/LocalCLIHelp.h>
 #if defined(ZEPHCORE_FALL_DETECTOR)
 #include <FallDetector.h>
+#include <AccelStream.h>
 #endif
 #include "ui_task.h"
 #include "UiFeed.h"
@@ -40,6 +39,8 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #include "ui_mesh_actions.h"
 #include <helpers/ui/ui_timezone.h>
 #include <helpers/ui/alarm.h>
+#include <helpers/ui/steps.h>
+#include <helpers/sun_notice.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #include "display.h"
 #endif
@@ -477,6 +478,10 @@ static void run_contact_iteration(void)
 }
 
 static void companion_group_announce_process(void);
+#if UI_STEP_COUNTER
+static void companion_steps_process(void);
+#endif
+static void companion_sun_process(void);
 
 /* The main thread: blocks until an event, plus the housekeeping tick. */
 static void mesh_event_loop(void)
@@ -660,6 +665,10 @@ static void mesh_event_loop(void)
 
 			mesh_housekeeping_ui_refresh();
 			companion_group_announce_process();
+#if UI_STEP_COUNTER
+			companion_steps_process();
+#endif
+			companion_sun_process();
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI) && defined(ZEPHCORE_LORA)
 			companion_wifi_ui_refresh();
 #endif
@@ -1280,6 +1289,133 @@ static bool companion_send_visible_group_message(ChannelDetails &channel,
 	companion_mesh_ptr->queueLocalAutomatedChannelMessage(channel.channel,
 			timestamp, text);
 	return true;
+}
+
+#if UI_STEP_COUNTER
+/* The day's steps once the local day ends: to the v-contact at once, and to
+ * the tracking group at a random point within STEPS_REPORT_SPREAD_MS after
+ * midnight (as a repeater's bat.stats), so watches with synchronised clocks
+ * do not transmit together. */
+#define STEPS_REPORT_SPREAD_MS 300000U
+#define STEPS_REPORT_RETRY_MS  10000
+static char steps_report[48];
+static int64_t steps_report_at = -1;	/* uptime ms; -1: nothing to send */
+
+static void companion_steps_process(void)
+{
+	int16_t tz = tz_offset_minutes(companion_mesh.prefs.tz_offset);
+	uint32_t steps, day;
+
+	if (steps_tick(rtc_clock.getCurrentTime(), tz, &steps, &day)) {
+		char date[11];
+
+		/* Noon of that day, local, as UTC: its date. */
+		ui_format_local_date((uint32_t)((int64_t)day * 86400 + 43200 - tz * 60),
+				     companion_mesh.prefs.date_iso != 0, date, sizeof(date));
+		snprintf(steps_report, sizeof(steps_report), "👣 Шаги за %s: %u", date,
+			 (unsigned)steps);
+		companion_mesh.vcontactNotify(steps_report);
+		steps_report_at = k_uptime_get() + zephyr_rng.nextInt(0, STEPS_REPORT_SPREAD_MS);
+	}
+	if (steps_report_at < 0 || k_uptime_get() < steps_report_at) {
+		return;
+	}
+
+	ChannelDetails ch;
+
+	if (!companion_get_tracking_channel(ch)) {
+		steps_report_at = -1;
+		return;
+	}
+	if (!companion_send_visible_group_message(ch, steps_report)) {
+		LOG_WRN("steps: unable to queue %s report", companion_mesh.prefs.tracking_group_name);
+		steps_report_at = k_uptime_get() + STEPS_REPORT_RETRY_MS;
+		return;
+	}
+	steps_report_at = -1;
+	LOG_INF("steps: queued %s report: %s", companion_mesh.prefs.tracking_group_name, steps_report);
+}
+#endif
+
+/* Sunrise and sunset to the v-contact ("sunset", on by default), at the node's
+ * position, once the clock is set. */
+static struct sun_notice sun_notice_state;
+
+static bool companion_sun_position(void)
+{
+	return companion_mesh.prefs.node_lat != 0.0 || companion_mesh.prefs.node_lon != 0.0;
+}
+
+static void companion_sun_process(void)
+{
+	const NodePrefs &p = companion_mesh.prefs;
+	uint32_t utc = rtc_clock.getCurrentTime();
+
+	if (!p.sun_notice || utc < FIRMWARE_BUILD_EPOCH || !companion_sun_position()) {
+		sun_notice_state.prev = 0;
+		return;
+	}
+
+	int16_t tz = tz_offset_minutes(p.tz_offset);
+	uint16_t rise, set;
+	enum sun_event e = sun_notice_tick(&sun_notice_state, utc + tz * 60, tz, p.node_lat,
+					   p.node_lon, &rise, &set);
+	char text[64];
+
+	if (e == SUN_EVENT_RISE) {
+		snprintf(text, sizeof(text), "🌅 Рассвет %02u:%02u, закат в %02u:%02u",
+			 rise / 60U, rise % 60U, set / 60U, set % 60U);
+	} else if (e == SUN_EVENT_SET) {
+		snprintf(text, sizeof(text), "🌇 Закат %02u:%02u", set / 60U, set % 60U);
+	} else {
+		return;
+	}
+	companion_mesh.vcontactNotify(text);
+}
+
+/* "sunset [on|off]": the sunrise and sunset notices. */
+static bool handle_sun_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "sunset") == 0) {
+		const NodePrefs &p = companion_mesh.prefs;
+		uint32_t utc = rtc_clock.getCurrentTime();
+		const char *state = p.sun_notice ? "on" : "off";
+
+		if (!companion_sun_position()) {
+			snprintf(reply, CLI_REPLY_SIZE, "> %s, no position", state);
+			return true;
+		}
+		if (utc < FIRMWARE_BUILD_EPOCH) {
+			snprintf(reply, CLI_REPLY_SIZE, "> %s, clock not set", state);
+			return true;
+		}
+
+		int16_t tz = tz_offset_minutes(p.tz_offset);
+		uint16_t rise, set;
+
+		switch (sun_times(utc + tz * 60, tz, p.node_lat, p.node_lon, &rise, &set)) {
+		case SUN_POLAR_DAY:
+			snprintf(reply, CLI_REPLY_SIZE, "> %s, polar day", state);
+			break;
+		case SUN_POLAR_NIGHT:
+			snprintf(reply, CLI_REPLY_SIZE, "> %s, polar night", state);
+			break;
+		default:
+			snprintf(reply, CLI_REPLY_SIZE, "> %s, rise %02u:%02u, set %02u:%02u", state,
+				 rise / 60U, rise % 60U, set / 60U, set % 60U);
+			break;
+		}
+		return true;
+	}
+	if (strcmp(line, "sunset on") == 0 || strcmp(line, "sunset off") == 0) {
+		companion_mesh.prefs.sun_notice = strcmp(line, "sunset on") == 0 ? 1 : 0;
+		k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+		ui_request_render();
+		snprintf(reply, CLI_REPLY_SIZE, "OK - sunset %s",
+			 companion_mesh.prefs.sun_notice ? "on" : "off");
+		return true;
+	}
+	return false;
 }
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
@@ -5148,6 +5284,7 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 	    handle_reply_cli(line, reply) ||
 #endif
 	    handle_findme_cli(line, reply) ||
+	    handle_sun_cli(line, reply) ||
 	    handle_autoshutdown_alert_cli(line, reply)) return;
 #if IS_ENABLED(CONFIG_BT)
 	if (handle_pin_cli(line, reply)) return;
@@ -5322,20 +5459,7 @@ int main(void)
 #endif
 	LOG_INF("=== ZephCore starting ===");
 
-	/* Restart-reason notice for the v-contact (cause captured at POST_KERNEL by
-	 * helpers/boot_info.c), queued once the mesh is up. A power-integrity
-	 * breadcrumb; a debugger reset or a button wake is quiet. */
-	char boot_cause_msg[512];
-	boot_cause_msg[0] = '\0';
-	{
-		const uint32_t quiet = RESET_LOW_POWER_WAKE | RESET_DEBUG;
-
-		if ((zephcore_boot_reset_cause_labelled() & ~quiet) != 0) {
-			int n = snprintf(boot_cause_msg, sizeof(boot_cause_msg), "Перезагрузка:");
-			(void)zephcore_boot_reset_cause_str(boot_cause_msg + n,
-							    sizeof(boot_cause_msg) - n, true);
-		}
-	}
+	const char *boot_notice = nullptr;
 
 	if (!ZephyrDataStore::mount()) {
 		LOG_ERR("LittleFS mount failed");
@@ -5344,14 +5468,8 @@ int main(void)
 
 	/* A low-battery shutdown with no app connected left its reason in flash
 	 * (see companion_shutdown_hook); the hardware cause cannot tell. */
-	{
-		uint8_t sdr = zephcore_shutdown_reason();
-		if (sdr == ZC_SHUTDOWN_LOW_VOLTAGE) {
-			size_t l = strlen(boot_cause_msg);
-			snprintf(boot_cause_msg + l, sizeof(boot_cause_msg) - l,
-				 "%sПрошлое выключение: низкий заряд",
-				 l ? " | " : "");
-		}
+	if (zephcore_shutdown_reason() == ZC_SHUTDOWN_LOW_VOLTAGE) {
+		boot_notice = "Прошлое выключение: низкий заряд";
 	}
 
 	/* Before bt_enable(): a first boot may have to erase the BLE bond store. */
@@ -5491,8 +5609,8 @@ int main(void)
 	companion_mesh.begin();
 
 	/* After begin(), which derives the v-contact key. */
-	if (boot_cause_msg[0] != '\0') {
-		companion_mesh.vcontactNotify(boot_cause_msg);
+	if (boot_notice != nullptr) {
+		companion_mesh.vcontactNotify(boot_notice);
 	}
 
 	/* Mounting orientation, as early as prefs allow (the splash may show
@@ -5527,6 +5645,9 @@ int main(void)
 #if UI_WRIST_WAKE
 	ui_set_motion_wake(companion_mesh.prefs.bl_wrist != 0, companion_mesh.prefs.bl_tap != 0);
 #endif
+#endif
+#if UI_STEP_COUNTER
+	steps_enable(companion_mesh.prefs.steps != 0);
 #endif
 
 	ui_set_node_name(companion_mesh.prefs.node_name);
@@ -5684,6 +5805,12 @@ int main(void)
 	fall_detector_begin([]() {
 		k_event_post(&mesh_events, MESH_EVENT_FALL_DETECTED);
 	});
+	/* Nothing wants it (fall, steps): the chip sleeps. */
+	int accel_rc = accel_stream_park();
+
+	if (accel_rc != 0) {
+		LOG_WRN("accelerometer park failed: %d", accel_rc);
+	}
 #endif
 
 	ui_mesh_actions_init(&mesh_events, MESH_EVENT_UI_ACTION,

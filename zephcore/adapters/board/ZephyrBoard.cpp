@@ -651,7 +651,7 @@ const char *ZephyrBoard::getResetReasonString(uint32_t reason)
 	static char buf[112];
 
 	ARG_UNUSED(reason);
-	int n = zephcore_boot_reset_cause_str(buf, sizeof(buf), false);
+	int n = zephcore_boot_reset_cause_str(buf, sizeof(buf));
 
 	if (n > 0) {
 		memmove(buf, buf + 1, (size_t)n);  /* drop the leading space */

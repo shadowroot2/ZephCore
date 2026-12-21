@@ -544,6 +544,11 @@ static void clock_settings_enter(void)
 			mesh_setting_step(MESH_SETTING_FALL_SENS);
 			break;
 #endif
+#ifndef ZEPHCORE_UI_SERVER
+		case UI_CLK_ALERT_SUN:
+			mesh_setting_step(MESH_SETTING_SUN);
+			break;
+#endif
 		default:
 			/* The watch's Buzzer is On or Off, a motor or not. */
 			action_buzzer_set(zephcore_buzzer_mode_audible(s->buzzer_mode) ?
@@ -1512,6 +1517,11 @@ static void action_page_enter(void)
 			stopwatch_toggle();
 		}
 		ui_request_render_now();
+		break;
+#endif
+#if UI_STEPS
+	case UI_PAGE_STEPS:
+		mesh_setting_step(MESH_SETTING_STEPS);
 		break;
 #endif
 #if UI_ALARMS

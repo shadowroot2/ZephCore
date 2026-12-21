@@ -20,7 +20,7 @@
 
 ### BLE CLI: Companion
 
-Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | tracking | nav | geo | wifi | sos | alerts | extra | ui | light | clock | alarm | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `light` — при подсветке, `clock` — всегда (на часах — ещё `clock.format`, `clock.timeout`, `date.format`), `alarm` — у companion с зуммером на часах или без экрана с RTC (ThinkNode M1, M3, M5, M6, M8, Muzi Works R1 Neo, MeshTracker X1); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
+Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | tracking | nav | geo | wifi | sos | alerts | extra | ui | light | clock | alarm | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `light` — при подсветке, `clock` — всегда (на часах — ещё `clock.format`, `clock.timeout`, `date.format`, на M8, M3, T1000-E — `steps`), `alarm` — у companion с зуммером на часах или без экрана с RTC (ThinkNode M1, M3, M5, M6, M8, Muzi Works R1 Neo, MeshTracker X1); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
 
 ```text
 help
@@ -116,6 +116,7 @@ help
 │  ├─ findme (при buzzer)
 │  ├─ fall on|off
 │  ├─ get/set fall.sens (1-5)
+│  ├─ sunset [on|off]
 │  ├─ get/set v.contact
 │  └─ offgrid on|off
 ├─ ui
@@ -138,6 +139,7 @@ help
 │  └─ get/set bl.wrist (часы с акселерометром)
 ├─ clock
 │  ├─ clock sync
+│  ├─ steps [on|off] (акселерометр: M8, M3, T1000-E)
 │  ├─ time <epoch>
 │  ├─ tz
 │  ├─ get/set clock.format [12|24] (часы: M1, M5, M8, T-Echo)
@@ -243,6 +245,7 @@ help
 │  ├─ autoshutdown.alert
 │  └─ get alerts.group
 ├─ extra
+│  ├─ sunset [on|off]
 │  ├─ findme (при buzzer)
 │  └─ fall on|off | get/set fall.sens (1-5)
 ├─ ui
@@ -255,7 +258,8 @@ help
 │  ├─ get/set bl.charge [fade|on|off] (PWM-подсветка без светодиодов)
 │  ├─ get/set bl.night (при PWM-подсветке)
 │  └─ get/set bl.night_end | bl.night_start | bl.timeout
-├─ clock (при часах-заставке)
+├─ clock (при часах-заставке или акселерометре)
+│  ├─ steps [on|off] (акселерометр: M8, M3, T1000-E)
 │  ├─ get/set clock.format [12|24]
 │  ├─ get/set date.format [dd.mm.yyyy|yyyy-mm-dd]
 │  └─ get/set clock.timeout
@@ -323,6 +327,7 @@ help
 - `leds [on|off]` — без аргумента выводит текущий статус индикации; on|off включает/выключает программную LED-индикацию; зарядная индикация зависит от платы.
 - `buzz [on|off]` — без аргумента выводит текущий режим буззера; on|off включает/выключает обычные звуковые уведомления; исключение — тревога падения.
 - `offgrid on|off` — включает/выключает пересылку пакетов компаньеном.
+- `sunset [on|off]` — без аргумента: состояние и сегодняшние рассвет и закат по координатам узла (`> on, rise 08:58, set 15:57`); on|off включает/выключает уведомления в vContact: `🌅 Рассвет 08:58, закат в 15:57` и `🌇 Закат 15:57`. По умолчанию on, на всех компаньонах; нужны время и координаты (GPS или `set lat`/`set lon`). После загрузки или смены времени уже прошедшее событие не присылается. Работает и удалённо по LoRa.
 - `stats-packets` — выводит статистику пакетов.
 - `stats-radio` — выводит статистику радио.
 - `stats-core` — выводит системную статистику.

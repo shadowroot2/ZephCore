@@ -507,6 +507,29 @@ extern "C" void accel_stream_tap_stop(void)
 #endif
 }
 
+extern "C" int accel_stream_park(void)
+{
+#if HAS_SC7A20 && !HAS_ACCEL_POWER
+	uint8_t whoami = 0;
+	int rc = 0;
+
+	k_mutex_lock(&stream_lock, K_FOREVER);
+	if (!running) {
+		rc = device_is_ready(i2c) ? 0 : -ENODEV;
+		if (rc == 0) {
+			rc = i2c_reg_read_byte(i2c, I2C_ADDR_SC7A20, 0x0F, &whoami);
+		}
+		if (rc == 0 && whoami == 0x11) {
+			rc = i2c_reg_write_byte(i2c, I2C_ADDR_SC7A20, SC7A20_CTRL_REG1, 0x00);
+		}
+	}
+	k_mutex_unlock(&stream_lock);
+	return rc;
+#else
+	return 0;
+#endif
+}
+
 extern "C" bool accel_stream_available(void)
 {
 	return available;

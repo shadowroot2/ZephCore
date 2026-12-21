@@ -19,6 +19,7 @@ struct accel_sample {
 enum accel_user {
 	ACCEL_USER_FALL,
 	ACCEL_USER_WRIST,
+	ACCEL_USER_STEPS,
 	ACCEL_USERS
 };
 
@@ -37,6 +38,10 @@ void accel_stream_stop(enum accel_user user);
 typedef void (*accel_tap_fn)(void);
 int accel_stream_tap_start(accel_tap_fn fn);
 void accel_stream_tap_stop(void);
+/* At boot, with no user started: a chip without a power switch of its own
+ * (an SC7A20 on a shared rail) that answers its ID is put in power-down, as
+ * a warm reboot may have left it sampling. 0, or the bus error. */
+int accel_stream_park(void);
 /* The chip answered its last initialisation. */
 bool accel_stream_available(void);
 /* Time between two samples. */

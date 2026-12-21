@@ -56,6 +56,9 @@ extern "C" {
 #define MELODY_GEO_OFF      "geof:d=16,o=7,b=200:c,p,c,p,c,p,c,p,c,p,c,p,p,8g5"
 #define MELODY_OFFGRID_ON   "ogon:d=16,o=7,b=200:c,p,c,p,c,p,c,p,c,p,c,p,c,p,p,8e"
 #define MELODY_OFFGRID_OFF  "ogof:d=16,o=7,b=200:c,p,c,p,c,p,c,p,c,p,c,p,c,p,p,8g5"
+/* Any other on/off (a settings row, an alarm): the ending alone. */
+#define MELODY_TOGGLE_ON    "tgon:d=16,o=7,b=200:8e"
+#define MELODY_TOGGLE_OFF   "tgof:d=16,o=7,b=200:8g5"
 /* Short Morse "TR" (- .-.), played after a location is queued. */
 #define MELODY_TRACKING_SENT "TR:d=32,o=6,b=120:" \
 	"16c6.,p,p,p,"                         /* T - */ \

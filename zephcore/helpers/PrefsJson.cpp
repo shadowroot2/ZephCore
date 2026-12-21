@@ -91,6 +91,8 @@ protected:
 		def("date_iso", _p->date_iso);
 		def("bl_wrist", _p->bl_wrist);
 		def("bl_tap", _p->bl_tap);
+		def("steps", _p->steps);
+		def("sunset", _p->sun_notice);
 		def("alarm_on", _p->alarm_on);
 		def("chime", _p->chime);
 		for (int i = 0; i < ALARM_COUNT; i++) {

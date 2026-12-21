@@ -186,6 +186,9 @@ static int cliOnOff(const char* arg, int def_val) {
 	return -1;
 }
 
+#if UI_STEP_COUNTER
+#include <helpers/ui/steps.h>
+#endif
 #if UI_ALARM_CLOCK
 #include <helpers/ui/alarm.h>
 #include <helpers/UTF8Helpers.h>
@@ -490,6 +493,22 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		mc_display_set_night(_prefs->night_mode != 0, _prefs->bl_night);
 		ui_request_render();
 		snprintf(reply, CLI_REPLY_SIZE, "OK - nightmode %s", _prefs->night_mode ? "on" : "off");
+		return;
+	}
+#endif
+#if UI_STEP_COUNTER
+	/* "steps [on|off]": the step counter and the day's steps. */
+	if (strcmp(command, "steps") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %s, today %u", _prefs->steps ? "on" : "off",
+			 (unsigned)steps_today());
+		return;
+	}
+	if (strcmp(command, "steps on") == 0 || strcmp(command, "steps off") == 0) {
+		_prefs->steps = strcmp(command, "steps on") == 0 ? 1 : 0;
+		savePrefs();
+		steps_enable(_prefs->steps != 0);
+		ui_request_render();
+		snprintf(reply, CLI_REPLY_SIZE, "OK - steps %s", _prefs->steps ? "on" : "off");
 		return;
 	}
 #endif

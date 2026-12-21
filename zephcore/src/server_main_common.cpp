@@ -75,6 +75,9 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #include "display.h"
 #endif
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+#include "buzzer.h"
+#endif
 
 /* A real ui_* implementation is linked (not the headless stubs). Mirrors the
  * CMake condition that selects the stubs, not the display devicetree node. */
@@ -880,6 +883,9 @@ static void server_event_loop(void)
 			const bool enabled = atomic_get(&pending_bridge_enabled) != 0;
 			repeater_bridge_handle_command(enabled ? "bridge on" : "bridge off",
 					       reply, sizeof(reply));
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+			buzzer_play(repeater_bridge_is_enabled() ? MELODY_TOGGLE_ON : MELODY_TOGGLE_OFF);
+#endif
 			refresh_bridge_ui();
 		}
 #endif

@@ -95,6 +95,10 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"clock sync\r\ntz\r\ntime <epoch>\r\n"
 		"sos\r\nsos join [<token>|y]\r\nalerts join [<token>|y]\r\n"
 		CLI_ALARM_HELP
+#if UI_STEP_COUNTER
+		"steps [on|off]\r\n"
+#endif
+		"sunset [on|off]\r\n"
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		"fall on|off\r\n"
 #endif

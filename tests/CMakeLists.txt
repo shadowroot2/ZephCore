@@ -58,6 +58,8 @@ add_executable(zephcore_unit
   unit/display_charset_tests.cpp
   unit/wrist_raise_tests.cpp
   unit/tap_detect_tests.cpp
+  unit/step_counter_tests.cpp
+  unit/steps_text_tests.cpp
   unit/alarm_rules_tests.cpp
   unit/sun_times_tests.cpp
   support/hash_capture.cpp

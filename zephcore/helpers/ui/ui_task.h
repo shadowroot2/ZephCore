@@ -45,6 +45,16 @@ extern "C" {
 #define UI_WRIST_WAKE 0
 #define UI_TAP_WAKE 0
 #endif
+/* The step counter itself ("steps", helpers/ui/steps.c): a companion with an
+ * accelerometer, set from the CLI and reported at midnight; a watch also
+ * shows it on the face and the STEPS page (UI_STEPS). */
+#if defined(__ZEPHYR__) && defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && \
+    (DT_NODE_EXISTS(DT_ALIAS(accel_power)) || DT_HAS_COMPAT_STATUS_OKAY(silan_sc7a20))
+#define UI_STEP_COUNTER 1
+#else
+#define UI_STEP_COUNTER 0
+#endif
+#define UI_STEPS (UI_WATCH && UI_STEP_COUNTER)
 
 /* A watch with a buzzer has the alarm clocks ("alarm", helpers/ui/alarm.c)
  * on its screens: the alarm list, the ringing screen, the TIMER page. */

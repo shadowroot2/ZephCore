@@ -453,6 +453,11 @@ extern "C" bool mesh_offgrid_available(void)
 	return s_mesh && mesh::nearestOffgridFreqKhz(s_mesh->prefs.freq) != 0;
 }
 
+extern "C" bool mesh_sun_notice_enabled(void)
+{
+	return s_mesh && s_mesh->prefs.sun_notice;
+}
+
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 /* The OFFGRID page's toggle. */
 extern "C" void mesh_set_offgrid_mode(bool enable)
@@ -539,7 +544,7 @@ static void alarms_apply(uint32_t steps)
 
 			snprintf(line, sizeof(line), "alarm %d %s", i + 1, on ? "on" : "off");
 			settings_cli(line);
-			buzzer_play(on ? MELODY_LED_ON : MELODY_LED_OFF);
+			buzzer_play(on ? MELODY_TOGGLE_ON : MELODY_TOGGLE_OFF);
 		}
 		if (f & BIT(MESH_ALARM_HOUR)) {
 			snprintf(line, sizeof(line), "set alarm.%d %u:%02u", i + 1, (h + 1U) % 24U, m);
@@ -569,6 +574,16 @@ static void alarms_apply(uint32_t steps)
 }
 #endif
 
+/* A menu toggle's confirm: the on or off ending, without a count. */
+static void settings_toggle_sound(bool on)
+{
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+	buzzer_play(on ? MELODY_TOGGLE_ON : MELODY_TOGGLE_OFF);
+#else
+	ARG_UNUSED(on);
+#endif
+}
+
 static void settings_apply(uint32_t settings)
 {
 	NodePrefs &p = s_mesh->prefs;
@@ -585,8 +600,8 @@ static void settings_apply(uint32_t settings)
 		bool on = p.night_mode == 0;
 
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-		/* The LEDS toggle's confirm, before the night silences it. */
-		buzzer_play(on ? MELODY_LED_ON : MELODY_LED_OFF);
+		/* The confirm, before the night silences it. */
+		buzzer_play(on ? MELODY_TOGGLE_ON : MELODY_TOGGLE_OFF);
 #endif
 		if (on && p.night_start_min == p.night_end_min) {
 			settings_cli("set bl.night_start 23:00");
@@ -617,6 +632,7 @@ static void settings_apply(uint32_t settings)
 	}
 	if (settings & BIT(MESH_SETTING_FALL)) {
 		settings_cli(p.fall_enabled ? "fall off" : "fall on");
+		settings_toggle_sound(s_mesh->prefs.fall_enabled != 0);
 	}
 	if (settings & BIT(MESH_SETTING_FALL_SENS)) {
 		snprintf(line, sizeof(line), "set fall.sens %u", (unsigned)(p.fall_sensitivity % 5U + 1U));
@@ -635,27 +651,32 @@ static void settings_apply(uint32_t settings)
 	}
 	if (settings & BIT(MESH_SETTING_ROTATE)) {
 		settings_cli(p.display_rotate ? "set display.rotate off" : "set display.rotate on");
+		settings_toggle_sound(s_mesh->prefs.display_rotate != 0);
 	}
 	if (settings & BIT(MESH_SETTING_INPUT)) {
 		settings_cli(p.input_rotate ? "set input.rotate off" : "set input.rotate on");
+		settings_toggle_sound(s_mesh->prefs.input_rotate != 0);
 	}
 	if (settings & BIT(MESH_SETTING_WRIST)) {
 		settings_cli(p.bl_wrist ? "set bl.wrist off" : "set bl.wrist on");
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
-		/* The same confirm the LEDS toggle gives. */
-		buzzer_play(s_mesh->prefs.bl_wrist ? MELODY_LED_ON : MELODY_LED_OFF);
-#endif
+		settings_toggle_sound(s_mesh->prefs.bl_wrist != 0);
 	}
 	if (settings & BIT(MESH_SETTING_TAP)) {
 		settings_cli(p.bl_tap ? "set bl.tap off" : "set bl.tap on");
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
-		buzzer_play(s_mesh->prefs.bl_tap ? MELODY_LED_ON : MELODY_LED_OFF);
-#endif
+		settings_toggle_sound(s_mesh->prefs.bl_tap != 0);
+	}
+	if (settings & BIT(MESH_SETTING_STEPS)) {
+		settings_cli(p.steps ? "steps off" : "steps on");
+		settings_toggle_sound(s_mesh->prefs.steps != 0);
+	}
+	if (settings & BIT(MESH_SETTING_SUN)) {
+		settings_cli(p.sun_notice ? "sunset off" : "sunset on");
+		settings_toggle_sound(s_mesh->prefs.sun_notice != 0);
 	}
 #if UI_ALARMS
 	if (settings & BIT(MESH_SETTING_CHIME)) {
 		settings_cli(p.chime ? "set hourbeep off" : "set hourbeep on");
-		buzzer_play(s_mesh->prefs.chime ? MELODY_CHIME : MELODY_LED_OFF);
+		settings_toggle_sound(s_mesh->prefs.chime != 0);
 	}
 #endif
 	ui_request_render();
@@ -789,6 +810,9 @@ extern "C" void mesh_handle_ui_actions(void)
 		zephcore_ble_set_enabled(!bd);
 #endif
 		s_mesh->prefs.ble_disabled = bd ? 1 : 0;
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		buzzer_play(bd ? MELODY_TOGGLE_OFF : MELODY_TOGGLE_ON);
+#endif
 		LOG_INF("ble_disabled=%d (button)", bd);
 		need_save = true;
 	}
@@ -851,8 +875,7 @@ extern "C" void mesh_handle_ui_actions(void)
 			mc_display_on();
 		}
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-		/* The same confirm the LEDS toggle gives. */
-		buzzer_play(ms > 0 ? MELODY_LED_ON : MELODY_LED_OFF);
+		buzzer_play(ms > 0 ? MELODY_TOGGLE_ON : MELODY_TOGGLE_OFF);
 #endif
 		ui_request_render();
 		LOG_INF("bl_timeout=%u ms, bl_brightness=%u%% (button)", (unsigned)ms,
@@ -935,6 +958,16 @@ extern "C" void mesh_handle_ui_actions(void)
 	}
 
 	if (actions & (UI_ACTION_SAVE_RESTART | UI_ACTION_WIFI_RESTART)) {
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		if (actions & UI_ACTION_WIFI_RESTART) {
+			/* The toggle's confirm, played to the end before the reset. */
+			buzzer_play(s_mesh->prefs.wifi_enabled ? MELODY_TOGGLE_ON : MELODY_TOGGLE_OFF);
+			while (buzzer_is_playing()) {
+				k_sleep(K_MSEC(50));
+			}
+			buzzer_stop();
+		}
+#endif
 		LOG_INF("rebooting (save+restart action)");
 		zephcore_persist_before_off();
 		sys_reboot(SYS_REBOOT_COLD);
