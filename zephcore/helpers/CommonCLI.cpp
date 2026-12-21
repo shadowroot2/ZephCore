@@ -482,8 +482,9 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		strcpy(reply, "Error: use gps diag [on|off]");
 		return;
 	}
-	if (strncmp(command, "gps diag ", 9) == 0) {
-		snprintf(short_line, sizeof(short_line), "set %s", command);
+	if (strncmp(command, "gps diag ", 9) == 0 && strlen(command) < sizeof(short_line) - 4) {
+		memcpy(short_line, "set ", 4);
+		strcpy(short_line + 4, command);
 		command = short_line;
 	}
 #endif
