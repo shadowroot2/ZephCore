@@ -38,20 +38,20 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #define CLI_BL_CHARGE_HELP ""
 #endif
 #if UI_TAP_WAKE
-#define CLI_BL_TAP_HELP "get/set bl.tap [on|off]\r\n"
+#define CLI_BL_TAP_HELP "bl.tap [on|off]\r\n"
 #else
 #define CLI_BL_TAP_HELP ""
 #endif
 #if UI_WRIST_WAKE
-#define CLI_BL_WRIST_HELP "get/set bl.wrist [on|off]\r\n"
+#define CLI_BL_WRIST_HELP "bl.wrist [on|off]\r\n"
 #else
 #define CLI_BL_WRIST_HELP ""
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 #define CLI_BACKLIGHT_HELP CLI_BL_BRIGHTNESS_HELP CLI_BL_CHARGE_HELP \
 	CLI_BL_NIGHT_HELP "get/set bl.night_end (H:MM)\r\nget/set bl.night_start (H:MM)\r\n" \
-	CLI_BL_TAP_HELP "get/set bl.timeout (s)\r\n" CLI_BL_WRIST_HELP
-#define CLI_BL_SWITCH_HELP "bl [on|off]\r\nnightmode [on|off]\r\n"
+	"get/set bl.timeout (s)\r\n"
+#define CLI_BL_SWITCH_HELP "bl [on|off]\r\n" CLI_BL_TAP_HELP CLI_BL_WRIST_HELP "nightmode [on|off]\r\n"
 #else
 #define CLI_BACKLIGHT_HELP ""
 #define CLI_BL_SWITCH_HELP ""
@@ -66,7 +66,7 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #endif
 #if UI_ALARM_CLOCK
 #define CLI_ALARM_HELP "alarm [1-5] [on|off]\r\nalarm stop\r\n"
-#define CLI_CHIME_HELP "get/set hourbeep [on|off]\r\n"
+#define CLI_CHIME_HELP "hourbeep [on|off]\r\n"
 #define CLI_ALARM_GETSET_HELP \
 	"get/set alarm.<n> (H:MM)\r\n" \
 	"get/set alarm.<n>.days [once|daily|weekdays|weekends|mo,tu,...]\r\n" \
@@ -94,13 +94,13 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"ver\r\nboard\r\nbat\r\nuptime\r\nadvert\r\nadvert.zerohop\r\n"
 		"clock sync\r\ntz\r\ntime <epoch>\r\n"
 		"sos\r\nsos join [<token>|y]\r\nalerts join [<token>|y]\r\n"
-		CLI_ALARM_HELP
+		CLI_ALARM_HELP CLI_CHIME_HELP
 #if UI_STEP_COUNTER
 		"steps [on|off]\r\n"
 #endif
 		"sunset [on|off]\r\n"
 #if defined(ZEPHCORE_FALL_DETECTOR)
-		"fall on|off\r\n"
+		"fall [on|off]\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		"findme\r\n"
@@ -129,11 +129,15 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if COMPANION_HAS_LEDS
 		"leds [on|off]\r\n"
 #endif
+		"meshtimesync [on|off]\r\n"
 		CLI_BL_SWITCH_HELP
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+		"display.rotate [on|off]\r\ninput.rotate [on|off]\r\n"
+#endif
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 		"reply get <n>\r\nreply set <n> <text>\r\n"
 #endif
-		"offgrid on|off\r\n"
+		"offgrid [on|off]\r\n"
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
 		"wifi (help wifi)\r\n"
 #endif
@@ -154,11 +158,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 		"get/set ble.name\r\n"
 		"get/set cad.ceiling (5-59 s)\r\n"
-		CLI_CHIME_HELP
 		CLI_CLOCK_FACE_HELP
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
-		"get/set display.rotate\r\n"
-#endif
 		"get/set dutycycle\r\nget/set extra.sf\r\n"
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		"get/set fall.sens (1-5)\r\n"
@@ -176,9 +176,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if LOCAL_HELP_HAS_GPS
 		"get/set gps duty\r\n"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
-		"get/set input.rotate\r\n"
-#endif
 		"get/set int.thresh\r\nget/set lat\r\n"
 #if ZEPHCORE_HAS_HB_LED
 		"get/set leds.hb\r\n"
@@ -187,7 +184,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set leds.radio\r\n"
 #endif
 		"get/set lon\r\n"
-		"get/set meshtimesync\r\n"
 		"get/set name\r\n"
 #if defined(CONFIG_BOARD_HELTEC_WIFI_LORA32_V43)
 		"get/set output.power 22|28|default (nominal dBm)\r\n"
@@ -246,6 +242,12 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"neighbors\r\n"
 		"neighbor.remove <pubkey>\r\n"
 		CLI_BL_SWITCH_HELP
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+		"display.rotate [on|off]\r\n"
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_JOYSTICK) || IS_ENABLED(CONFIG_ZEPHCORE_UI_KEYBOARD)
+		"input.rotate [on|off]\r\n"
+#endif
 #if !defined(CONFIG_ZEPHCORE_NO_GPS) && \
 	(DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
     DT_HAS_COMPAT_STATUS_OKAY(u_blox_m8) || \
@@ -254,6 +256,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
     DT_HAS_COMPAT_STATUS_OKAY(quectel_lc76g) || \
     DT_HAS_COMPAT_STATUS_OKAY(luatos_air530z))
 		"gps [on|off|once|sync|fix|fix_stats|setloc|advert]\r\n"
+		"gps diag [on|off]\r\n"
 		"gps period [<time>]\r\ngps firstfix [<time>]\r\n"
 #ifdef CONFIG_ZEPHCORE_GPS_GUARD
 		"gps guard [on|off|accept]\r\ngps fence [<m>]\r\ngps ref\r\n"
@@ -262,6 +265,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if ZEPHCORE_HAS_LEDS
 		"leds [on|off]\r\n"
 #endif
+		"meshtimesync [on|off]\r\n"
 		"password <value>\r\n"
 		"power\r\n"
 #if ZC_PM_LIGHT_SLEEP
@@ -372,9 +376,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set chargewait.threshold <mV>\r\n"
 #endif
 		CLI_CLOCK_FACE_HELP
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
-		"get/set display.rotate\r\n"
-#endif
 		"get/set dutycycle\r\n"
 #if IS_ENABLED(CONFIG_ZEPHCORE_RADIO_LR2021)
 		"get/set extra.sf\r\n"
@@ -389,12 +390,8 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set gps standby\r\n"
 #endif
 		"get/set guest.password\r\n"
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_JOYSTICK) || IS_ENABLED(CONFIG_ZEPHCORE_UI_KEYBOARD)
-		"get/set input.rotate\r\n"
-#endif
 		"get/set int.thresh\r\nget/set lat\r\n"
 #if ZEPHCORE_HAS_LEDS
-		"get/set leds\r\n"
 		"get/set leds.brightness\r\n"
 #if ZEPHCORE_HAS_HB_LED
 		"get/set leds.hb\r\n"
@@ -403,7 +400,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 		"get/set lon\r\n"
 		"get/set loop.detect\r\n"
-		"get/set meshtimesync\r\n"
 		"get/set multi.acks\r\n"
 		"get/set name\r\n"
 #if defined(CONFIG_BOARD_HELTEC_WIFI_LORA32_V43)
@@ -479,9 +475,11 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"uptime\r\nadvert\r\nadvert.zerohop\r\n"
 		"clock\r\nclock sync\r\n"
 		CLI_BL_SWITCH_HELP
+		"display.rotate [on|off]\r\ninput.rotate [on|off]\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
 #if LOCAL_HELP_HAS_GPS
 		"gps [on|off|once|sync|fix|fix_stats|setloc|advert]\r\n"
+		"gps diag [on|off]\r\n"
 		"gps period [<time>]\r\ngps firstfix [<time>]\r\n"
 #ifdef CONFIG_ZEPHCORE_GPS_GUARD
 		"gps guard [on|off|accept]\r\ngps fence [<m>]\r\ngps ref\r\n"
@@ -493,6 +491,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if ZEPHCORE_HAS_LEDS
 		"leds [on|off]\r\n"
 #endif
+		"meshtimesync [on|off]\r\n"
 		"password <value>\r\npower\r\n"
 #if ZC_PM_LIGHT_SLEEP
 		"powersaving [on|off]\r\n"
@@ -532,7 +531,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		CLI_BACKLIGHT_HELP
 		"get/set cad.ceiling (5-59 s)\r\n"
 		CLI_CLOCK_FACE_HELP
-		"get/set display.rotate\r\nget/set dutycycle\r\nget/set extra.sf\r\n"
+		"get/set dutycycle\r\nget/set extra.sf\r\n"
 		"get/set flood.advert.interval\r\nget/set flood.max\r\n"
 		"get/set flood.max.advert\r\nget/set flood.max.unscoped\r\n"
 		"get/set freq\r\n"
@@ -541,7 +540,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set gps duty\r\n"
 #endif
 #endif
-		"get/set guest.password\r\nget/set input.rotate\r\nget/set int.thresh\r\n"
+		"get/set guest.password\r\nget/set int.thresh\r\n"
 		"get/set lat\r\n"
 #if ZEPHCORE_HAS_HB_LED
 		"get/set leds.hb\r\n"
@@ -550,7 +549,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set leds.radio\r\n"
 #endif
 		"get/set lon\r\n"
-		"get/set loop.detect\r\nget/set meshtimesync\r\nget/set multi.acks\r\n"
+		"get/set loop.detect\r\nget/set multi.acks\r\n"
 		"get/set name\r\nget/set owner.info\r\nget/set path.hash.mode\r\n"
 		"get/set prv.key\r\nget/set radio\r\nget/set radio.fem.rxgain\r\n"
 		"get/set radio.rxgain\r\nget/set repeat\r\n"

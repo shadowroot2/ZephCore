@@ -2,6 +2,7 @@
 #include <TxtDataHelpers.h>
 #include <ReplyEchoGuard.h>
 #include <battery_curve.h>
+#include <cli_short_setting.h>
 #include <MeshcoreJson.h>
 #include <mesh/MeshCore.h>
 #include <algorithm>
@@ -296,8 +297,8 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(std::strstr(access_help, "get/set guest.password") != nullptr);
 	CHECK(std::strstr(access_help, "setperm") != nullptr);
 	CHECK(std::strcmp(repeater_remote_cli_help("help ui"),
-	                  "get/set leds\nget/set leds.brightness\nget/set leds.hb\nget/set leds.radio\n"
-	                  "get/set display.rotate\nget/set input.rotate\n"
+	                  "display.rotate [on|off]\ninput.rotate [on|off]\nleds [on|off]\n"
+	                  "get/set leds.brightness\nget/set leds.hb\nget/set leds.radio\n"
 	                  "get/set tz.offset\nhelp light") == 0);
 	CHECK(std::strcmp(repeater_remote_cli_help("help light"),
 	                  "nightmode [on|off]\nget/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout") == 0);
@@ -309,12 +310,13 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
     CHECK(std::strstr(repeater_remote_cli_help("help rf"), "set freq") == nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help rf"), "tempradio") != nullptr);
 	const char *rf_help = repeater_remote_cli_help("help rf");
-	CHECK(std::strstr(rf_help, "get freq\nget freqerr\nget/set radio\nget/set tx\n") == rf_help);
+	CHECK(std::strstr(rf_help, "get freq\nget freqerr\nget/set af\nget/set dutycycle\n"
+				   "get/set path.hash.mode\nget/set radio\nget/set tx\n") == rf_help);
 	CHECK(std::strstr(rf_help, "get/set:") == nullptr);
 	CHECK(std::strstr(rf_help, "\nhelp rf.adv") != nullptr);
 	CHECK(std::strcmp(repeater_remote_cli_help("help rf.adv"),
-	                  "get/set extra.sf\nget/set int.thresh\nget/set radio.rxgain\n"
-	                  "get/set radio.fem.rxgain\nget/set rxduty") == 0);
+	                  "get/set extra.sf\nget/set int.thresh\nget/set radio.fem.rxgain\n"
+	                  "get/set radio.rxgain\nget/set rxduty") == 0);
 	const char *cad_help = repeater_remote_cli_help("help cad");
 	CHECK(std::strcmp(cad_help,
 	                  "get cad\nget cad.stats\nget txdelay\nset cad.reset\n"
@@ -322,7 +324,7 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	                  "get/set cad.offset\nget/set probe.interval") == 0);
 	CHECK(std::strstr(repeater_remote_cli_help("help stat"), "clear stats\nget lbt.stats") != nullptr);
 	CHECK(repeater_remote_cli_help("help lbt") == nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "advert[.zerohop]\nget/set repeat\n") ==
+	CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "advert[.zerohop]\nmeshtimesync [on|off]\n") ==
 	      repeater_remote_cli_help("help mesh"));
 	CHECK(std::strcmp(repeater_remote_cli_help("help flood"),
 	                  "get/set flood.advert.interval\nget/set flood.max\n"
@@ -379,8 +381,10 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		CHECK(reply != nullptr);
 		CHECK(std::strlen(reply) < 158);
 	}
-	CHECK(std::strstr(companion_app_cli_help("help ui"), "buzz [on|off]\nleds [on|off]\n") ==
-	      companion_app_cli_help("help ui"));
+	const char *app_ui = companion_app_cli_help("help ui");
+	CHECK(std::strstr(app_ui, "buzz [on|off]\n") == app_ui);
+	CHECK(std::strstr(app_ui, "leds [on|off]\n") != nullptr);
+	CHECK(std::strstr(app_ui, "leds [on|off]\n") < std::strstr(app_ui, "get/set"));
 	CHECK(std::strcmp(companion_app_cli_help("help light"),
 	                  "bl [on|off]\nnightmode [on|off]\nget/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout") == 0);
 	CHECK(!companion_remote_cli_command_allowed("set tracking.interval 10"));
@@ -390,10 +394,10 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	                  "set cad.reset\nset probe.interval") == 0);
 	CHECK(std::strstr(companion_remote_cli_help("help stat"), "stats-core\nget dc.restarts") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help sys"), "dc.restarts") == nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help sys"), "tz\nget/set meshtimesync\nreboot") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help sys"), "tz\nmeshtimesync [on|off]\nreboot") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help advert"), "meshtimesync") == nullptr);
-	CHECK(companion_remote_cli_command_allowed("get meshtimesync"));
-	CHECK(companion_remote_cli_command_allowed("set meshtimesync 1"));
+	CHECK(companion_remote_cli_command_allowed("meshtimesync"));
+	CHECK(companion_remote_cli_command_allowed("meshtimesync on"));
 	CHECK(std::strstr(companion_remote_cli_help("help sys"), "bootloader") == nullptr);
 	CHECK(std::strlen(companion_remote_cli_help("help rf.adv")) < 158);
 	CHECK(std::strstr(companion_remote_cli_help("help rf"), "get/set:") == nullptr);
@@ -407,9 +411,10 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(std::strstr(companion_remote_cli_help("help"), "advert | flood | gps") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help light"), "bl [on|off]\n") == companion_remote_cli_help("help light"));
 	CHECK(std::strstr(companion_app_cli_help("help light"), "get/set bl.timeout") != nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help"), "| ui | light | power") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help"), "| ui | light | clock | power") != nullptr);
+	CHECK(std::strcmp(companion_remote_cli_help("help clock"), "sunset [on|off]") == 0);
 	CHECK(std::strstr(companion_app_cli_help("help"), "| ui | light | clock | power") != nullptr);
-	CHECK(std::strstr(companion_app_cli_help("help clock"), "clock sync\ntime <epoch>\ntz\n") ==
+	CHECK(std::strstr(companion_app_cli_help("help clock"), "clock sync\nsunset [on|off]\ntime <epoch>\ntz\n") ==
 	      companion_app_cli_help("help clock"));
 	CHECK(std::strstr(companion_app_cli_help("help sys"), "tz") == nullptr);
 	CHECK(!companion_remote_cli_command_allowed("bl on extra"));
@@ -428,7 +433,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(std::strstr(companion_app_cli_help("help alerts"), "autoshutdown.alert [on|off]") != nullptr);
 	CHECK(std::strstr(companion_app_cli_help("help power"), "autoshutdown.alert") == nullptr);
 	CHECK(std::strcmp(companion_remote_cli_help("help sys"),
-	                  "ver\nboard\nuptime\ntz\nget/set meshtimesync\nreboot\nshutdown y") == 0);
+	                  "ver\nboard\nuptime\ntz\nmeshtimesync [on|off]\nreboot\nshutdown y") == 0);
 	CHECK(std::strstr(companion_remote_cli_help("help extra"), "offgrid") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help wifi"), "wifi.ssid") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help stat"), "clear stats") == nullptr);
@@ -448,8 +453,8 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		"nav telemetry", "nav telemetry on", "nav telemetry off",
 		"get nav.telemetry.interval", "set nav.telemetry.interval 10",
 		"get nav.interval", "set nav.interval 2",
-		"autoshutdown.alert on", "autoshutdown.alert off", "get display.rotate", "set display.rotate 1",
-		"get input.rotate", "set input.rotate 1", "get v.contact", "set v.contact on",
+		"autoshutdown.alert on", "autoshutdown.alert off", "display.rotate", "display.rotate on",
+		"input.rotate", "input.rotate on", "get v.contact", "set v.contact on",
 		"set wifi.enabled 0", "get bootloader.ver", "clock sync", "time 1700000000", "get tz.offset", "set tz.offset 5",
 		"get v.batteryalert", "set v.batteryalert 3400",
 		"get geo.radius", "set geo.radius 3000",
@@ -480,10 +485,9 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		CHECK(companion_remote_cli_command_allowed(command));
 	}
 }
-TEST(companion_cli_alias, "UNIT-CLI-004", "Bare buzz and leds aliases report status via get") {
-	CHECK(std::strcmp(companion_cli_alias_command("leds on"), "set leds on") == 0);
-	CHECK(std::strcmp(companion_cli_alias_command("leds off"), "set leds off") == 0);
-	CHECK(std::strcmp(companion_cli_alias_command("leds"), "get leds") == 0);
+TEST(companion_cli_alias, "UNIT-CLI-004", "Bare buzz alias reports status via get; leds is CommonCLI's own") {
+	CHECK(companion_cli_alias_command("leds") == nullptr);
+	CHECK(companion_cli_alias_command("leds on") == nullptr);
 	CHECK(std::strcmp(companion_cli_alias_command("buzz on"), "set buzzer on") == 0);
 	CHECK(std::strcmp(companion_cli_alias_command("buzz off"), "set buzzer off") == 0);
 	CHECK(std::strcmp(companion_cli_alias_command("buzz"), "get buzzer") == 0);
@@ -1100,4 +1104,20 @@ TEST(send_feedback_index, "UNIT-SENDIDX-001", "Send feedback index pops by times
     CHECK(idx.pop(13, h) && h == 1003);
     CHECK(idx.pop(14, h) && h == 1004);
     CHECK(!idx.pop(11, h));
+}
+
+TEST(cli_short_setting, "UNIT-CLI-008", "On/off settings are short commands; their get/set forms are refused") {
+	char out[48];
+
+	CHECK(cli_short_setting("leds", "leds", out, sizeof(out)) == CLI_SHORT_REWRITTEN);
+	CHECK(std::strcmp(out, "get leds") == 0);
+	CHECK(cli_short_setting("display.rotate on", "display.rotate", out, sizeof(out)) == CLI_SHORT_REWRITTEN);
+	CHECK(std::strcmp(out, "set display.rotate on") == 0);
+	CHECK(cli_short_setting("get bl.tap", "bl.tap", out, sizeof(out)) == CLI_SHORT_OLD_FORM);
+	CHECK(cli_short_setting("set hourbeep off", "hourbeep", out, sizeof(out)) == CLI_SHORT_OLD_FORM);
+	CHECK(cli_short_setting("set leds", "leds", out, sizeof(out)) == CLI_SHORT_OLD_FORM);
+	for (const char *other : {"leds.hb", "leds.hb off", "get leds.hb", "set leds.radio tx", "ledsx", "bl"}) {
+		CHECK(cli_short_setting(other, "leds", out, sizeof(out)) == CLI_SHORT_NONE);
+	}
+	CHECK(cli_short_setting("leds on", "leds", out, 8) == CLI_SHORT_NONE);
 }

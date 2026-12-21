@@ -194,7 +194,7 @@ static void print_banner(void)
 	cli_println("set lat       <-90..90>    Latitude, decimal degrees");
 	cli_println("set lon       <-180..180>  Longitude, decimal degrees");
 	cli_println("                           (lat+lon+non-default name = self-advert)");
-	cli_println("set meshtimesync <on|off>  Mesh clock consensus correction");
+	cli_println("meshtimesync [on|off]      Mesh clock consensus: bare = state (dry-run)");
 	cli_println("");
 	cli_println("--- Configure: radio ---");
 	cli_println("set freq      <MHz|Hz>     300-1000 (e.g. 869.618 or 869618000)");
@@ -218,7 +218,6 @@ static void print_banner(void)
 	cli_println("get mqtt.tls               MQTT TLS on/off");
 	cli_println("get mqtt.user              MQTT username");
 	cli_println("get mqtt.iata              Location code");
-	cli_println("get meshtimesync           Time-sync consensus state (dry-run)");
 	cli_println("");
 	cli_println("--- System ---");
 	cli_println("reboot                     Restart the node");

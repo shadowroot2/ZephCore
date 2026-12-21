@@ -45,6 +45,20 @@ now too, and so do the BLUETOOTH, WIFI (to the end, before its restart) and brid
 low one for off. The counted beeps (two for tracking, three for sound, four for LEDs, five for GPS, six for Geo,
 seven for OFFGRID) stay with the button actions they tell apart.
 
+## CLI: on/off settings as short commands, help order
+
+These on/off settings are now short commands without `get`/`set`: bare shows the state, `on|off` switches it.
+- `meshtimesync [on|off]` on every role (repeater, room server, bridge, companion, observer); bare still shows the
+  dry-run, `default` still works on the CommonCLI roles.
+- `leds [on|off]`, `display.rotate [on|off]`, `input.rotate [on|off]` on every role.
+- `bl.wrist [on|off]`, `bl.tap [on|off]` (M8), `hourbeep [on|off]` (watches and boards with a buzzer and RTC).
+- `gps diag on|off` arms the module-configuration report; bare `gps diag` stays MeshCore's diagnostics, and
+  `get gps diag` reads the report. On a repeater it is in `help gps.diag`, the last line of `help gps`.
+
+The old `get/set` forms reply `Error: use <name> [on|off]`. Help groups list commands first, then `get/set` alphabetically: `help mesh`, `help extra`
+(`fall [on|off]`, `findme`, `offgrid [on|off]`, `steps [on|off]`); `help rf` and `rf.adv` are alphabetical;
+`help id` starts with `get public.key`; `sunset [on|off]` is in `help clock`, `steps [on|off]` in `help extra`.
+
 ## No restart notice at boot
 
 The companion no longer posts `Перезагрузка: <cause>` to the v-contact after every start. The cause stays in

@@ -330,7 +330,7 @@ Companions spread their originated floods with `getInitialFloodJitter()`, a fixe
 
 ### 4.9 Mesh Time Sync (Clock Consensus)
 
-ZephCore-only divergence from Arduino MeshCore (like the Adaptive Contention Window). A node senses its own clock error from the Ed25519-signed timestamps in other nodes' adverts and — **opt-in, default off** (`set meshtimesync on`) — corrects it automatically. There is no trusted reference clock on a mesh, so this is a *consensus estimation* problem: the node assumes the majority of tenured advert senders within 3 flood hops is right. User-facing doc: `MESHTIMESYNC.md` at the repo root.
+ZephCore-only divergence from Arduino MeshCore (like the Adaptive Contention Window). A node senses its own clock error from the Ed25519-signed timestamps in other nodes' adverts and — **opt-in, default off** (`meshtimesync on`) — corrects it automatically. There is no trusted reference clock on a mesh, so this is a *consensus estimation* problem: the node assumes the majority of tenured advert senders within 3 flood hops is right. User-facing doc: `MESHTIMESYNC.md` at the repo root.
 
 **Module**: `helpers/MeshTimeSync.{h,cpp}` — role-agnostic estimator, owns no clock. Each role feeds it verified adverts (`onAdvertHeard`), calls `tick()` periodically (15-min pacing internal), and applies STEP verdicts under its own policy.
 
@@ -361,7 +361,7 @@ ZephCore-only divergence from Arduino MeshCore (like the Adaptive Contention Win
 
 All policy timers (6 h rate limit, 7-day suppression, tenure, sample age) anchor on **uptime, never wall clock** — otherwise the very steps they govern would distort them.
 
-**CLI**: `set meshtimesync {on|off}`, `get meshtimesync` → state + live dry-run (eligible count, votes for/against, skew/radius, would-be verdict) + per-sender evidence table (full table over local USB; remote admin replies are summary-truncated to fit the packet). Sensing always runs, so the dry-run works before enabling.
+**CLI**: `meshtimesync [on|off]`; bare `meshtimesync` → state + live dry-run (eligible count, votes for/against, skew/radius, would-be verdict) + per-sender evidence table (full table over local USB; remote admin replies are summary-truncated to fit the packet). Sensing always runs, so the dry-run works before enabling.
 
 **Accepted limits**: a coordinated same-offset majority around a node captures it (no consensus survives that — Bitcoin timejacking lesson; mitigations: default-off, manual override, caps); sub-quorum islands abstain forever (bootstrap still heals dead clocks with 3 senders).
 
@@ -954,7 +954,7 @@ GPS: `gps`, `gps on/off/sync/setloc/advert`, `gps fix/once/period/fix_stats/diag
 Sensors: `sensor get/set/list` (upstream's `SensorManager` settings: `gps`)
 Companion extras: `autoshutdown [on|off]`, `get|set autoshutdown.threshold`, `get|set v.contact`, `get|set v.batteryalert`, `help`
 Stats: `stats-core/stats-radio/stats-packets`, `clear stats`
-Time: `clock`, `clock sync`, `time <epoch>`, `set meshtimesync on/off`
+Time: `clock`, `clock sync`, `time <epoch>`, `meshtimesync [on|off]`
 
 Repeater USB `help`/`?` bypasses the bounded command reply buffer and prints the
 complete role catalogue. Remote mesh admin uses categorical help: `help` lists
@@ -1213,7 +1213,7 @@ not grow.
 
 **Clock** (`adapters/clock/ZephyrRTCClock`): `setCurrentTime()` also writes the hardware RTC when the board has one (coalesced on the system work queue; a time outside 2000-2099 is not written), as upstream's `AutoDiscoverRTCClock` writes its chip; `seedCurrentTime()` is the boot restore, not written back. A chip is adopted at boot only once it is identified (`adapters/clock/ZephyrRTCDiscover.c`), because other parts can answer at the same address: a device is passed over when two reads each show a bit set that the chip's data sheet fixes at zero, or a time field out of range, and a time is restored only from a read in which every field is valid. An RV-3028 cleanly identified in 12-hour mode has its `twelve-hour-bit` cleared first, so the chip converts its own hours. No time is taken from a cleanly identified RV-3028 whose `twelve-hour-bit` register cannot be read or reads FFh, or whose clear or re-read fails. The time is written in each chip's own encoding (the RX8130CE takes a one-hot weekday, `weekday-one-hot` in its descriptor), and an RV-3028 whose descriptor carries `rv3028-eeprom-config` (the RAK12002 on a RAK4631) has that configuration, its backup switchover, stored in the chip's EEPROM. Without a hardware RTC, the last time read is kept in no-init memory (RTC slow memory on ESP32) and restored after a reset that keeps RAM (reboot, crash, watchdog), as upstream's `ESP32RTCClock`; a power cycle starts from 1970 again. `setCurrentTime()` steps to a time at or after the current second and slews to an earlier one (`helpers/ClockSlew.h`, ADR 0013): the clock runs at 11/12 until the lead is gone, never back; a new set during a slew starts from the time shown. The chip is written on a step and once a slew has finished; the no-init backup holds the time shown. `resetCurrentTime()` steps back (`clkreboot` only). The wall clock is the epoch offset plus kernel uptime, so it is as accurate as the system clock: the 32 kHz crystal on nRF52 (+15 to +19 ppm measured on a Wio Tracker L1) and the 40 MHz crystal on ESP32 awake (+24 ppm on a XIAO ESP32-S3), but in ESP32 light sleep the internal RC slow clock, which ran +170 to +490 ppm fast (LLD 13 §17).
 
-**LED master switch** (`helpers/led_gate.{c,h}`, `set leds on|off`, all roles): one process-wide
+**LED master switch** (`helpers/led_gate.{c,h}`, `leds [on|off]`, all roles): one process-wide
 flag every LED driver consults — heartbeat and unread-message LEDs in `helpers/ui/ui_common.c`, the
 `lora-tx-led` in `ZephyrBoard::onBeforeTransmit()`, and the message/shutdown flashes. It lives
 outside the UI layer because `ui_common.c` is only compiled when a UI is enabled, while a headless
@@ -1523,8 +1523,9 @@ Format holds Time (`clock.format`, `clock_12h`: 24h <-> 12h, `mesh_clock_format_
 the lit window 3, 5, 10, 15, 20, 30, 60 s, kept in `bl_window_ms` while the backlight is off) and Charge (`bl.charge`).
 The steps run on the mesh thread (`mesh_bl_timeout_toggle()`, `mesh_bl_window_step()`, `mesh_charge_light_step()`)
 and are saved; the page reads its values back from the display layer (`mc_display_get_backlight_pct()`,
-`mc_display_get_auto_off_window_ms()`, `mc_display_get_charge_light()`). The same settings are a watch's `help clock` CLI group (`UI_WATCH` in `ui_task.h` gates them, in `CommonCLI` too,
-so the server roles have none): `clock.format`
+`mc_display_get_auto_off_window_ms()`, `mc_display_get_charge_light()`). The same settings are in a watch's `help clock` CLI group, after `sunset [on|off]` that every companion lists there
+(`UI_WATCH` in `ui_task.h` gates them, in `CommonCLI` too, so the server roles have none; `steps` is in `help extra`):
+`clock.format`
 (`12|24`), `date.format` (`dd.mm.yyyy|yyyy-mm-dd`; the group lists no ranges in the app and remote help, which
 would not fit 158 bytes with them), and
 `clock.timeout` (the clock face delay, 5-300 s), while `bl [on|off]`, `bl.timeout`, `bl.night_start`/`bl.night_end`

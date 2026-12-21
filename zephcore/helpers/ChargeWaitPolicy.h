@@ -78,15 +78,20 @@ inline uint8_t chargeWaitExit(NodePrefs &p, uint8_t buzzer_mode)
  * the wait ends. Trailing whitespace is ignored, as by the CLI. */
 inline bool chargeWaitParksCommand(const char *line)
 {
+	/* A prefix followed by a value; a bare word as itself. */
 	static const char *const prefixes[] = {
-		"set repeat ", "set leds ", "set meshtimesync ", "gps period ",
+		"set repeat ", "leds ", "meshtimesync ", "gps period ",
 	};
 	static const char *const words[] = {
-		"leds on", "leds off", "gps on", "gps off", "gps once",
+		"gps on", "gps off", "gps once",
 	};
 
 	for (const char *p : prefixes) {
-		if (strncmp(line, p, strlen(p)) == 0) return true;
+		const size_t n = strlen(p);
+		if (strncmp(line, p, n) != 0) continue;
+		const char *rest = line + n;
+		while (*rest == ' ' || *rest == '\r' || *rest == '\n' || *rest == '\t') rest++;
+		if (*rest != '\0') return true;
 	}
 	for (const char *w : words) {
 		const size_t n = strlen(w);

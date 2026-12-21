@@ -926,7 +926,7 @@ void ui_led_set_ble_enabled(bool enabled)
 
 /*
  * Strong override of the weak hook in led_gate.c: react to a gate change from
- * anywhere (UI toggle, "set leds", boot). Stops or restarts the heartbeat cycle
+ * anywhere (UI toggle, "leds", boot). Stops or restarts the heartbeat cycle
  * and refreshes the UI's LED page. The gate flag itself is already set by the
  * time we get here — do NOT call back into ui_set_leds_disabled() from here.
  */
@@ -1047,7 +1047,7 @@ void ui_led_force_tx(void)
 
 /* Flash the heartbeat LED 3 times on shutdown.
  * Used as a visual power-off indicator when the buzzer is muted.
- * Suppressed by "set leds off" — a node the user asked to keep dark stays dark
+ * Suppressed by "leds off" — a node the user asked to keep dark stays dark
  * even at power-off. */
 void ui_led_flash_shutdown(void)
 {

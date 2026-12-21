@@ -19,7 +19,7 @@ LoRa CLI, capability оборудования и ограничения опас
 Сборка без GPS (`scripts/shadow_build.sh <плата> <роль> nogps`, это
 `CONFIG_ZEPHCORE_NO_GPS`) убирает из прошивки всё, что связано с приёмником:
 команды `gps` (статус), `gps on|off|once|sync|fix|fix_stats|period|firstfix`,
-`get gps diag`, `get/set gps duty|standby`, группы
+`gps diag [on|off]`, `get gps diag`, `get/set gps duty|standby`, группы
 `nav` и `geo`, команды `tracking` и экраны GPS/NAV/TRACKING. Ручная позиция
 остаётся — `get/set lat`, `get/set lon`, `gps setloc|advert` (приложение
 задаёт координаты ими). Одинаково для companion и repeater/room server.
@@ -182,10 +182,10 @@ get/set ble.name
 ```text
 help
 ├─ id
+│  ├─ get public.key
 │  ├─ get role
 │  ├─ get/set name
 │  ├─ get/set owner.info
-│  ├─ get public.key
 │  └─ set prv.key
 ├─ access
 │  ├─ alerts join [<token>|y]
@@ -204,18 +204,18 @@ help
 ├─ rf
 │  ├─ get freq
 │  ├─ get freqerr (LR2021)
+│  ├─ get/set af
+│  ├─ get/set dutycycle
+│  ├─ get/set path.hash.mode
 │  ├─ get/set radio
 │  ├─ get/set tx
-│  ├─ get/set af
-│  ├─ get/set path.hash.mode
-│  ├─ get/set dutycycle
 │  ├─ tempradio <freq> <bw> <sf> <cr> <minutes>
 │  └─ help rf.adv
 ├─ rf.adv (из последней строки help rf, в списке групп нет)
 │  ├─ get/set extra.sf (LR2021)
 │  ├─ get/set int.thresh
-│  ├─ get/set radio.rxgain (кроме SX127x)
 │  ├─ get/set radio.fem.rxgain (при lna-bypass-gpios)
+│  ├─ get/set radio.rxgain (кроме SX127x)
 │  └─ get/set rxduty (кроме SX127x)
 ├─ region
 │  ├─ region
@@ -234,11 +234,11 @@ help
 ├─ mesh
 │  ├─ advert
 │  ├─ advert.zerohop
-│  ├─ get/set repeat
+│  ├─ meshtimesync [on|off]
 │  ├─ get/set advert.interval
 │  ├─ get/set loop.detect
-│  ├─ get/set meshtimesync
 │  ├─ get/set multi.acks
+│  ├─ get/set repeat
 │  └─ get/set twin.guard
 ├─ flood
 │  ├─ get/set flood.advert.interval
@@ -252,18 +252,21 @@ help
 ├─ gps
 │  ├─ gps [on|off|once|sync|fix|fix_stats|period|firstfix|setloc|advert] (при GNSS)
 │  ├─ gps advert (без GNSS)
-│  ├─ get gps diag (при GNSS)
 │  ├─ get/set gps duty (при GNSS)
 │  ├─ get/set gps standby (при GNSS)
 │  ├─ get/set lat
-│  └─ get/set lon
+│  ├─ get/set lon
+│  └─ help gps.diag (при GNSS)
+├─ gps.diag (при GNSS; в списке групп нет, ссылка — последняя строка gps)
+│  ├─ gps diag [on|off]
+│  └─ get gps diag
 ├─ ui (при светодиодах или дисплее)
-│  ├─ get/set leds (при светодиодах)
+│  ├─ display.rotate [on|off] (при поддержке поворота панели)
+│  ├─ input.rotate [on|off] (при дисплее)
+│  ├─ leds [on|off] (при светодиодах)
 │  ├─ get/set leds.brightness (при светодиодах)
 │  ├─ get/set leds.hb (при heartbeat LED)
 │  ├─ get/set leds.radio (при radio LED; на ThinkNode M8 — вспышка подсветки)
-│  ├─ get/set display.rotate (при поддержке поворота панели)
-│  ├─ get/set input.rotate (при дисплее)
 │  ├─ get/set tz.offset (при дисплее)
 │  └─ help light (при подсветке)
 ├─ light (при подсветке; в списке групп нет, ссылка — последняя строка ui)
@@ -364,20 +367,20 @@ help
 - `log` — при `CONFIG_LOG`. Файла журнала у репиттера нет, поэтому `log erase`
   и выгрузка `log` в help отсутствуют.
 
-`set repeat` на платах с off-grid режимом тоже выполняется удалённо и сразу переводит узел на off-grid частоту. `leds [on|off]` и `bl [on|off]` работают удалённо, но в `help ui` не перечислены.
+`set repeat` на платах с off-grid режимом тоже выполняется удалённо и сразу переводит узел на off-grid частоту. `bl [on|off]` работает удалённо, но в `help ui` не перечислен.
 
 Максимальный размер группы: 158 байт с NUL. `rf` LR2021 — 135/158, `rf.adv` — 97/158,
-`mesh` — 135/158, `cad` — 147/158 (SX127x — 20/158), `stat` — 126/158, список групп — 158/158 (подсказка в конце — `help <grp>`), `flood` — 100/158, `gps` — 141/158, `ui` — 153/158, `bat` — 129/158, `alerts` — 138/158, `access` — 143/158, `bridge` BLE — 88/158, ESP-NOW — 53/158, `bridge.cfg` — 88/158.
+`mesh` — 136/158, `cad` — 147/158 (SX127x — 20/158), `stat` — 126/158, список групп — 158/158 (подсказка в конце — `help <grp>`), `flood` — 100/158, `gps` — 142/158, `gps.diag` — 31/158, `ui` — 148/158, `bat` — 129/158, `alerts` — 138/158, `access` — 143/158, `bridge` BLE — 88/158, ESP-NOW — 53/158, `bridge.cfg` — 88/158.
 
 ### Вид `help mesh` и `help flood` на устройстве
 
 ```text
 advert[.zerohop]
-get/set repeat
+meshtimesync [on|off]
 get/set advert.interval
 get/set loop.detect
-get/set meshtimesync
 get/set multi.acks
+get/set repeat
 get/set twin.guard
 ```
 
@@ -393,12 +396,12 @@ get/set flood.max.unscoped
 ### Вид `help ui` на устройстве — максимальная конфигурация
 
 ```text
-get/set leds
+display.rotate [on|off]
+input.rotate [on|off]
+leds [on|off]
 get/set leds.brightness
 get/set leds.hb
 get/set leds.radio
-get/set display.rotate
-get/set input.rotate
 get/set tz.offset
 help light
 ```
@@ -414,11 +417,11 @@ help light
 ```text
 get freq
 get freqerr
+get/set af
+get/set dutycycle
+get/set path.hash.mode
 get/set radio
 get/set tx
-get/set af
-get/set path.hash.mode
-get/set dutycycle
 tempradio f bw sf cr min
 help rf.adv
 ```
@@ -426,8 +429,8 @@ help rf.adv
 ```text
 get/set extra.sf
 get/set int.thresh
-get/set radio.rxgain
 get/set radio.fem.rxgain
+get/set radio.rxgain
 get/set rxduty
 ```
 

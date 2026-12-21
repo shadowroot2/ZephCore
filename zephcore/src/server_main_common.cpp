@@ -659,9 +659,9 @@ mesh::ZephyrRNG zephyr_rng;
 SimpleMeshTables mesh_tables;
 
 /* Strong override of the weak stub in ui_mesh_actions_stubs.c: keep the prefs
- * copy in step when the LEDs page toggles, so "get leds" reports what the node
+ * copy in step when the LEDs page toggles, so "leds" reports what the node
  * is actually doing. RAM only — a server has no deferred-save path off the UI
- * thread, so a UI toggle lasts until reboot; "set leds" is what persists. */
+ * thread, so a UI toggle lasts until reboot; "leds on|off" is what persists. */
 extern "C" void mesh_set_leds_disabled(bool disabled)
 {
 	if (server_role) {

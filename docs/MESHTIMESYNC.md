@@ -18,7 +18,7 @@ saved setting is kept.
 ## How to switch it on
 
 ```
-set meshtimesync on
+meshtimesync on
 ```
 
 over the USB serial CLI or remote admin (repeaters, room servers, observers).
@@ -28,7 +28,7 @@ the same command on the USB text CLI.
 Check what it is doing with:
 
 ```
-get meshtimesync
+meshtimesync
 ```
 
 This shows a live view even while the feature is off — how many trustworthy
@@ -49,7 +49,7 @@ worth watching that dry-run output for a day before (and after) enabling.
   reboot needs only 3 agreeing senders to recover).
 - Room servers and companions never step backward (that would break message
   ordering / get their messages dropped as replays); a backward verdict is
-  only reported in `get meshtimesync`.
+  only reported in `meshtimesync`.
 
 ## Drawbacks and honest limitations
 
@@ -59,12 +59,12 @@ worth watching that dry-run output for a day before (and after) enabling.
 - If most nodes around you share the SAME wrong time (it happens — one
   region of the live mesh has a 60+ node island that is 28 hours fast), your
   node may step toward them. The damage is bounded to 4 hours per day and
-  every step is visible in the logs and in `get meshtimesync`.
+  every step is visible in the logs and in `meshtimesync`.
 - A backward correction is not a step: the clock runs at 11/12 speed until
   it reaches the mesh time (an hour takes 12 hours), so it never goes back
-  and nothing is muted. `get meshtimesync` counts it as a step all the same.
+  and nothing is muted. `meshtimesync` counts it as a step all the same.
 - Worst case — a coordinated wrong majority around you: turn it off
-  (`set meshtimesync off`) and set the clock manually, which also arms the
+  (`meshtimesync off`) and set the clock manually, which also arms the
   7-day protection.
 
 ## Recovery recipe

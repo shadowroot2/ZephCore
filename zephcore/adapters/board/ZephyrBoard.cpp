@@ -435,7 +435,7 @@ const char *ZephyrBoard::getManufacturerName() const
 
 void ZephyrBoard::onBeforeTransmit()
 {
-	/* Honour the LED master gate ("set leds off"), night mode and then the activity mode
+	/* Honour the LED master gate ("leds off"), night mode and then the activity mode
 	 * ("set leds.radio"). On a headless repeater this is the only LED that ever
 	 * lights, so both have to be checked here and not just in the UI layer.
 	 * onAfterTransmit() still clears the pin unconditionally, so a gate or mode

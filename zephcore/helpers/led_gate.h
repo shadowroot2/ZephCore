@@ -12,7 +12,7 @@
  * compiled when a UI is enabled, while a repeater with no display still has a
  * blinking lora-tx-led that users want to be able to shut off.
  *
- * Set from persisted prefs at boot, and live via "set leds on|off" (all roles)
+ * Set from persisted prefs at boot, and live via "leds [on|off]" (all roles)
  * or the UI LED toggle page (companions with buttons/joystick).
  */
 
@@ -107,7 +107,7 @@ void zephcore_leds_ui_sync(bool disabled);
 #define LEDS_HB_MAX     LEDS_HB_OFF
 
 /*
- * Per-LED modes, below the master gate ("set leds off" wins). Lock-free
+ * Per-LED modes, below the master gate ("leds off" wins). Lock-free
  * snapshots: the consumers run on other threads than the CLI that writes.
  */
 uint8_t zephcore_leds_radio_mode(void);

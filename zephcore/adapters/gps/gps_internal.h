@@ -95,7 +95,7 @@ void gps_dump_gpio_states(void);
 /* ---- gps_module_cfg.cpp ---- */
 /* Boot only: configure the module (see the file). */
 void gps_module_configure(void);
-/* Re-run the UART configuration when `set gps diag 1` asked for it. */
+/* Re-run the UART configuration when `gps diag on` asked for it. */
 void gps_diag_maybe_reconfigure(void);
 #if HAS_GPS_UART && defined(CONFIG_ZEPHCORE_GPS_REAPPLY)
 /* CONFIG_ZEPHCORE_GPS_REAPPLY: write the step-th re-sent setting blind

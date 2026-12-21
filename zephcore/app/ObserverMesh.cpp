@@ -323,6 +323,21 @@ bool ObserverMesh::handleCLI(const char *command, char *reply, int reply_size)
 		return true;  /* caller prints the banner */
 	}
 
+	/* ---- meshtimesync [on|off]: bare, the consensus state ---- */
+	if (strcmp(command, "meshtimesync") == 0) {
+		_timesync.formatStatus(reply, reply_size,
+				       _rtc ? _rtc->getCurrentTime() : 0,
+				       (uint32_t)(k_uptime_get() / 1000),
+				       _prefs.meshtimesync != 0);
+		return true;
+	}
+	if (strcmp(command, "meshtimesync on") == 0 || strcmp(command, "meshtimesync off") == 0) {
+		_prefs.meshtimesync = strcmp(command, "meshtimesync on") == 0 ? 1 : 0;
+		_store->savePrefs(_prefs);
+		snprintf(reply, reply_size, "meshtimesync=%s", _prefs.meshtimesync ? "on" : "off");
+		return true;
+	}
+
 	/* ---- get commands ---- */
 	if (memcmp(command, "get ", 4) == 0) {
 		const char *key = command + 4;
@@ -378,12 +393,6 @@ bool ObserverMesh::handleCLI(const char *command, char *reply, int reply_size)
 		} else if (strcmp(key, "mqtt.port") == 0) {
 			snprintf(reply, reply_size, "%u",
 				 (_creds) ? (unsigned)_creds->mqtt_port : 8883u);
-
-		} else if (strcmp(key, "meshtimesync") == 0) {
-			_timesync.formatStatus(reply, reply_size,
-					       _rtc ? _rtc->getCurrentTime() : 0,
-					       (uint32_t)(k_uptime_get() / 1000),
-					       _prefs.meshtimesync != 0);
 
 		} else if (strcmp(key, "mqtt.tls") == 0) {
 			snprintf(reply, reply_size, "%u",
@@ -491,19 +500,6 @@ bool ObserverMesh::handleCLI(const char *command, char *reply, int reply_size)
 				snprintf(reply, reply_size, "cr=%u", _prefs.cr);
 			} else {
 				snprintf(reply, reply_size, "ERR cr must be 5-8");
-			}
-
-		} else if ((val = find_val(rest, "meshtimesync")) != nullptr) {
-			if (strcmp(val, "on") == 0) {
-				_prefs.meshtimesync = 1;
-				_store->savePrefs(_prefs);
-				snprintf(reply, reply_size, "meshtimesync=on");
-			} else if (strcmp(val, "off") == 0) {
-				_prefs.meshtimesync = 0;
-				_store->savePrefs(_prefs);
-				snprintf(reply, reply_size, "meshtimesync=off");
-			} else {
-				snprintf(reply, reply_size, "ERR must be on or off");
 			}
 
 		} else if (!_creds) {

@@ -97,7 +97,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 		" | sys\nhelp <grp>");  /* <grp>, not <group>: the full list is 158 bytes */
 	REMOTE_HELP_STRING(id,
-		"get role\nget/set name\nget/set owner.info\nget public.key\nset prv.key");
+		"get public.key\nget role\nget/set name\nget/set owner.info\nset prv.key");
 	/* As the companion's rf / rf.adv; rf.adv is reached from the last line
 	 * of rf, the group list has no room for it. */
 	REMOTE_HELP_STRING(rf,
@@ -105,18 +105,18 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #if defined(CONFIG_ZEPHCORE_RADIO_LR2021)
 		"get freqerr\n"
 #endif
-		"get/set radio\nget/set tx\nget/set af\nget/set path.hash.mode\n"
-		"get/set dutycycle\ntempradio f bw sf cr min\nhelp rf.adv");
+		"get/set af\nget/set dutycycle\nget/set path.hash.mode\nget/set radio\n"
+		"get/set tx\ntempradio f bw sf cr min\nhelp rf.adv");
 	REMOTE_HELP_STRING(rf_adv,
 #if defined(CONFIG_ZEPHCORE_RADIO_LR2021)
 		"get/set extra.sf\n"
 #endif
 		"get/set int.thresh"
-#if !defined(CONFIG_ZEPHCORE_RADIO_SX127X)
-		"\nget/set radio.rxgain"
-#endif
 #if REPEATER_HELP_HAS_FEM
 		"\nget/set radio.fem.rxgain"
+#endif
+#if !defined(CONFIG_ZEPHCORE_RADIO_SX127X)
+		"\nget/set radio.rxgain"
 #endif
 #if REPEATER_HELP_HAS_CAD
 		"\nget/set rxduty"
@@ -134,8 +134,8 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 		);
 	REMOTE_HELP_STRING(mesh,
-		"advert[.zerohop]\nget/set repeat\nget/set advert.interval\n"
-		"get/set loop.detect\nget/set meshtimesync\nget/set multi.acks\n"
+		"advert[.zerohop]\nmeshtimesync [on|off]\nget/set advert.interval\n"
+		"get/set loop.detect\nget/set multi.acks\nget/set repeat\n"
 		"get/set twin.guard");
 	REMOTE_HELP_STRING(flood,
 		"get/set flood.advert.interval\nget/set flood.max\n"
@@ -148,19 +148,25 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 	REMOTE_HELP_STRING(access,
 		"alerts join [<token>|y]\npassword <value>\nsetperm <permissions> <pubkey>\n"
 		"get/set alerts.group.key\nget/set alerts.private\nget/set guest.password");
-	REMOTE_HELP_STRING(gps,
 #if REPEATER_HELP_HAS_GNSS
+	REMOTE_HELP_STRING(gps,
 		"gps [on|off|once|sync|fix|fix_stats|period|firstfix|setloc|advert]\n"
-		"get gps diag\n"
-		"get/set gps duty\nget/set gps standby\n"
+		"get/set gps duty\nget/set gps standby\nget/set lat\nget/set lon\nhelp gps.diag");
+	/* Reached from the last line of gps: the group list has no room for it. */
+	REMOTE_HELP_STRING(gps_diag, "gps diag [on|off]\nget gps diag");
 #else
-		"gps advert\n"
+	REMOTE_HELP_STRING(gps, "gps advert\nget/set lat\nget/set lon");
 #endif
-		"get/set lat\nget/set lon");
 #if REPEATER_HELP_HAS_UI
 	REMOTE_HELP_STRING(ui,
+#if REPEATER_HELP_HAS_DISPLAY
+#if REPEATER_HELP_HAS_DISPLAY_ROTATE
+		"\ndisplay.rotate [on|off]"
+#endif
+		"\ninput.rotate [on|off]"
+#endif
 #if REPEATER_HELP_HAS_LEDS
-		"\nget/set leds\nget/set leds.brightness"
+		"\nleds [on|off]\nget/set leds.brightness"
 #endif
 #if REPEATER_HELP_HAS_HB_LED
 		"\nget/set leds.hb"
@@ -169,10 +175,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"\nget/set leds.radio"
 #endif
 #if REPEATER_HELP_HAS_DISPLAY
-#if REPEATER_HELP_HAS_DISPLAY_ROTATE
-		"\nget/set display.rotate"
-#endif
-		"\nget/set input.rotate\nget/set tz.offset"
+		"\nget/set tz.offset"
 #if MC_DISPLAY_HAS_BACKLIGHT
 		"\nhelp light"
 #endif
@@ -306,6 +309,9 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 	if (strcmp(line, "help flood") == 0) return flood;
 	if (strcmp(line, "help find") == 0) return find;
 	if (strcmp(line, "help gps") == 0) return gps;
+#if REPEATER_HELP_HAS_GNSS
+	if (strcmp(line, "help gps.diag") == 0) return gps_diag;
+#endif
 #if REPEATER_HELP_HAS_UI
 	if (strcmp(line, "help ui") == 0) return ui + 1;  /* lines start with \n */
 #endif

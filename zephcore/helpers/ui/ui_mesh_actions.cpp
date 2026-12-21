@@ -640,7 +640,7 @@ static void settings_apply(uint32_t settings)
 	}
 	if (settings & BIT(MESH_SETTING_FLASH)) {
 		if (p.leds_disabled || p.leds_radio_mode == LEDS_RADIO_OFF) {
-			settings_cli("set leds on");
+			settings_cli("leds on");
 			settings_cli("set leds.radio tx");
 		} else {
 			settings_cli(p.leds_radio_mode == LEDS_RADIO_TX ? "set leds.radio rx" :
@@ -650,19 +650,19 @@ static void settings_apply(uint32_t settings)
 		ui_set_leds_disabled(p.leds_disabled != 0);
 	}
 	if (settings & BIT(MESH_SETTING_ROTATE)) {
-		settings_cli(p.display_rotate ? "set display.rotate off" : "set display.rotate on");
+		settings_cli(p.display_rotate ? "display.rotate off" : "display.rotate on");
 		settings_toggle_sound(s_mesh->prefs.display_rotate != 0);
 	}
 	if (settings & BIT(MESH_SETTING_INPUT)) {
-		settings_cli(p.input_rotate ? "set input.rotate off" : "set input.rotate on");
+		settings_cli(p.input_rotate ? "input.rotate off" : "input.rotate on");
 		settings_toggle_sound(s_mesh->prefs.input_rotate != 0);
 	}
 	if (settings & BIT(MESH_SETTING_WRIST)) {
-		settings_cli(p.bl_wrist ? "set bl.wrist off" : "set bl.wrist on");
+		settings_cli(p.bl_wrist ? "bl.wrist off" : "bl.wrist on");
 		settings_toggle_sound(s_mesh->prefs.bl_wrist != 0);
 	}
 	if (settings & BIT(MESH_SETTING_TAP)) {
-		settings_cli(p.bl_tap ? "set bl.tap off" : "set bl.tap on");
+		settings_cli(p.bl_tap ? "bl.tap off" : "bl.tap on");
 		settings_toggle_sound(s_mesh->prefs.bl_tap != 0);
 	}
 	if (settings & BIT(MESH_SETTING_STEPS)) {
@@ -675,7 +675,7 @@ static void settings_apply(uint32_t settings)
 	}
 #if UI_ALARMS
 	if (settings & BIT(MESH_SETTING_CHIME)) {
-		settings_cli(p.chime ? "set hourbeep off" : "set hourbeep on");
+		settings_cli(p.chime ? "hourbeep off" : "hourbeep on");
 		settings_toggle_sound(s_mesh->prefs.chime != 0);
 	}
 #endif

@@ -173,12 +173,12 @@ TEST(charge_wait_resume_pct, "UNIT-POLICY-006", "Charge wait ends 5 points above
     CHECK(chargeWaitResumePct(100) == 100);
 }
 TEST(charge_wait_parked_commands, "UNIT-POLICY-007", "Charge wait refuses the commands that change what it parks, nothing else") {
-    for (const char *c : {"set repeat on", "set repeat off", "set leds on", "leds on", "leds off ",
-                          "gps on", "gps off", "gps once", "gps period 300", "set meshtimesync off"}) {
+    for (const char *c : {"set repeat on", "set repeat off", "leds 1", "leds on", "leds off ",
+                          "gps on", "gps off", "gps once", "gps period 300", "meshtimesync off"}) {
         CHECK(chargeWaitParksCommand(c));
     }
-    for (const char *c : {"get repeat", "get leds", "leds", "gps", "gps sync", "gps fix", "gps period",
-                          "get meshtimesync", "set leds.brightness 50", "set leds.hb off", "gps onx",
+    for (const char *c : {"get repeat", "leds", "gps", "gps sync", "gps fix", "gps period",
+                          "meshtimesync", "meshtimesync ", "leds ", "set leds.brightness 50", "set leds.hb off", "gps onx",
                           "chargewait off", "chargewait", "autoshutdown off"}) {
         CHECK(!chargeWaitParksCommand(c));
     }

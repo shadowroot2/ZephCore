@@ -5228,22 +5228,18 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 	if (
 #if ZEPHCORE_HAS_GPS
 	    strcmp(line, "gps diag") == 0 ||
+	    strncmp(line, "gps diag ", 9) == 0 ||
 	    strcmp(line, "get gps diag") == 0 ||
-	    strcmp(line, "set gps diag") == 0 ||
-	    strncmp(line, "set gps diag ", 13) == 0 ||
 #endif
 	    strcmp(line, "get multi.acks") == 0 ||
 	    strcmp(line, "set multi.acks") == 0 ||
 	    strncmp(line, "set multi.acks ", 15) == 0 ||
-	    strncmp(line, "set leds ", 9) == 0 ||
 	    strncmp(line, "set buzzer ", 11) == 0) return;
 #if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
-	if (strcmp(line, "get display.rotate") == 0 ||
-	    strcmp(line, "set display.rotate") == 0 ||
-	    strncmp(line, "set display.rotate ", 19) == 0 ||
-	    strcmp(line, "get input.rotate") == 0 ||
-	    strcmp(line, "set input.rotate") == 0 ||
-	    strncmp(line, "set input.rotate ", 17) == 0) return;
+	if (strcmp(line, "display.rotate") == 0 ||
+	    strncmp(line, "display.rotate ", 15) == 0 ||
+	    strcmp(line, "input.rotate") == 0 ||
+	    strncmp(line, "input.rotate ", 13) == 0) return;
 #endif
 	const char *aliased = companion_cli_alias_command(line);
 	if (aliased != nullptr) line = aliased;

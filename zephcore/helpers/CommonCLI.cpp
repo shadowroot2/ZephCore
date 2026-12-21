@@ -9,6 +9,7 @@
 #include "buzzer_gate.h"
 #include "pm_sleep_guard.h"
 #include <helpers/ui/ui_task.h>
+#include "cli_short_setting.h"
 #include <helpers/ui/ui_timezone.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #include <helpers/ui/display.h>
@@ -444,14 +445,46 @@ void CommonCLI::scheduleReboot(uint8_t type)
  * not fold the input buffer: a value can be the second token (`password
  * <value>`). */
 void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, char* reply) {
+	/* On/off settings as short commands (cli_short_setting.h). */
+	static const char *const short_keys[] = {
 #if ZEPHCORE_HAS_LEDS
-	/* "leds [on|off]": the short form of get/set leds, as on a companion. */
-	if (strcmp(command, "leds") == 0) {
-		command = "get leds";
-	} else if (strcmp(command, "leds on") == 0) {
-		command = "set leds on";
-	} else if (strcmp(command, "leds off") == 0) {
-		command = "set leds off";
+		"leds",
+#endif
+#if UI_WRIST_WAKE
+		"bl.wrist",
+#endif
+#if UI_TAP_WAKE
+		"bl.tap",
+#endif
+#if UI_ALARM_CLOCK
+		"hourbeep",
+#endif
+		"display.rotate", "input.rotate",
+	};
+	char short_line[48];
+
+	for (const char *key : short_keys) {
+		const cli_short_result r = cli_short_setting(command, key, short_line, sizeof(short_line));
+
+		if (r == CLI_SHORT_OLD_FORM) {
+			snprintf(reply, CLI_REPLY_SIZE, "Error: use %s [on|off]", key);
+			return;
+		}
+		if (r == CLI_SHORT_REWRITTEN) {
+			command = short_line;
+			break;
+		}
+	}
+#if ZEPHCORE_HAS_GPS
+	/* "gps diag [on|off]": bare is upstream's diagnostics; on|off arms the
+	 * module-configuration report that "get gps diag" reads. */
+	if (strcmp(command, "set gps diag") == 0 || strncmp(command, "set gps diag ", 13) == 0) {
+		strcpy(reply, "Error: use gps diag [on|off]");
+		return;
+	}
+	if (strncmp(command, "gps diag ", 9) == 0) {
+		snprintf(short_line, sizeof(short_line), "set %s", command);
+		command = short_line;
 	}
 #endif
 	if (handleRadioCmd(sender_timestamp, command, reply)) {  // is a radio CLI command?
@@ -690,6 +723,31 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 	} else if (memcmp(command, "clear stats", 11) == 0) {
 		_callbacks->clearStats();
 		strcpy(reply, "(OK - stats reset)");
+	/* "meshtimesync [on|off|default]": bare, the consensus state. */
+	} else if (strcmp(command, "meshtimesync") == 0) {
+		MeshTimeSync* ts = _callbacks->getMeshTimeSync();
+		if (ts == nullptr) {
+			strcpy(reply, "not available");
+		} else {
+			/* Only the local USB CLI (sender_timestamp == 0) gets the
+			 * full evidence table; remote replies are truncated to the
+			 * packet buffer. */
+			size_t cap = replyCap(sender_timestamp);
+			ts->formatStatus(reply, cap, getRTCClock()->getCurrentTime(),
+					 (uint32_t)(k_uptime_get() / 1000),
+					 _prefs->meshtimesync != 0);
+		}
+	} else if (memcmp(command, "meshtimesync ", 13) == 0) {
+		int on = cliOnOff(&command[13], cliDefaults()->meshtimesync);
+		if (_callbacks->getMeshTimeSync() == nullptr) {
+			strcpy(reply, "not available");
+		} else if (on < 0) {
+			strcpy(reply, "Error: must be on, off or default");
+		} else {
+			_prefs->meshtimesync = (uint8_t)on;
+			savePrefs();
+			snprintf(reply, CLI_REPLY_SIZE, "OK - meshtimesync %s", on ? "on" : "off");
+		}
 	/*
 	 * GET commands
 	 */
@@ -1685,19 +1743,6 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		if (shown == 0) {
 			strcpy(reply, "No extra SF configured");
 		}
-	} else if (memcmp(config, "meshtimesync", 12) == 0) {
-		MeshTimeSync* ts = _callbacks->getMeshTimeSync();
-		if (ts == nullptr) {
-			strcpy(reply, "not available");
-		} else {
-			/* Only the local USB CLI (sender_timestamp == 0) gets the
-			 * full evidence table; remote replies are truncated to the
-			 * packet buffer. */
-			size_t cap = replyCap(sender_timestamp);
-			ts->formatStatus(reply, cap, getRTCClock()->getCurrentTime(),
-					 (uint32_t)(k_uptime_get() / 1000),
-					 _prefs->meshtimesync != 0);
-		}
 	} else {
 		snprintf(reply, CLI_REPLY_SIZE, "??: %s", config);
 	}
@@ -1708,7 +1753,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 #if ZEPHCORE_HAS_LEDS
 	if (memcmp(config, "leds.radio ", 11) == 0) {
 		/* What the LoRa activity LED reacts to. Below the master switch:
-		 * "set leds off" keeps it dark whatever this says. */
+		 * "leds off" keeps it dark whatever this says. */
 		int m = cliModeValue(LEDS_RADIO_NAMES, 4, &config[11],
 				     cliDefaults()->leds_radio_mode);
 		if (m < 0) {
@@ -2474,7 +2519,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		}
 #if ZEPHCORE_HAS_GPS
 	} else if (memcmp(config, "gps diag", 8) == 0) {
-		// set gps diag <0|1|on|off> — arm module-configuration reporting.
+		// gps diag [on|off] — arm module-configuration reporting.
 		// Not persisted: clears on reboot, by design.
 		/* Not persisted, so "default" means the boot state: off. */
 		int val = cliOnOff(config + 8, 0);
@@ -2487,7 +2532,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 				strcpy(reply, "OK - gps diag off");
 			}
 		} else {
-			strcpy(reply, "usage: set gps diag <0|1|on|off>");
+			strcpy(reply, "usage: gps diag [on|off]");
 		}
 	} else if (memcmp(config, "gps standby", 11) == 0) {
 		// set gps standby <seconds> | default   (0 = always the full power-off)
@@ -2533,17 +2578,6 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			else snprintf(reply, CLI_REPLY_SIZE, "OK - gps duty=%u s", (unsigned)val);
 		}
 #endif
-	} else if (memcmp(config, "meshtimesync ", 13) == 0) {
-		int on = cliOnOff(&config[13], cliDefaults()->meshtimesync);
-		if (_callbacks->getMeshTimeSync() == nullptr) {
-			strcpy(reply, "not available");
-		} else if (on < 0) {
-			strcpy(reply, "Error: must be on, off or default");
-		} else {
-			_prefs->meshtimesync = (uint8_t)on;
-			savePrefs();
-			snprintf(reply, CLI_REPLY_SIZE, "OK - meshtimesync %s", on ? "on" : "off");
-		}
 	} else {
 		snprintf(reply, CLI_REPLY_SIZE, "unknown config: %.230s", config);
 	}

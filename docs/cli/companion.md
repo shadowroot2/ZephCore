@@ -20,29 +20,29 @@
 
 ### BLE CLI: Companion
 
-Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | tracking | nav | geo | wifi | sos | alerts | extra | ui | light | clock | alarm | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `light` — при подсветке, `clock` — всегда (на часах — ещё `clock.format`, `clock.timeout`, `date.format`, на M8, M3, T1000-E — `steps`), `alarm` — у companion с зуммером на часах или без экрана с RTC (ThinkNode M1, M3, M5, M6, M8, Muzi Works R1 Neo, MeshTracker X1); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
+Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | tracking | nav | geo | wifi | sos | alerts | extra | ui | light | clock | alarm | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `light` — при подсветке, `clock` — всегда (`sunset`; на часах — ещё `clock.format`, `clock.timeout`, `date.format`), `steps` — в `extra` на M8, M3, T1000-E, `alarm` — у companion с зуммером на часах или без экрана с RTC (ThinkNode M1, M3, M5, M6, M8, Muzi Works R1 Neo, MeshTracker X1); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
 
 ```text
 help
 ├─ id
+│  ├─ get public.key
 │  ├─ get role
 │  ├─ get/set ble.name
 │  ├─ get/set name
 │  ├─ get/set owner.info
 │  ├─ get/set prv.key
-│  ├─ get public.key
 │  └─ get/set pin
 ├─ rf
-│  ├─ get/set freq
-│  ├─ get/set radio
-│  ├─ get/set tx
 │  ├─ get/set af
-│  ├─ get/set path.hash.mode
 │  ├─ get/set dutycycle
 │  ├─ get/set extra.sf
+│  ├─ get/set freq
 │  ├─ get/set int.thresh
+│  ├─ get/set path.hash.mode
+│  ├─ get/set radio
+│  ├─ get/set radio.fem.rxgain
 │  ├─ get/set radio.rxgain
-│  └─ get/set radio.fem.rxgain
+│  └─ get/set tx
 ├─ cad
 │  ├─ get cad
 │  ├─ get lbt.stats
@@ -55,12 +55,12 @@ help
 ├─ mesh
 │  ├─ advert
 │  ├─ advert.zerohop
+│  ├─ meshtimesync [on|off]
 │  ├─ get/set advert.interval
 │  ├─ get/set flood.advert.interval
 │  ├─ get/set flood.max
 │  ├─ get/set flood.max.advert
-│  ├─ get/set flood.max.unscoped
-│  └─ get/set meshtimesync
+│  └─ get/set flood.max.unscoped
 ├─ quick-reply                  (при дисплее)
 │  ├─ reply get <n> (1..7)
 │  └─ reply set <n> <text> (max 30 chars)
@@ -113,33 +113,33 @@ help
 │  ├─ get/set alerts.group.key
 │  └─ get/set alerts.private
 ├─ extra
+│  ├─ fall [on|off]
 │  ├─ findme (при buzzer)
-│  ├─ fall on|off
+│  ├─ offgrid [on|off]
+│  ├─ steps [on|off] (акселерометр: M8, M3, T1000-E)
 │  ├─ get/set fall.sens (1-5)
-│  ├─ sunset [on|off]
-│  ├─ get/set v.contact
-│  └─ offgrid on|off
+│  └─ get/set v.contact
 ├─ ui
 │  ├─ buzz [on|off] (при buzzer)
+│  ├─ display.rotate [on|off] (при дисплее)
+│  ├─ input.rotate [on|off] (при дисплее)
 │  ├─ leds [on|off] (при LED)
-│  ├─ get/set display.rotate (при дисплее)
-│  ├─ get/set input.rotate (при дисплее)
 │  ├─ get/set leds.hb (при heartbeat LED)
 │  └─ get/set leds.radio (при LED)
 ├─ light (при подсветке)
 │  ├─ bl [on|off]
+│  ├─ bl.tap [on|off] (часы с SC7A20)
+│  ├─ bl.wrist [on|off] (часы с акселерометром)
 │  ├─ nightmode [on|off]
 │  ├─ get/set bl.brightness (при PWM-подсветке)
 │  ├─ get/set bl.charge [fade|on|off] (PWM-подсветка без светодиодов)
 │  ├─ get/set bl.night (при PWM-подсветке)
 │  ├─ get/set bl.night_end
 │  ├─ get/set bl.night_start
-│  ├─ get/set bl.tap (часы с SC7A20)
-│  ├─ get/set bl.timeout
-│  └─ get/set bl.wrist (часы с акселерометром)
+│  └─ get/set bl.timeout
 ├─ clock
 │  ├─ clock sync
-│  ├─ steps [on|off] (акселерометр: M8, M3, T1000-E)
+│  ├─ sunset [on|off]
 │  ├─ time <epoch>
 │  ├─ tz
 │  ├─ get/set clock.format [12|24] (часы: M1, M5, M8, T-Echo)
@@ -149,11 +149,11 @@ help
 ├─ alarm (зуммер: часы M1, M5, M8; без экрана с RTC: M3, M6, R1 Neo, MeshTracker X1)
 │  ├─ alarm [1-5] [on|off]
 │  ├─ alarm stop
+│  ├─ hourbeep [on|off]
 │  ├─ get/set alarm.<n> (Ч:ММ)
 │  ├─ get/set alarm.<n>.days
 │  ├─ get/set alarm.<n>.name [текст]
-│  ├─ get/set alarm.<n>.melody (1-6)
-│  └─ get/set hourbeep
+│  └─ get/set alarm.<n>.melody (1-6)
 ├─ power
 │  ├─ bat
 │  ├─ autoshutdown [on|off]
@@ -191,22 +191,23 @@ help
 ```text
 help
 ├─ id
+│  ├─ get public.key
 │  ├─ get role
+│  ├─ get ble.name
 │  ├─ get/set name
-│  ├─ get/set owner.info
-│  └─ get public.key
+│  └─ get/set owner.info
 ├─ rf
 │  ├─ get freq
 │  ├─ get radio
 │  ├─ get tx
 │  ├─ get/set af
-│  ├─ get/set path.hash.mode
-│  └─ get/set dutycycle
+│  ├─ get/set dutycycle
+│  └─ get/set path.hash.mode
 ├─ rf.adv
 │  ├─ get/set extra.sf
 │  ├─ get/set int.thresh
-│  ├─ get/set radio.rxgain
-│  └─ get/set radio.fem.rxgain
+│  ├─ get/set radio.fem.rxgain
+│  └─ get/set radio.rxgain
 ├─ cad
 │  ├─ get cad
 │  └─ set cad.auto | cad.busycap | cad.offset | cad.reset | probe.interval
@@ -245,9 +246,10 @@ help
 │  ├─ autoshutdown.alert
 │  └─ get alerts.group
 ├─ extra
-│  ├─ sunset [on|off]
+│  ├─ fall [on|off]
 │  ├─ findme (при buzzer)
-│  └─ fall on|off | get/set fall.sens (1-5)
+│  ├─ steps [on|off] (акселерометр: M8, M3, T1000-E)
+│  └─ get/set fall.sens (1-5)
 ├─ ui
 │  ├─ buzz [on|off] (при buzzer) | leds [on|off] (при LED)
 │  └─ get/set leds.hb (при heartbeat LED) | leds.radio (при LED)
@@ -258,11 +260,11 @@ help
 │  ├─ get/set bl.charge [fade|on|off] (PWM-подсветка без светодиодов)
 │  ├─ get/set bl.night (при PWM-подсветке)
 │  └─ get/set bl.night_end | bl.night_start | bl.timeout
-├─ clock (при часах-заставке или акселерометре)
-│  ├─ steps [on|off] (акселерометр: M8, M3, T1000-E)
-│  ├─ get/set clock.format [12|24]
-│  ├─ get/set date.format [dd.mm.yyyy|yyyy-mm-dd]
-│  └─ get/set clock.timeout
+├─ clock
+│  ├─ sunset [on|off]
+│  ├─ get/set clock.format [12|24] (часы-заставка)
+│  ├─ get/set date.format [dd.mm.yyyy|yyyy-mm-dd] (часы-заставка)
+│  └─ get/set clock.timeout (часы-заставка)
 ├─ power
 │  ├─ bat | autoshutdown
 │  ├─ get adc.multiplier
@@ -272,12 +274,12 @@ help
 │  └─ get dc.restarts
 └─ sys
    ├─ ver | board | uptime | tz
-   ├─ get/set meshtimesync
+   ├─ meshtimesync [on|off]
    ├─ reboot
    └─ shutdown y
 ```
 
-`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `get bootloader.ver`, `autoshutdown.alert on|off`, `get/set display.rotate`, `get/set input.rotate`, `get/set v.contact`, `set wifi.enabled`, `clock sync`, `time <epoch>`, `get/set tz.offset`, `set tracking.interval`, `get/set v.batteryalert`, `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `set tracking.group`, `set tracking.private`, `get/set tracking.group.key`, `offgrid on|off`, `clear stats`, `shutdown` без `y`, `poweroff`, OTA/DFU и `erase`. `shutdown y` удалённо выполняется.
+`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `get bootloader.ver`, `autoshutdown.alert on|off`, `display.rotate [on|off]`, `input.rotate [on|off]`, `get/set v.contact`, `set wifi.enabled`, `clock sync`, `time <epoch>`, `get/set tz.offset`, `set tracking.interval`, `get/set v.batteryalert`, `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `set tracking.group`, `set tracking.private`, `get/set tracking.group.key`, `offgrid on|off`, `clear stats`, `shutdown` без `y`, `poweroff`, OTA/DFU и `erase`. `shutdown y` удалённо выполняется.
 
 ### Команды и описание
 
@@ -323,10 +325,10 @@ help
 - `get/set geo.radius <m>` — радиус зоны **в метрах**, одно глобальное значение (`geo.radius: 300 m (50..50000)`), по умолчанию 300, диапазон 50–50000. Смена радиуса пере-армит проверку. Локально (USB/BLE).
 - `tracking join [<token>|y]` — присоединение к приватной группе по слепку `ZJ1…` (имя+ключ). Без аргументов — повторно выдать слепок текущей группы (тот же ключ, без ротации) в ответ и в vContact; для публичной группы слепок безключевой. С токеном первый шаг показывает имя группы и маску ключа (для публичной — `Join "#семья" (public)?`) (`Join "семья" (key 0f3c…4f60)? To confirm use tracking join y`), подтверждение `tracking join y` создаёт группу и перезагружает узел — приложение переподключается и видит её; после перезагрузки узел присылает слепок новой группы в vContact (в саму группу ничего не уходит), чтобы его можно было переслать остальным (так же у `sos join y` и `alerts join y`). Слепок — скрэмбл с фиксированной маской + CRC-16 + base32: утаивание и контроль опечаток, не шифрование; целиком ключ в vContact не уходит. Работает и удалённо по LoRa — от контакта с правом remote CLI (ответ без аргументов содержит слепок с ключом приватной группы).
 - `tracking [on|off]` — без аргумента отдаёт текущее состояние и группу (`tracking: on (5 min), group #tracks (public)`); on|off включает/выключает периодическую отправку координат. Замер раз в интервал: сдвиг ≥ 25 м за интервал (замер к замеру) — отчёт движения, меньше — дрейф GPS (только расстояние, скорость не участвует). На стоянке на третий интервал после последнего движения и далее каждый третий уходит `🅿️ 30м` с координатами (сколько не двигаюсь). Короткая стоянка без хартбита открывает следующий отчёт движения префиксом `🅿️ 20м` — длительность простоя; после хартбита — без префикса. Хартбит в отложенные не попадает (не отправился — пропущен); потеря фикса сохраняет состояние (стоял — простой продолжается, шёл — движение) и шлёт одно сообщение `🛰️ Связь со спутниками потеряна...` на каждый случай. При включении через удалённый LoRa CLI запуск, остановка и все периодические отправки выполняются без звука. При выключении в группу tracking отправляется итог маршрута (путь, время в движении и на стоянках, число остановок, средняя и максимальная скорость, точка финиша).
-- `fall on|off` — включает/выключает детекцию падения и мониторинг акселерометра (M3, T-1000E); по умолчанию off, значение сохраняется. Падение звучит даже при buzzer off.
+- `fall [on|off]` — без аргумента: состояние и чувствительность; on|off включает/выключает детекцию падения и мониторинг акселерометра (M3, T-1000E); по умолчанию off, значение сохраняется. Падение звучит даже при buzzer off.
 - `leds [on|off]` — без аргумента выводит текущий статус индикации; on|off включает/выключает программную LED-индикацию; зарядная индикация зависит от платы.
 - `buzz [on|off]` — без аргумента выводит текущий режим буззера; on|off включает/выключает обычные звуковые уведомления; исключение — тревога падения.
-- `offgrid on|off` — включает/выключает пересылку пакетов компаньеном.
+- `offgrid [on|off]` — без аргумента: состояние; on|off включает/выключает пересылку пакетов компаньеном.
 - `sunset [on|off]` — без аргумента: состояние и сегодняшние рассвет и закат по координатам узла (`> on, rise 08:58, set 15:57`); on|off включает/выключает уведомления в vContact: `🌅 Рассвет 08:58, закат в 15:57` и `🌇 Закат 15:57`. По умолчанию on, на всех компаньонах; нужны время и координаты (GPS или `set lat`/`set lon`). После загрузки или смены времени уже прошедшее событие не присылается. Работает и удалённо по LoRa.
 - `stats-packets` — выводит статистику пакетов.
 - `stats-radio` — выводит статистику радио.
@@ -353,7 +355,7 @@ help
 - `get/set autoshutdown.threshold <mV>` — порог автоматического выключения, 2800..4200 мВ (с профилем LiPo, `CONFIG_ZEPHCORE_BATTERY_LIPO` (ThinkNode M1, M3, M8, T1000-E, LilyGo T-Echo) — по умолчанию 3300, от 3200: минимум платы, `CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MIN_MILLIVOLTS`; сохранённый порог ниже него при загрузке поднимается до него); при включённом автовыключении действует сразу. Только сборки с поддержкой автовыключения.
 - `autoshutdown.alert [on|off]` — без аргумента показывает, отправляется ли сообщение `Отключение!` перед автоматическим выключением и в какую группу (`autoshutdown.alert: on, group #zephcore (public)`, группа — `alerts.group`); `on`/`off` включает и выключает его (само автовыключение не трогает). Удалённо — только чтение.
 - `get/set buzzer off|on|vibrate|sound` — читает/задаёт режим уведомлений: выключено, звук и вибрация, только вибрация, только звук; зависит от оборудования.
-- `get/set display.rotate` — читает/задаёт разворот дисплея на 180°; только поддерживаемые дисплеи.
+- `display.rotate [on|off]` — без аргумента выводит, развёрнут ли дисплей на 180°; `on|off` задаёт разворот; только поддерживаемые дисплеи.
 - `get/set bl.brightness` — читает/задаёт яркость PWM-подсветки, пока она горит, 1..100 % (по умолчанию 100); принимает и `40%`. Применяется сразу. На странице BACKLIGHT таких плат нажатие перебирает Выкл → 10 → 20 … 100 % → Выкл. Только платы с `disp_backlight_pwm` в devicetree (ThinkNode M8).
 - `nightmode [on|off]` — ночной режим (по умолчанию выключен): ночью подсветка горит на яркости `bl.night`, вспышки приёма/передачи, мигание о сообщении, индикация зарядки и звук выключены (вибрация остаётся).
 - `get/set bl.night_start`, `get/set bl.night_end` — начало и конец ночи по местному времени, формат `Ч:ММ` или `ЧЧ:ММ` (`23:00`, `8:00`); ответ `> 23:00`. По умолчанию `23:00`…`8:00`; начало равно концу — ночи нет. Пока время не установлено, ночи нет.
@@ -373,13 +375,13 @@ help
 - `get/set flood.max.unscoped` — читает/задаёт предел переходов для flood-пакетов без региона.
 - `get/set freq` — читает/задаёт частоту LoRa.
 - `get/set gps duty` — читает/задаёт интервал GPS в секундах; 0 — постоянная работа.
-- `get/set input.rotate` — читает/задаёт инверсию направлений джойстика/кнопок навигации; только устройства с дисплеем.
+- `input.rotate [on|off]` — без аргумента выводит инверсию направлений джойстика/кнопок навигации; `on|off` задаёт её; только устройства с дисплеем.
 - `get/set int.thresh` — читает/задаёт порог обработки помех; set не поддерживается на companion, хотя присутствует в его help.
 - `get/set lat` — читает/задаёт сохранённую широту в десятичных градусах.
 - `get/set leds.hb` — читает/задаёт режим heartbeat: all|hb|unread|off.
 - `get/set leds.radio` — читает/задаёт режим индикатора радио: tx|rx|all|off.
 - `get/set lon` — читает/задаёт сохранённую долготу в десятичных градусах.
-- `get/set meshtimesync` — читает состояние/включает или выключает синхронизацию времени по mesh.
+- `meshtimesync [on|off]` — без аргумента: состояние и пробный расчёт согласования времени; on|off включает/выключает синхронизацию времени по mesh.
 - `get/set name` — читает/задаёт имя узла.
 - `get/set output.power 22|28|default (nominal dBm)` — выбирает номинальную выходную мощность Heltec V4.3: 22 → SX1262 10 dBm, 28 → SX1262 22 dBm. Это не измеренная мощность; default возвращает штатный TX.
 - `get/set owner.info` — читает/задаёт текстовую информацию о владельце.
