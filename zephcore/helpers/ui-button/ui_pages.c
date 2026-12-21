@@ -2495,14 +2495,14 @@ static void render_clock_settings(void)
 #if UI_ALARMS
 		"Каждый час",
 #endif
+#ifndef ZEPHCORE_UI_SERVER
+		"Рассвет/закат",
+#endif
 #if UI_CLK_HAS_FLASH
 		"Вспышка",
 #endif
 #if UI_HAS_FALL
 		"Падение", "Чувствит.",
-#endif
-#ifndef ZEPHCORE_UI_SERVER
-		"Рассвет/закат",
 #endif
 	};
 #if UI_CLK_HAS_SCREEN

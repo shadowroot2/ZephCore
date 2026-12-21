@@ -145,15 +145,15 @@ enum ui_clk_alert_item {
 #if UI_ALARMS
 	UI_CLK_ALERT_CHIME,	/* chime: the hourly chime */
 #endif
+#ifndef ZEPHCORE_UI_SERVER
+	UI_CLK_ALERT_SUN,	/* sunset on|off: sunrise and sunset notices */
+#endif
 #if UI_CLK_HAS_FLASH
 	UI_CLK_ALERT_FLASH,	/* the activity flash (leds.radio), the LEDS page */
 #endif
 #if UI_HAS_FALL
 	UI_CLK_ALERT_FALL,	/* fall on|off */
 	UI_CLK_ALERT_FALL_SENS,	/* fall.sens 1..5 */
-#endif
-#ifndef ZEPHCORE_UI_SERVER
-	UI_CLK_ALERT_SUN,	/* sunset on|off: sunrise and sunset notices */
 #endif
 	UI_CLK_ALERT_ITEMS
 };
