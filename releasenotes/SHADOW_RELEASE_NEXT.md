@@ -16,8 +16,8 @@ keeps two hours of points.
 
 ## A bell on the watch face while an alarm is on
 
-A watch with a buzzer, and so with alarms (ThinkNode M8 among them), shows a bell on the clock face while at least
-one alarm is on: above the time on the right, as tall as AM/PM and just before it (in the 24-hour format,
+A watch with a buzzer, and so with alarms (ThinkNode M8 among them), shows a filled bell on the clock face while at least
+one alarm is on: above the time on the right, a little taller than AM/PM and just before it (in the 24-hour format,
 where AM/PM would be).
 ## ThinkNode M1 and M5 are watches
 
