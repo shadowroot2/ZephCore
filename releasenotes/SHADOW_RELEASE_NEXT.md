@@ -13,6 +13,11 @@ keeps two hours of points.
 ---
 
 
+
+## A bell on the watch face while an alarm is on
+
+A watch with a buzzer, and so with alarms (ThinkNode M8 among them), shows a bell in the top-right icons of the
+clock face, right after Bluetooth, while at least one alarm is on.
 ## ThinkNode M1 and M5 are watches
 
 The M1 and the M5 keep their time in their battery-backed RTC, and now have the M8's watch features: the clock face after

@@ -3252,6 +3252,28 @@ static const uint8_t sunset_bits[] = {	/* an arrow down to the horizon */
 static const struct face_icon sunrise_icon = { sunrise_bits, 7, 7 };
 static const struct face_icon sunset_icon = { sunset_bits, 7, 7 };
 #endif
+#if UI_ALARMS
+static const uint8_t alarm_bits[] = {	/* bell: an alarm is on */
+	0x04, 0x00, 0x0E, 0x00, 0x11, 0x00, 0x20, 0x80, 0x20, 0x80, 0x20, 0x80,
+	0x40, 0x40, 0x80, 0x20, 0xFF, 0xE0, 0x00, 0x00, 0x0E, 0x00,
+};
+static const struct face_icon alarm_icon = { alarm_bits, 11, 11 };
+
+static bool any_alarm_on(void)
+{
+	for (uint8_t i = 0; i < ALARM_COUNT; i++) {
+		bool on;
+		uint16_t minute;
+		uint8_t days, tune;
+
+		alarm_get(i, &on, &minute, &days, &tune);
+		if (on) {
+			return true;
+		}
+	}
+	return false;
+}
+#endif
 
 #define FACE_ICON_GAP   4
 #define FACE_DATE_SCALE 3	/* the 6x8 font, 18x24 a cell */
@@ -3394,7 +3416,7 @@ static bool face_sun_draw(int y)
 
 /* Watch face. Top row: a battery (filled to the charge) and the percentage
  * left, and in the right corner the icons of what is on — BLE (the rune
- * between dots while a client is connected), tracking, geofence,
+ * between dots while a client is connected), an alarm (a bell), tracking, geofence,
  * navigation, GPS (filled with a fix) with the satellites in view, none at
  * 0 (as last pushed: the count alone never repaints the face). Then local
  * HH:MM as large as the panel allows (12-hour H:MM with AM/PM on the row
@@ -3430,7 +3452,7 @@ static void render_clock(void)
 	}
 
 	/* Top right: the icons of what is on, laid out, then drawn. */
-	const struct face_icon *icons[5];
+	const struct face_icon *icons[6];
 	int n_icons = 0;
 	char sats[4] = "";
 	int group_w = 0;
@@ -3438,6 +3460,11 @@ static void render_clock(void)
 #ifndef ZEPHCORE_UI_SERVER
 	if (state.ble_enabled) {
 		icons[n_icons++] = ble_link_up() ? &ble_conn_icon : &ble_icon;
+	}
+#endif
+#if UI_ALARMS
+	if (any_alarm_on()) {
+		icons[n_icons++] = &alarm_icon;
 	}
 #endif
 #if ZEPHCORE_HAS_GPS
