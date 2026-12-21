@@ -3253,11 +3253,17 @@ static const struct face_icon sunrise_icon = { sunrise_bits, 7, 7 };
 static const struct face_icon sunset_icon = { sunset_bits, 7, 7 };
 #endif
 #if UI_ALARMS
-static const uint8_t alarm_bits[] = {	/* bell: an alarm is on */
-	0x04, 0x00, 0x0E, 0x00, 0x11, 0x00, 0x20, 0x80, 0x20, 0x80, 0x20, 0x80,
-	0x40, 0x40, 0x80, 0x20, 0xFF, 0xE0, 0x00, 0x00, 0x0E, 0x00,
+/* Bells: an alarm is on. As tall as the capitals of the 10x16 and the 6x8
+ * font, so it matches AM/PM. */
+static const uint8_t alarm_bits[] = {
+	0x08, 0x00, 0x1C, 0x00, 0x22, 0x00, 0x22, 0x00, 0x22, 0x00,
+	0x41, 0x00, 0x41, 0x00, 0xFF, 0x80, 0x00, 0x00, 0x1C, 0x00,
 };
-static const struct face_icon alarm_icon = { alarm_bits, 11, 11 };
+static const uint8_t alarm_small_bits[] = {
+	0x20, 0x70, 0x50, 0x50, 0x88, 0xF8, 0x20,
+};
+static const struct face_icon alarm_icon = { alarm_bits, 9, 10 };
+static const struct face_icon alarm_small_icon = { alarm_small_bits, 5, 7 };
 
 static bool any_alarm_on(void)
 {
@@ -3362,6 +3368,14 @@ static void face_rows(struct face_rows *r)
 
 /* The time at the face's place and size, AM/PM on the row above, flush with
  * the digits' right; the date under it all. */
+/* The right edge of the time's digits. */
+static int face_time_right(const struct face_rows *r, const char *hhmm)
+{
+	int time_w = (int)strlen(hhmm) * 6 * r->scale - r->scale;
+
+	return MIN((int)DISP_W, ((int)DISP_W - time_w) / 2 + time_w);
+}
+
 static void face_draw_time(const struct face_rows *r, const char *hhmm, const char *date,
 			   const char *ampm)
 {
@@ -3370,7 +3384,7 @@ static void face_draw_time(const struct face_rows *r, const char *hhmm, const ch
 
 	mc_display_text_scaled(MAX(0, x), MAX(0, r->time_y), hhmm, r->scale);
 	if (ampm) {
-		mc_display_text(MIN(DISP_W, x + time_w) - 2 * FONT_W, r->msg_y, ampm, false);
+		mc_display_text(face_time_right(r, hhmm) - 2 * FONT_W, r->msg_y, ampm, false);
 	}
 	if (date[0]) {
 		int date_w = (int)strlen(date) * 6 * FACE_DATE_SCALE - FACE_DATE_SCALE;
@@ -3416,7 +3430,7 @@ static bool face_sun_draw(int y)
 
 /* Watch face. Top row: a battery (filled to the charge) and the percentage
  * left, and in the right corner the icons of what is on — BLE (the rune
- * between dots while a client is connected), an alarm (a bell), tracking, geofence,
+ * between dots while a client is connected), tracking, geofence,
  * navigation, GPS (filled with a fix) with the satellites in view, none at
  * 0 (as last pushed: the count alone never repaints the face). Then local
  * HH:MM as large as the panel allows (12-hour H:MM with AM/PM on the row
@@ -3452,7 +3466,7 @@ static void render_clock(void)
 	}
 
 	/* Top right: the icons of what is on, laid out, then drawn. */
-	const struct face_icon *icons[6];
+	const struct face_icon *icons[5];
 	int n_icons = 0;
 	char sats[4] = "";
 	int group_w = 0;
@@ -3460,11 +3474,6 @@ static void render_clock(void)
 #ifndef ZEPHCORE_UI_SERVER
 	if (state.ble_enabled) {
 		icons[n_icons++] = ble_link_up() ? &ble_conn_icon : &ble_icon;
-	}
-#endif
-#if UI_ALARMS
-	if (any_alarm_on()) {
-		icons[n_icons++] = &alarm_icon;
 	}
 #endif
 #if ZEPHCORE_HAS_GPS
@@ -3505,6 +3514,16 @@ static void render_clock(void)
 	 * the clock, the uptime, the date. */
 	face_rows(&rows);
 	face_draw_time(&rows, hhmm, date, ampm);
+#if UI_ALARMS
+	/* A bell while an alarm is on: before AM/PM, or where AM/PM would end. */
+	if (any_alarm_on()) {
+		const struct face_icon *bell = FONT_H >= 16 ? &alarm_icon : &alarm_small_icon;
+		int right = face_time_right(&rows, hhmm);
+
+		face_icon_draw(ampm ? right - 2 * FONT_W - 2 - bell->w : right - bell->w,
+			       rows.msg_y, bell);
+	}
+#endif
 #ifndef ZEPHCORE_UI_SERVER
 	if (state.msg_count > 0) {
 		int w;
