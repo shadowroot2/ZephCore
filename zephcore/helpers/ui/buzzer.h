@@ -27,8 +27,8 @@ extern "C" {
 /* The stopwatch's full minute and the start or pause of a watch's stopwatch
  * or timer: one short beep. */
 #define MELODY_PIK         "pik:d=32,o=7,b=200:e"
-/* BLE OTA: the DFU rise an octave higher and quicker. */
-#define MELODY_OTA_ENTER   "ota:d=16,o=6,b=180:c6,e6,8g6"
+/* BLE OTA: a tone contour mimicking the word "Bluetooth". */
+#define MELODY_OTA_ENTER   "ota:d=32,o=6,b=160:g5,d,c,8a5,p,c7,g,d,8a5,e7"
 /* Tone contour mimicking the word "Navigation": Nav-i-ga-tion.
  * The tail repeats the buzz/leds-style rising and falling ending. */
 #define MELODY_NAV_ON      "NAVon:d=32,o=6,b=320:16c6,16e6,16g6,16c7,8e7"
