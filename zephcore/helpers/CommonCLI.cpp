@@ -190,8 +190,10 @@ static int cliOnOff(const char* arg, int def_val) {
 #if UI_STEP_COUNTER
 #include <helpers/ui/steps.h>
 #endif
-#if UI_ALARM_CLOCK
+#if UI_HOUR_CHIME
 #include <helpers/ui/alarm.h>
+#endif
+#if UI_ALARM_CLOCK
 #include <helpers/UTF8Helpers.h>
 
 /* Hands one alarm's settings to the ringer. */
@@ -456,7 +458,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 #if UI_TAP_WAKE
 		"bl.tap",
 #endif
-#if UI_ALARM_CLOCK
+#if UI_HOUR_CHIME
 		"hourbeep",
 #endif
 		"display.rotate", "input.rotate",
@@ -1584,9 +1586,11 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 	} else if (memcmp(config, "bl.wrist", 8) == 0) {
 		strcpy(reply, _prefs->bl_wrist ? "> on" : "> off");
 #endif
-#if UI_ALARM_CLOCK
+#if UI_HOUR_CHIME
 	} else if (strcmp(config, "hourbeep") == 0) {
 		strcpy(reply, _prefs->chime ? "> on" : "> off");
+#endif
+#if UI_ALARM_CLOCK
 	} else if (memcmp(config, "alarm.", 6) == 0) {
 		/* alarm.<n>, alarm.<n>.days, alarm.<n>.melody, alarm.<n>.name */
 		const char *rest;
@@ -2395,7 +2399,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			}
 		}
 #endif
-#if UI_ALARM_CLOCK
+#if UI_HOUR_CHIME
 	} else if (memcmp(config, "hourbeep ", 9) == 0) {
 		int on = cliOnOff(&config[9], cliDefaults()->chime);
 
@@ -2408,6 +2412,8 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			ui_request_render();
 			snprintf(reply, CLI_REPLY_SIZE, "OK - hourbeep=%s", on ? "on" : "off");
 		}
+#endif
+#if UI_ALARM_CLOCK
 	} else if (memcmp(config, "alarm.", 6) == 0) {
 		/* alarm.<n> H:MM, alarm.<n>.days <repeat>, alarm.<n>.melody <1-6>,
 		 * alarm.<n>.name [text] (none: back to "Будильник N") */

@@ -707,6 +707,10 @@ static void settings_apply(uint32_t settings)
 		settings_cli(p.sun_notice ? "sunset off" : "sunset on");
 		settings_toggle_sound(s_mesh->prefs.sun_notice != 0);
 	}
+	if (settings & BIT(MESH_SETTING_VOICE)) {
+		settings_cli(p.voice ? "voice off" : "voice on");
+		settings_toggle_sound(s_mesh->prefs.voice != 0);
+	}
 #if UI_ALARMS
 	if (settings & BIT(MESH_SETTING_CHIME)) {
 		settings_cli(p.chime ? "hourbeep off" : "hourbeep on");
@@ -1045,9 +1049,11 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 	mc_display_backlight_clock(s_rtc_clock->getCurrentTime());
 #endif
+#if UI_HOUR_CHIME
+	[[maybe_unused]] int fired = alarm_tick(s_rtc_clock->getCurrentTime(),
+						tz_offset_minutes(s_mesh->prefs.tz_offset));
+#endif
 #if UI_ALARM_CLOCK
-	int fired = alarm_tick(s_rtc_clock->getCurrentTime(), tz_offset_minutes(s_mesh->prefs.tz_offset));
-
 	/* A one-off alarm is done once it rings. */
 	if (fired >= 0 && s_mesh->prefs.alarm_days[fired] == ALARM_DAYS_ONCE) {
 		NodePrefs &p = s_mesh->prefs;

@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: MIT
  *
  * The Zephyr PWM API sets one duty at a time. Speech needs a new duty every
- * sample, so it plays from RAM by EasyDMA on pwm1, a second PWM the board does
- * not use; the buzzer's pin moves there for the phrase.
+ * sample, so it plays from RAM by EasyDMA on pwm3, a second PWM no board
+ * uses; the buzzer's pin moves there for the phrase.
  */
 
 #include "voice_clock.h"
@@ -21,10 +21,11 @@
 #define BUZZER_NODE DT_ALIAS(buzzer)
 #define BUZZER_PWM  ((NRF_PWM_Type *)DT_REG_ADDR(DT_PWMS_CTLR(BUZZER_NODE)))
 #define BUZZER_CH   DT_PWMS_CHANNEL(BUZZER_NODE)
-#define VOICE_NODE  DT_NODELABEL(pwm1)
+#define VOICE_NODE  DT_NODELABEL(pwm3)
 #define VOICE_PWM   ((NRF_PWM_Type *)DT_REG_ADDR(VOICE_NODE))
 
-BUILD_ASSERT(ARRAY_SIZE(voice_offset) == VOICE_WORDS + 1);
+BUILD_ASSERT(ARRAY_SIZE(voice_offset) ==
+	     (IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK) ? VOICE_WORDS : VOICE_HOUR_WORDS) + 1);
 
 /* 16 MHz / 250 = 64 kHz, above hearing; four periods a sample = 16 kHz. */
 #define TOP           250

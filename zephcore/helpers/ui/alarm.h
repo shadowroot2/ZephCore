@@ -10,7 +10,8 @@
  * snooze it ALARM_SNOOZE_S or stop it (ui_task.c alarm_input()). The
  * settings live in NodePrefs ("alarm", "hourbeep"); the mesh thread hands them
  * over with alarm_set() and alarm_set_chime() and ticks the clock with
- * alarm_tick(), which also sounds the hourly chime.
+ * alarm_tick(), which also sounds the hourly chime. With UI_HOUR_CHIME alone
+ * only the chime is built.
  *
  * The TIMER page's countdown timer lives here too, in RAM; a timer that
  * runs out rings as ALARM_TIMER, three short beeps over and over, and a

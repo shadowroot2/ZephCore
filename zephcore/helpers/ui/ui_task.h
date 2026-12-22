@@ -76,6 +76,14 @@ extern "C" {
 #define UI_ALARM_CLOCK UI_ALARMS
 #endif
 
+/* The hourly chime ("hourbeep"): with the alarm clocks, or alone. */
+#if defined(__ZEPHYR__) && !defined(ZEPHCORE_UI_SERVER) && \
+    defined(CONFIG_ZEPHCORE_UI_BUZZER) && defined(CONFIG_ZEPHCORE_UI_HOUR_CHIME)
+#define UI_HOUR_CHIME 1
+#else
+#define UI_HOUR_CHIME UI_ALARM_CLOCK
+#endif
+
 /* Update entry: nRF bootloader DFU, or the ESP32 BLE OTA window. Repeaters and
  * room servers with a display get the DFU page on the chips where "start dfu" exists (nRF52, ESP32-S3). */
 #if defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \

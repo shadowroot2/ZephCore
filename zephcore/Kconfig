@@ -1432,17 +1432,33 @@ config ZEPHCORE_HEADLESS_SINGLE_TAP_TRACKING
 	  Keep the single-tap plus hold SOS gesture, but run Tracking instead of
 	  Advert when its hold window expires. The two-tap action becomes Advert.
 
-config ZEPHCORE_UI_VOICE_CLOCK
-	bool "Say the time on a single tap (experimental)"
-	depends on ZEPHCORE_ROLE_COMPANION && ZEPHCORE_UI_BUZZER && PWM_NRFX
-	depends on ZEPHCORE_HEADLESS_SOS_ADVERT_GESTURE && !ZEPHCORE_HEADLESS_SINGLE_TAP_TRACKING
-	depends on !$(dt_nodelabel_enabled,pwm1)
+config ZEPHCORE_UI_HOUR_CHIME
+	bool "Hourly chime without the alarm clocks"
+	depends on !ZEPHCORE_UI_DISPLAY
 	help
-	  A single tap speaks the local time in Russian through the buzzer
-	  instead of sending an advert. The tap still arms the SOS hold. The
-	  tracking, sound, LED and GPS actions are confirmed in words too.
-	  "voice off" in the CLI brings back the beeps and the advert.
-	  Plays recorded words by EasyDMA on pwm1; about 180 KB of flash.
+	  The hourly chime ("hourbeep") on a companion with a buzzer that has no
+	  alarm clocks, as it has no RTC chip. After a reboot it is silent until
+	  the clock is set.
+
+config ZEPHCORE_UI_VOICE
+	bool "Say the hour on the hourly chime (experimental)"
+	depends on ZEPHCORE_ROLE_COMPANION && ZEPHCORE_UI_BUZZER && PWM_NRFX
+	depends on !$(dt_nodelabel_enabled,pwm3)
+	help
+	  The hourly chime says the hour in Russian through the buzzer. "voice
+	  off" in the CLI, or the alerts menu of a watch, brings back the beeps.
+	  Plays recorded words by EasyDMA on pwm3; about 110 KB of flash.
+
+config ZEPHCORE_UI_VOICE_CLOCK
+	bool "Say the time and the button actions"
+	default y
+	depends on ZEPHCORE_UI_VOICE && ZEPHCORE_HEADLESS_SOS_ADVERT_GESTURE
+	help
+	  A single tap speaks the local time instead of sending an advert. The
+	  tap still arms the SOS hold. The tracking, sound, LED and GPS actions
+	  are confirmed in words too. "voice off" brings back the beeps and the
+	  advert. With ZEPHCORE_HEADLESS_SINGLE_TAP_TRACKING the two-tap advert
+	  says the time and the single tap keeps its action. Another 70 KB.
 
 config ZEPHCORE_UI_BUZZER
 	bool "Enable buzzer"

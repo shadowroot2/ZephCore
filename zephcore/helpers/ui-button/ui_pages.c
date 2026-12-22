@@ -19,6 +19,9 @@
 #include "ui_mesh_actions.h"
 #include "display.h"
 #include "alarm.h"
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+#include "buzzer.h"
+#endif
 #include "stopwatch.h"
 #include "steps.h"
 #include <helpers/steps_text.h>
@@ -2408,6 +2411,10 @@ static const char *clock_alert_value(int item, char *buf, size_t len)
 #if UI_ALARMS
 	case UI_CLK_ALERT_CHIME:
 		return alarm_chime() ? "ВКЛ" : "ВЫКЛ";
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+	case UI_CLK_ALERT_VOICE:
+		return buzzer_voice_on() ? "ВКЛ" : "ВЫКЛ";
+#endif
 #endif
 #if UI_CLK_HAS_FLASH
 	case UI_CLK_ALERT_FLASH: {
@@ -2494,6 +2501,9 @@ static void render_clock_settings(void)
 		"Звук",
 #if UI_ALARMS
 		"Каждый час",
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+		"Время голосом",
+#endif
 #endif
 #ifndef ZEPHCORE_UI_SERVER
 		"Рассвет/закат",

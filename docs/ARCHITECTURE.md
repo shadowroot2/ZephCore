@@ -1315,7 +1315,9 @@ swallowed (`alarm_action_pending`), so a tap does not also arm an SOS or send an
 the bell in the messages' row and the name in the uptime's, at twice the font where it fits.
 The same tick sounds the hourly chime (`hourbeep` in the CLI, `chime` in prefs.json, `alarm_set_chime()`): when no alarm fired and none rings and the
 tick passes the top of a local hour (`chime_due()`, host-tested, the same `ALARM_CATCH_UP_S` bound),
-`buzzer_play(MELODY_CHIME)`, which keeps the mute and night mode. The **STOPWATCH** and **TIMER** pages
+`buzzer_play_chime()`: `MELODY_CHIME`, or the hour in words with the voice on, which keeps the mute and night mode.
+`UI_HOUR_CHIME` builds the chime alone, without the alarms, where `CONFIG_ZEPHCORE_UI_HOUR_CHIME` is set (T1000-E, no RTC
+chip: after a reboot it is silent until the clock is set). The **STOPWATCH** and **TIMER** pages
 (`UI_PAGE_STOPWATCH`, `UI_PAGE_TIMER`, after GPS) drive a stopwatch (`stopwatch.c`, every watch, `UI_WATCH`) and a
 countdown timer (`alarm.c`, `UI_ALARMS`), both in RAM (uptime-based under a spinlock, not saved), on the UI thread.
 STOPWATCH: ENTER starts or pauses it, the light key resets it; one action button enters the page first (`sw_focus`,
@@ -1710,12 +1712,15 @@ GPS state, plays the forced Fall-cancellation tone and sends `❌ SOS отмен
 to `#sos`; the gesture is consumed and cannot also run its delayed action. Fall
 acknowledgement remains a separate forced-alarm path.
 
-`CONFIG_ZEPHCORE_UI_VOICE_CLOCK` (off by default, `boards/common/voice_clock.conf`) makes that single tap speak the
-local time in Russian instead of sending the advert. The main thread builds the phrase; recorded IMA ADPCM words play
-by EasyDMA on `pwm1`, which takes the buzzer's pin for the phrase, so the option needs `pwm1` free and about 180 KB
-of flash. `buzzer_play_toggle()` confirms tracking, sound, LEDs and GPS in words instead of beeps, on the main
-thread after the settings are saved, as a flash write would break up the speech. A melody or the next press ends the phrase.
-`voice off` (prefs `voice`, on by default) brings back the beeps and the single-tap advert at runtime.
+Speech (`voice_clock.c`, experimental, off by default, `boards/common/voice_clock.conf`) plays recorded Russian words,
+IMA ADPCM, by EasyDMA on `pwm3`, which takes the buzzer's pin for the phrase, so it needs `pwm3` free.
+`CONFIG_ZEPHCORE_UI_VOICE` makes the hourly chime say the hour (`buzzer_play_chime()`), about 110 KB of flash; a watch
+gets the Время голосом row in Оповещения. `CONFIG_ZEPHCORE_UI_VOICE_CLOCK`, on with it on a headless SOS/advert board,
+adds the rest of the words (another 70 KB): the single tap speaks the local time instead of sending the advert, and
+`buzzer_play_toggle()` confirms tracking, sound, LEDs and GPS in words instead of beeps, on the main thread after the
+settings are saved, as a flash write would break up the speech. On M3-MAMA the single tap stays Tracking and two taps
+say the time instead of sending the advert. A melody or the next press ends the phrase. `voice off` (prefs `voice`, on by
+default) brings back the beeps and the advert at runtime.
 
 Boards with a display also map a 1 s hold to `KEY_ENTER` (a `zephyr,input-longpress` filter), which runs the item on
 the page. On the SOS page, ENTER starts a manual SOS or cancels one while it is

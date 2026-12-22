@@ -19,7 +19,7 @@
 #include "haptic.h"
 #include "buzzer_gate.h"
 #include "led_gate.h"
-#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
 #include "ui_mesh_actions.h"
 #include "voice_clock.h"
 #endif
@@ -370,7 +370,7 @@ static void note_work_handler(struct k_work *work)
 
 /* ========== Speech ========== */
 
-#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
 /* Guards the phrase and the player: started on buzzer_wq, stopped from any
  * thread. ctx.playing is set with voice_active, so a melody stops the phrase. */
 static K_MUTEX_DEFINE(voice_lock);
@@ -514,7 +514,7 @@ void buzzer_play_force(const char *rtttl)
 	buzzer_play_internal(rtttl, true);
 }
 
-#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
 static void voice_say(const uint8_t *words, int count)
 {
 	if (!ctx.initialized) {
@@ -543,6 +543,7 @@ bool buzzer_voice_on(void)
 	return voice_enabled;
 }
 
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
 void buzzer_say_time(int minute_of_day)
 {
 	uint8_t words[VOICE_PHRASE_MAX] = {VOICE_UNSET};
@@ -563,6 +564,23 @@ void buzzer_stop_voice(void)
 	voice_end();
 }
 #endif
+#endif
+
+void buzzer_play_chime(int hour)
+{
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+	if (voice_enabled) {
+		uint8_t words[VOICE_PHRASE_MAX];
+
+		haptic_pulse();
+		if (!buzzer_is_quiet()) {
+			voice_say(words, voice_time(hour * 60, words));
+		}
+		return;
+	}
+#endif
+	buzzer_play(MELODY_CHIME);
+}
 
 void buzzer_play_toggle(enum buzzer_toggle what, bool on)
 {
@@ -591,7 +609,7 @@ void buzzer_stop(void)
 		return;
 	}
 
-#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
 	voice_end();
 #endif
 

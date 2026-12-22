@@ -19,6 +19,42 @@
 #include <string.h>
 #include <zephyr/logging/log.h>
 
+#if UI_HOUR_CHIME
+static uint32_t last_local;
+static bool chime_on;
+
+void alarm_set_chime(bool on)
+{
+	chime_on = on;
+}
+
+bool alarm_chime(void)
+{
+	return chime_on;
+}
+
+static void chime_tick(uint32_t prev, uint32_t local)
+{
+	if (chime_on && chime_due(prev, local)) {
+		buzzer_play_chime((int)(local / 3600U % 24U));
+	}
+}
+
+#if !UI_ALARM_CLOCK
+int alarm_tick(uint32_t utc, int16_t tz_minutes)
+{
+	uint32_t local = (uint32_t)((int64_t)utc + tz_minutes * 60);
+	uint32_t prev = last_local;
+
+	last_local = local;
+	if (prev != 0 && utc >= 1735689600U) {
+		chime_tick(prev, local);
+	}
+	return -1;
+}
+#endif
+#endif /* UI_HOUR_CHIME */
+
 #if UI_ALARM_CLOCK
 LOG_MODULE_REGISTER(zephcore_alarm, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
 
@@ -69,8 +105,6 @@ static struct {
 } alarms[ALARM_COUNT];
 static struct k_spinlock name_lock;	/* a name is copied whole */
 
-static uint32_t last_local;
-static bool chime_on;
 static atomic_t ring;		/* index + 1, 0 = silent */
 static uint8_t snoozed;		/* index + 1 of the snoozed one */
 static int64_t ring_until;
@@ -216,8 +250,8 @@ int alarm_tick(uint32_t utc, int16_t tz_minutes)
 	}
 	if (fired >= 0) {
 		ring_start((uint8_t)fired);
-	} else if (chime_on && alarm_ringing() < 0 && chime_due(prev, local)) {
-		buzzer_play(MELODY_CHIME);
+	} else if (alarm_ringing() < 0) {
+		chime_tick(prev, local);
 	}
 	return fired;
 }
@@ -266,16 +300,6 @@ void alarm_preview(uint8_t tune)
 	if (tune < ALARM_TUNES && alarm_ringing() < 0) {
 		buzzer_play_force(tunes[tune]);
 	}
-}
-
-void alarm_set_chime(bool on)
-{
-	chime_on = on;
-}
-
-bool alarm_chime(void)
-{
-	return chime_on;
 }
 
 /* Runs out on the system workqueue: rings as ALARM_TIMER and stands ready

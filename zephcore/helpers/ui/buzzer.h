@@ -113,16 +113,19 @@ enum buzzer_toggle {
 	BUZZER_GPS,
 };
 
-/* Speech instead of beeps and of the single-tap advert ("voice");
- * CONFIG_ZEPHCORE_UI_VOICE_CLOCK only. */
+/* Speech instead of beeps ("voice"); CONFIG_ZEPHCORE_UI_VOICE only. */
 void buzzer_set_voice(bool on);
 bool buzzer_voice_on(void);
 
 /**
- * Confirm an on/off action by its melody, or in words when buzzer_voice_on().
+ * Confirm an on/off action by its melody, or in words when buzzer_voice_on()
+ * (CONFIG_ZEPHCORE_UI_VOICE_CLOCK).
  * No-op if quiet, as buzzer_play().
  */
 void buzzer_play_toggle(enum buzzer_toggle what, bool on);
+
+/** The hourly chime: beeps, or the hour in words when buzzer_voice_on(). No-op if quiet. */
+void buzzer_play_chime(int hour);
 
 /**
  * Say the time (CONFIG_ZEPHCORE_UI_VOICE_CLOCK), past the mute: the user asked.

@@ -15,14 +15,15 @@ extern "C" {
 /* The order of WORDS in tools/voice_clock/make_voice.py. 0..20 are themselves. */
 enum voice_word {
 	VOICE_20 = 20,
-	VOICE_30,
+	VOICE_CHAS,
+	VOICE_CHASA,
+	VOICE_CHASOV,
+	VOICE_HOUR_WORDS,	/* a full hour needs no more */
+	VOICE_30 = VOICE_HOUR_WORDS,
 	VOICE_40,
 	VOICE_50,
 	VOICE_ODNA,
 	VOICE_DVE,
-	VOICE_CHAS,
-	VOICE_CHASA,
-	VOICE_CHASOV,
 	VOICE_MINUTA,
 	VOICE_MINUTY,
 	VOICE_MINUT,
@@ -43,7 +44,7 @@ static inline int voice_number(int n, bool feminine, uint8_t unit, uint8_t *out)
 	int last = n;
 
 	if (n > 20) {
-		out[count++] = (uint8_t)(VOICE_20 + n / 10 - 2);
+		out[count++] = (uint8_t)(n < 30 ? VOICE_20 : VOICE_30 + n / 10 - 3);
 		last = n % 10;
 	}
 	if (last != 0 || n == 0) {

@@ -129,6 +129,7 @@ enum mesh_setting {
 	MESH_SETTING_CHIME,		/* chime on <-> off */
 	MESH_SETTING_STEPS,		/* steps on <-> off */
 	MESH_SETTING_SUN,		/* sun on <-> off */
+	MESH_SETTING_VOICE,		/* voice on <-> off */
 };
 void mesh_setting_step(enum mesh_setting setting);
 /* The sunrise and sunset notices are on ("sunset"). */

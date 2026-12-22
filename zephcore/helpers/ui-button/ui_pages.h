@@ -144,6 +144,9 @@ enum ui_clk_alert_item {
 	UI_CLK_ALERT_MODE,	/* Buzzer: on <-> off */
 #if UI_ALARMS
 	UI_CLK_ALERT_CHIME,	/* chime: the hourly chime */
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+	UI_CLK_ALERT_VOICE,	/* voice on|off: the chime says the hour */
+#endif
 #endif
 #ifndef ZEPHCORE_UI_SERVER
 	UI_CLK_ALERT_SUN,	/* sunset on|off: sunrise and sunset notices */

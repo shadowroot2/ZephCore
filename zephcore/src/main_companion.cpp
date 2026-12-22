@@ -1373,8 +1373,8 @@ static void companion_sun_process(void)
 	companion_mesh.vcontactNotify(text);
 }
 
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)
-/* "voice [on|off]": speech, or the beeps and the single-tap advert. */
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE)
+/* "voice [on|off]": speech, or the beeps (and the single-tap advert). */
 static bool handle_voice_cli(const char *line, char *reply)
 {
 	if (strcmp(line, "voice") == 0) {
@@ -5302,7 +5302,7 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 #endif
 	    handle_findme_cli(line, reply) ||
 	    handle_sun_cli(line, reply) ||
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE)
 	    handle_voice_cli(line, reply) ||
 #endif
 	    handle_autoshutdown_alert_cli(line, reply)) return;
@@ -5553,7 +5553,7 @@ int main(void)
 		uint8_t bmode = zephcore_buzzer_mode_from_prefs(companion_mesh.prefs.buzzer_quiet);
 		zephcore_buzzer_set_mode(bmode, false);
 		ui_set_buzzer_mode(bmode);
-#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
 		buzzer_set_voice(companion_mesh.prefs.voice != 0);
 #endif
 		LOG_INF("buzzer: mode=%u (from prefs)", bmode);
@@ -5659,6 +5659,8 @@ int main(void)
 			  companion_mesh.prefs.alarm_tune[i]);
 		alarm_set_name((uint8_t)i, companion_mesh.prefs.alarm_name[i]);
 	}
+#endif
+#if UI_HOUR_CHIME
 	alarm_set_chime(companion_mesh.prefs.chime != 0);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE

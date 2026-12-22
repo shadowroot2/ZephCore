@@ -26,6 +26,9 @@
 #ifndef UI_ALARM_CLOCK
 #define UI_ALARM_CLOCK UI_ALARMS
 #endif
+#ifndef UI_HOUR_CHIME
+#define UI_HOUR_CHIME UI_ALARM_CLOCK
+#endif
 /* Host tests build no devicetree: no backlight window to name. */
 #ifndef MC_DISPLAY_HAS_BACKLIGHT
 #define MC_DISPLAY_HAS_BACKLIGHT 0
@@ -216,6 +219,10 @@ static_assert(sizeof(COMPANION_CLOCK_HELP) <= 158,
 #define COMPANION_APP_CLOCK_HELP \
 	"clock sync\nsunset [on|off]\ntime <epoch>\ntz\nget/set clock.format [12|24]\n" \
 	"get/set clock.timeout\nget/set date.format [dd.mm.yyyy|yyyy-mm-dd]\nget/set tz.offset"
+#elif UI_HOUR_CHIME && !UI_ALARM_CLOCK
+/* Without the alarm group the hourly chime is listed here. */
+#define COMPANION_APP_CLOCK_HELP \
+	"clock sync\nhourbeep [on|off]\nsunset [on|off]\ntime <epoch>\ntz\nget/set tz.offset"
 #else
 #define COMPANION_APP_CLOCK_HELP \
 	"clock sync\nsunset [on|off]\ntime <epoch>\ntz\nget/set tz.offset"
@@ -359,7 +366,7 @@ static inline const char *companion_app_cli_help(const char *line)
 #if COMPANION_HAS_LEDS
 			"\nleds [on|off]"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE)
 			"\nvoice [on|off]"
 #endif
 #if ZEPHCORE_HAS_HB_LED
@@ -510,7 +517,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 #if COMPANION_HAS_LEDS
 		       "leds [on|off]\n"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE)
 		       "voice [on|off]\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
@@ -608,7 +615,7 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		return true;
 	}
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE)
 	if (strcmp(cmd, "voice") == 0 || strcmp(cmd, "voice on") == 0 ||
 	    strcmp(cmd, "voice off") == 0) {
 		return true;

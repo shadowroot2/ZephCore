@@ -530,6 +530,11 @@ static void clock_settings_enter(void)
 		case UI_CLK_ALERT_CHIME:
 			mesh_setting_step(MESH_SETTING_CHIME);
 			break;
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+		case UI_CLK_ALERT_VOICE:
+			mesh_setting_step(MESH_SETTING_VOICE);
+			break;
+#endif
 #endif
 #if UI_CLK_HAS_FLASH
 		case UI_CLK_ALERT_FLASH:
@@ -2436,7 +2441,8 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		k_work_reschedule(&headless_single_action_work,
 			K_MSEC(HEADLESS_GESTURE_ARM_WINDOW_MS));
 #ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
-		if (buzzer_voice_on()) {
+		if (buzzer_voice_on() &&
+		    !IS_ENABLED(CONFIG_ZEPHCORE_HEADLESS_SINGLE_TAP_TRACKING)) {
 			mesh_say_time();
 		}
 #endif
@@ -2511,6 +2517,13 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 
 	case INPUT_KEY_H:
 #if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+		if (IS_ENABLED(CONFIG_ZEPHCORE_HEADLESS_SINGLE_TAP_TRACKING) &&
+		    buzzer_voice_on()) {
+			mesh_say_time();
+			break;
+		}
+#endif
 		if (IS_ENABLED(CONFIG_ZEPHCORE_HEADLESS_SINGLE_TAP_TRACKING)) {
 			action_flood_advert(2);
 		} else {

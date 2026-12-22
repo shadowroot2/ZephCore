@@ -64,9 +64,13 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #else
 #define CLI_CLOCK_FACE_HELP ""
 #endif
+#if UI_HOUR_CHIME
+#define CLI_CHIME_HELP "hourbeep [on|off]\r\n"
+#else
+#define CLI_CHIME_HELP ""
+#endif
 #if UI_ALARM_CLOCK
 #define CLI_ALARM_HELP "alarm [1-5] [on|off]\r\nalarm stop\r\n"
-#define CLI_CHIME_HELP "hourbeep [on|off]\r\n"
 #define CLI_ALARM_GETSET_HELP \
 	"get/set alarm.<n> (H:MM)\r\n" \
 	"get/set alarm.<n>.days [once|daily|weekdays|weekends|mo,tu,...]\r\n" \
@@ -74,7 +78,6 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 	"get/set alarm.<n>.melody (1-6)\r\n"
 #else
 #define CLI_ALARM_HELP ""
-#define CLI_CHIME_HELP ""
 #define CLI_ALARM_GETSET_HELP ""
 #endif
 
@@ -129,7 +132,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if COMPANION_HAS_LEDS
 		"leds [on|off]\r\n"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE)
 		"voice [on|off]\r\n"
 #endif
 		"meshtimesync [on|off]\r\n"

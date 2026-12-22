@@ -66,6 +66,8 @@
 
 	buttons: buttons {
 		compatible = "gpio-keys";
+		/* A quick double tap opens the contact for less than the default 30 ms. */
+		debounce-interval-ms = <15>;
 
 		user_button: button_0 {
 			/* Active-low (USER_BTN_PRESSED = LOW), internal pull-up */

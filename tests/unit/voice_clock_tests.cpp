@@ -7,7 +7,7 @@ namespace {
 
 const char *const WORDS[VOICE_WORDS] = {
 	"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18",
-	"19", "20", "30", "40", "50", "одна", "две", "час", "часа", "часов", "минута", "минуты", "минут", "?",
+	"19", "20", "час", "часа", "часов", "30", "40", "50", "одна", "две", "минута", "минуты", "минут", "?",
 	"трекинг", "звук", "свет", "джи-пи-эс", "включён", "выключен",
 };
 
@@ -43,7 +43,7 @@ TEST(voice_time_bounds, "UNIT-VOICE-002", "every minute of a day fits the phrase
 		int n = voice_time(t, w);
 		CHECK(n >= 2 && n <= VOICE_PHRASE_MAX);
 		for (int i = 0; i < n; i++) {
-			CHECK(w[i] < VOICE_UNSET);
+			CHECK(w[i] < (t % 60 == 0 ? VOICE_HOUR_WORDS : VOICE_UNSET));
 		}
 	}
 }
