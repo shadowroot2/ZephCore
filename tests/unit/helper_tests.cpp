@@ -458,7 +458,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		"set wifi.enabled 0", "get bootloader.ver", "clock sync", "time 1700000000", "get tz.offset", "set tz.offset 5",
 		"get v.batteryalert", "set v.batteryalert 3400",
 		"get geo.radius", "set geo.radius 3000",
-		"get wifi.ssid", "clear stats",
+		"get wifi.ssid", "clear stats", "start ota", "start dfu",
 	};
 	for (const char *command : local_only) {
 		CHECK(!companion_remote_cli_command_allowed(command));

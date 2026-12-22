@@ -419,6 +419,59 @@ static inline const char *companion_app_cli_help(const char *line)
 
 static inline const char *companion_remote_cli_help(const char *line)
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_REMOTE_FULL_CLI)
+	/* The app's groups, less what companion_remote_cli_command_allowed() refuses. */
+	if (strcmp(line, "help id") == 0) {
+		return "get public.key\nget role\nget ble.name\nget/set name\n"
+		       "get/set owner.info"
+#if IS_ENABLED(CONFIG_BT)
+		       "\nget/set pin"
+#endif
+		       ;
+	}
+	if (strcmp(line, "help sys") == 0) {
+		return "ver\nboard\nuptime\ntz\nmeshtimesync [on|off]\nget bootloader.ver\n"
+#if COMPANION_HELP_HAS_OTA
+		       "start ota\n"
+#endif
+		       "reboot\nshutdown y";
+	}
+	if (strcmp(line, "help stat") == 0) {
+		return "stats-packets\nstats-radio\nstats-core\nclear stats\nsend.heard <ts>\n"
+		       "get dc.restarts";
+	}
+	if (strcmp(line, "help rf") == 0) {
+		return "get freq\nget radio\nget/set af\nget/set dutycycle\n"
+		       "get/set path.hash.mode\nget/set tx";
+	}
+	if (strcmp(line, "help extra") == 0) {
+		return ""
+#if defined(ZEPHCORE_FALL_DETECTOR)
+		       "fall [on|off]\n"
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		       "findme\n"
+#endif
+		       "offgrid\n"
+#if UI_STEP_COUNTER
+		       "steps [on|off]\n"
+#endif
+#if defined(ZEPHCORE_FALL_DETECTOR)
+		       "get/set fall.sens (1-5)\n"
+#endif
+		       "get/set v.contact";
+	}
+	static const char *const app_groups[] = {
+		"help cad", "help gps", "help nav", "help tracking", "help geo", "help sos",
+		"help alerts", "help clock", "help power",
+	};
+
+	for (const char *group : app_groups) {
+		if (strcmp(line, group) == 0) {
+			return companion_app_cli_help(line);
+		}
+	}
+#endif
 	if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
 		return "Groups: id | rf | rf.adv | cad | advert | flood | gps"
 #if COMPANION_HAS_GPS
@@ -467,11 +520,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 	}
 #if COMPANION_HAS_GPS
 	if (strcmp(line, "help nav") == 0) {
-#if IS_ENABLED(CONFIG_ZEPHCORE_REMOTE_POINT_SAVE_CLI)
-		return "nav\nwp list\nwp save";
-#else
 		return "nav\nwp list";
-#endif
 	}
 	if (strcmp(line, "help tracking") == 0) {
 		return "tracking [on|off]\ntracking join [<token>|y]\nget tracking.group\n"
@@ -568,6 +617,19 @@ static inline const char *companion_remote_cli_help(const char *line)
 
 static inline bool companion_remote_cli_command_allowed(const char *cmd)
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_REMOTE_FULL_CLI)
+	/* The space keeps set radio.rxgain and set radio.fem.rxgain; set repeat is
+	 * offgrid under upstream's name. */
+	static const char *const denied[] = {
+		"start dfu", "erase", "get prv.key", "set prv.key", "set ble.name",
+		"set freq ", "set radio ", "offgrid ", "set repeat", "tempradio",
+	};
+
+	for (const char *d : denied) {
+		if (strncmp(cmd, d, strlen(d)) == 0) return false;
+	}
+	return true;
+#endif
 	/* Geofence family: the toggle, geo save and set geo.center <lat>,<lon> over
 	 * the air, the radius stays local. Matched in code so the busy allowlist
 	 * tables below stay as they are (DRAM on RAM-bound companions). */
@@ -593,14 +655,6 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		return true;
 	}
 #if COMPANION_HAS_GPS
-	/* Point saves over the air — only where the product asks for it
-	 * (the M3-MAMA profile). */
-#if IS_ENABLED(CONFIG_ZEPHCORE_REMOTE_POINT_SAVE_CLI)
-	if (strcmp(cmd, "wp save") == 0 ||
-	    strncmp(cmd, "wp save ", 8) == 0) {
-		return true;
-	}
-#endif
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 	if (strcmp(cmd, "bl") == 0 || strcmp(cmd, "bl on") == 0 || strcmp(cmd, "bl off") == 0 ||

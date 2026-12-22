@@ -424,12 +424,14 @@ config ZEPHCORE_MAX_CONTACTS
 	help
 	  Maximum number of contacts that can be stored.
 
-config ZEPHCORE_REMOTE_POINT_SAVE_CLI
-	bool "Remote CLI accepts wp save"
+config ZEPHCORE_REMOTE_FULL_CLI
+	bool "Remote CLI accepts almost every command"
 	default n
 	help
-	  Let a remote CLI contact run the point saves (wp save).
-	  They stay local-only everywhere else; the M3-MAMA profile opts in.
+	  Let a remote CLI contact run every companion command except start dfu,
+	  erase, get/set prv.key, set ble.name, set freq, set radio, tempradio,
+	  offgrid on|off and set repeat. Other builds take a short list
+	  remotely; the M3-MAMA profile opts in.
 
 config ZEPHCORE_POWER_ON_HOLD_MS
 	int "Hold the wake key this long to power on (ms)"
