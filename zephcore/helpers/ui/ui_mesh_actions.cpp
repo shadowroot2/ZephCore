@@ -105,6 +105,10 @@ static uint32_t s_mesh_event_ui_action;
 
 /* Atomic UI action flags — set from input thread, consumed in mesh event loop */
 static atomic_t pending_ui_actions;
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+/* pending_ui_actions has no bit left. */
+static atomic_t pending_say_time;
+#endif
 /* BIT(enum mesh_setting): pending_ui_actions has no bit left. */
 static atomic_t pending_settings;
 /* BIT(alarm * MESH_ALARM_FIELDS + field). */
@@ -178,6 +182,28 @@ extern "C" void mesh_send_sos(void)
 	atomic_or(&pending_ui_actions, UI_ACTION_SOS);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+extern "C" void mesh_say_time(void)
+{
+	atomic_set(&pending_say_time, 1);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+static void say_time(void)
+{
+	uint32_t utc = s_rtc_clock->getCurrentTime();
+
+	/* 2025-01-01: the clock is not set, as on the watch face. */
+	if (utc < 1735689600U) {
+		buzzer_say_time(-1);
+		return;
+	}
+	int64_t local = (int64_t)utc + tz_offset_minutes(s_mesh->prefs.tz_offset) * 60;
+
+	buzzer_say_time((int)(local / 60 % (24 * 60)));
+}
+#endif
 
 extern "C" bool mesh_sos_cancel_if_active(void)
 {
@@ -686,6 +712,11 @@ static void settings_apply(uint32_t settings)
 extern "C" void mesh_handle_ui_actions(void)
 {
 	uint32_t actions = atomic_clear(&pending_ui_actions);
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+	if (atomic_clear(&pending_say_time) && s_mesh) {
+		say_time();
+	}
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	uint32_t settings = atomic_clear(&pending_settings);
 

@@ -105,6 +105,15 @@ void buzzer_play(const char *rtttl);
  */
 void buzzer_play_force(const char *rtttl);
 
+/**
+ * Say the time (CONFIG_ZEPHCORE_UI_VOICE_CLOCK), past the mute: the user asked.
+ * minute_of_day is local, or -1 if the clock is not set.
+ */
+void buzzer_say_time(int minute_of_day);
+
+/** Cut a phrase short; a melody plays on. */
+void buzzer_stop_voice(void);
+
 /** Stop current melody and silence the buzzer. */
 void buzzer_stop(void);
 

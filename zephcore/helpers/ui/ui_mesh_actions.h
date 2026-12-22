@@ -56,6 +56,7 @@ void mesh_housekeeping_ui_refresh(void);
 void mesh_send_flood_advert(void);
 void mesh_send_zerohop_advert(void);
 void mesh_send_sos(void); /* ZEPHCORE: safety actions */
+void mesh_say_time(void); /* CONFIG_ZEPHCORE_UI_VOICE_CLOCK */
 bool mesh_sos_cancel_if_active(void);
 bool companion_sos_cancel_available(void);
 void mesh_fall_alarm_acknowledge(void);

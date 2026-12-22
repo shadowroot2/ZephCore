@@ -852,6 +852,12 @@ if(CONFIG_ZEPHCORE_UI_BUZZER)
   )
 endif()
 
+if(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)
+  target_sources(app PRIVATE
+    helpers/ui/voice_clock.c
+  )
+endif()
+
 # The stopwatch: every watch (the clock face, UI_WATCH).
 if(CONFIG_ZEPHCORE_UI_CLOCK_FACE)
   target_sources(app PRIVATE

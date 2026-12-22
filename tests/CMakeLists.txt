@@ -62,6 +62,7 @@ add_executable(zephcore_unit
   unit/steps_text_tests.cpp
   unit/alarm_rules_tests.cpp
   unit/sun_times_tests.cpp
+  unit/voice_clock_tests.cpp
   support/hash_capture.cpp
   support/identity_utils_boundary.cpp
   ${PRODUCTION}/src/Dispatcher.cpp

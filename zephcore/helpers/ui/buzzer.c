@@ -19,6 +19,9 @@
 #include "haptic.h"
 #include "buzzer_gate.h"
 #include "led_gate.h"
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+#include "voice_clock.h"
+#endif
 
 #include <zephyr/device.h>
 #include <zephyr/drivers/pwm.h>
@@ -364,6 +367,51 @@ static void note_work_handler(struct k_work *work)
 				    K_MSEC(dur_ms));
 }
 
+/* ========== Speech ========== */
+
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+/* Guards the phrase and the player: started on buzzer_wq, stopped from any
+ * thread. ctx.playing is set with voice_active, so a melody stops the phrase. */
+static K_MUTEX_DEFINE(voice_lock);
+static bool voice_active;
+static uint8_t voice_words[VOICE_PHRASE_MAX];
+static int voice_count;
+
+static void voice_end(void)
+{
+	k_mutex_lock(&voice_lock, K_FOREVER);
+	if (voice_active) {
+		voice_active = false;
+		voice_pwm_stop();
+		ctx.playing = false;
+		buzzer_amp_off();
+	}
+	k_mutex_unlock(&voice_lock);
+}
+
+static void voice_done_handler(struct k_work *work)
+{
+	voice_end();
+}
+static K_WORK_DEFINE(voice_done_work, voice_done_handler);
+
+static void voice_done(void)
+{
+	k_work_submit_to_queue(&buzzer_wq, &voice_done_work);
+}
+
+static void voice_start_handler(struct k_work *work)
+{
+	k_mutex_lock(&voice_lock, K_FOREVER);
+	if (voice_active) {
+		voice_pwm_stop();
+		voice_pwm_start(voice_words, voice_count, voice_done);
+	}
+	k_mutex_unlock(&voice_lock);
+}
+static K_WORK_DELAYABLE_DEFINE(voice_start_work, voice_start_handler);
+#endif
+
 /* ========== Public API ========== */
 
 int buzzer_init(void)
@@ -464,11 +512,44 @@ void buzzer_play_force(const char *rtttl)
 	buzzer_play_internal(rtttl, true);
 }
 
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+void buzzer_say_time(int minute_of_day)
+{
+	if (!ctx.initialized) {
+		return;
+	}
+	buzzer_stop();
+
+	k_mutex_lock(&voice_lock, K_FOREVER);
+	if (minute_of_day < 0) {
+		voice_words[0] = VOICE_UNSET;
+		voice_count = 1;
+	} else {
+		voice_count = voice_time(minute_of_day, voice_words);
+	}
+	voice_active = true;
+	ctx.playing = true;
+	buzzer_amp_on();
+	k_mutex_unlock(&voice_lock);
+	/* The buzzer's PWM stops at the end of its period, under 10 ms. */
+	k_work_reschedule_for_queue(&buzzer_wq, &voice_start_work, K_MSEC(10));
+}
+
+void buzzer_stop_voice(void)
+{
+	voice_end();
+}
+#endif
+
 void buzzer_stop(void)
 {
 	if (!ctx.initialized) {
 		return;
 	}
+
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+	voice_end();
+#endif
 
 	ctx.playing = false;
 	k_work_cancel_delayable(&ctx.note_work);

@@ -1710,6 +1710,11 @@ GPS state, plays the forced Fall-cancellation tone and sends `❌ SOS отмен
 to `#sos`; the gesture is consumed and cannot also run its delayed action. Fall
 acknowledgement remains a separate forced-alarm path.
 
+`CONFIG_ZEPHCORE_UI_VOICE_CLOCK` (off by default, `boards/common/voice_clock.conf`) makes that single tap speak the
+local time in Russian instead of sending the advert. The main thread builds the phrase; recorded IMA ADPCM words play
+by EasyDMA on `pwm1`, which takes the buzzer's pin for the phrase, so the option needs `pwm1` free and about 150 KB
+of flash. A melody or the next press ends the phrase.
+
 Boards with a display also map a 1 s hold to `KEY_ENTER` (a `zephyr,input-longpress` filter), which runs the item on
 the page. On the SOS page, ENTER starts a manual SOS or cancels one while it is
 waiting for GPS; cancellation uses the same main-thread action, GPS restoration,

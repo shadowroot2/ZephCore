@@ -943,7 +943,10 @@ static void headless_single_action_handler(struct k_work *work)
 		return;
 	}
 #endif
-	action_flood_advert(1);
+	/* With the voice clock the tap has said the time already. */
+	if (!IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)) {
+		action_flood_advert(1);
+	}
 }
 
 #ifndef ZEPHCORE_UI_SERVER
@@ -2116,6 +2119,11 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 {
 	ARG_UNUSED(user_data);
 
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+	if (evt->type == INPUT_EV_KEY && evt->code == INPUT_KEY_0 && evt->value) {
+		buzzer_stop_voice();
+	}
+#endif
 #if UI_ALARM_CLOCK
 	if (alarm_input(evt)) {
 		return;
@@ -2424,6 +2432,9 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		atomic_set(&headless_sos_deadline, deadline ? deadline : 1);
 		k_work_reschedule(&headless_single_action_work,
 			K_MSEC(HEADLESS_GESTURE_ARM_WINDOW_MS));
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+		mesh_say_time();
+#endif
 #elif !defined(ZEPHCORE_UI_SERVER)
 		headless_sos_armed_until = k_uptime_get_32() + HEADLESS_GESTURE_ARM_WINDOW_MS;
 #endif
