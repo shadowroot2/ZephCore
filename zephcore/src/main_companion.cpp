@@ -1373,6 +1373,27 @@ static void companion_sun_process(void)
 	companion_mesh.vcontactNotify(text);
 }
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)
+/* "voice [on|off]": speech, or the beeps and the single-tap advert. */
+static bool handle_voice_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "voice") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %s", companion_mesh.prefs.voice ? "on" : "off");
+		return true;
+	}
+	if (strcmp(line, "voice on") == 0 || strcmp(line, "voice off") == 0) {
+		bool on = strcmp(line, "voice on") == 0;
+
+		companion_mesh.prefs.voice = on ? 1 : 0;
+		buzzer_set_voice(on);
+		k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+		snprintf(reply, CLI_REPLY_SIZE, "OK - voice %s", on ? "on" : "off");
+		return true;
+	}
+	return false;
+}
+#endif
+
 /* "sunset [on|off]": the sunrise and sunset notices. */
 static bool handle_sun_cli(const char *line, char *reply)
 {
@@ -2680,7 +2701,7 @@ static bool companion_tracking_set_enabled(bool enabled, char *reply, bool silen
 		companion_tracking_ui_update();
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		if (!silent) {
-			buzzer_play(MELODY_TRACKING_ON);
+			buzzer_play_toggle(BUZZER_TRACKING, true);
 		}
 #endif
 		companion_send_tracking_start();
@@ -2700,7 +2721,7 @@ static bool companion_tracking_set_enabled(bool enabled, char *reply, bool silen
 	companion_tracking_ui_update();
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 	if (!silent) {
-		buzzer_play(MELODY_TRACKING_OFF);
+		buzzer_play_toggle(BUZZER_TRACKING, false);
 	}
 #endif
 	strcpy(reply, "OK - tracking off");
@@ -5281,6 +5302,9 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 #endif
 	    handle_findme_cli(line, reply) ||
 	    handle_sun_cli(line, reply) ||
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)
+	    handle_voice_cli(line, reply) ||
+#endif
 	    handle_autoshutdown_alert_cli(line, reply)) return;
 #if IS_ENABLED(CONFIG_BT)
 	if (handle_pin_cli(line, reply)) return;
@@ -5529,6 +5553,9 @@ int main(void)
 		uint8_t bmode = zephcore_buzzer_mode_from_prefs(companion_mesh.prefs.buzzer_quiet);
 		zephcore_buzzer_set_mode(bmode, false);
 		ui_set_buzzer_mode(bmode);
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+		buzzer_set_voice(companion_mesh.prefs.voice != 0);
+#endif
 		LOG_INF("buzzer: mode=%u (from prefs)", bmode);
 	}
 	ui_play_startup_chime();

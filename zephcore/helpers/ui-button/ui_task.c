@@ -943,10 +943,13 @@ static void headless_single_action_handler(struct k_work *work)
 		return;
 	}
 #endif
-	/* With the voice clock the tap has said the time already. */
-	if (!IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)) {
-		action_flood_advert(1);
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+	/* The tap has said the time already. */
+	if (buzzer_voice_on()) {
+		return;
 	}
+#endif
+	action_flood_advert(1);
 }
 
 #ifndef ZEPHCORE_UI_SERVER
@@ -1681,11 +1684,11 @@ static void action_buzzer_set(uint8_t mode)
 	if (zephcore_buzzer_mode_audible(mode)) {
 		/* Enable first, then play the ascending confirmation */
 		zephcore_buzzer_set_mode(mode, false);
-		buzzer_play(MELODY_BUZZER_ON);
+		buzzer_play_toggle(BUZZER_SOUND, true);
 	} else {
 		/* Play the descending confirmation while still audible — the
 		 * deferred mute lets it finish before sounds are suppressed. */
-		buzzer_play(MELODY_BUZZER_OFF);
+		buzzer_play_toggle(BUZZER_SOUND, false);
 		zephcore_buzzer_set_mode(mode, true);
 	}
 
@@ -1724,7 +1727,7 @@ static void action_leds_toggle(void)
 	ui_led_confirm_state(!new_disabled);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	buzzer_play(new_disabled ? MELODY_LED_OFF : MELODY_LED_ON);
+	buzzer_play_toggle(BUZZER_LEDS, !new_disabled);
 #endif
 	LOG_INF("LEDs %s (user toggle)", new_disabled ? "disabled" : "enabled");
 	schedule_render();
@@ -1762,7 +1765,7 @@ static void action_gps_toggle(void)
 
 	LOG_INF("GPS toggle → %s", now_enabled ? "on" : "off");
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	buzzer_play(now_enabled ? MELODY_GPS_ON : MELODY_GPS_OFF);
+	buzzer_play_toggle(BUZZER_GPS, now_enabled);
 #endif
 	/* Use persistent wrapper — same path as BLE CMD_SET_CUSTOM_VAR "gps" */
 	mesh_gps_set_enabled(now_enabled);
@@ -2303,7 +2306,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 			ui_led_confirm_state(gps_on);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-			buzzer_play(gps_on ? MELODY_GPS_ON : MELODY_GPS_OFF);
+			buzzer_play_toggle(BUZZER_GPS, gps_on);
 #endif
 		}
 		return;
@@ -2433,7 +2436,9 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		k_work_reschedule(&headless_single_action_work,
 			K_MSEC(HEADLESS_GESTURE_ARM_WINDOW_MS));
 #ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
-		mesh_say_time();
+		if (buzzer_voice_on()) {
+			mesh_say_time();
+		}
 #endif
 #elif !defined(ZEPHCORE_UI_SERVER)
 		headless_sos_armed_until = k_uptime_get_32() + HEADLESS_GESTURE_ARM_WINDOW_MS;

@@ -287,6 +287,9 @@ struct NodePrefs {
 	/* The v-contact notes sunrise and sunset at node_lat/lon ("sunset"). */
 	uint8_t sun_notice;
 
+	/* The time and the button actions in words, where built ("voice"). */
+	uint8_t voice;
+
 	/* Hours from UTC, -12..+14 in quarter hours (float, as upstream), applied
 	 * only when formatting a clock for the local display. It must never reach
 	 * RTCClock or any timestamp that leaves this node. See tz_offset.h. */
@@ -810,6 +813,7 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->bl_tap              = saneBool<uint8_t>(p->bl_tap, 0);
 	p->steps               = saneBool<uint8_t>(p->steps, 0);
 	p->sun_notice          = saneBool<uint8_t>(p->sun_notice, 1);
+	p->voice               = saneBool<uint8_t>(p->voice, 1);
 	p->chime               = saneBool<uint8_t>(p->chime, 0);
 	/* Defaults that are on, not off. */
 	p->rx_boost            = saneBool<uint8_t>(p->rx_boost, 1);
@@ -995,6 +999,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->bl_tap = 0;                // no double tap
 	prefs->steps = 0;                 // no step counter
 	prefs->sun_notice = 1;            // sunrise and sunset notices
+	prefs->voice = 1;                 // speech, where built
 	prefs->chime = 0;                 // no hourly chime
 	prefs->v_contact_enabled = 1;     // Default ON — v-contact loopback admin chat (companion)
 	prefs->v_battery_alert_mv = 0xFFFF; // Sentinel: derive from board auto-shutdown threshold

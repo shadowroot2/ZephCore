@@ -27,6 +27,9 @@ enum voice_word {
 	VOICE_MINUTY,
 	VOICE_MINUT,
 	VOICE_UNSET,
+	VOICE_TOGGLE,		/* the order of enum buzzer_toggle */
+	VOICE_ON = VOICE_TOGGLE + 4,
+	VOICE_OFF,
 	VOICE_WORDS
 };
 

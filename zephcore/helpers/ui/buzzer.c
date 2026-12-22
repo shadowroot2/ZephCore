@@ -20,6 +20,7 @@
 #include "buzzer_gate.h"
 #include "led_gate.h"
 #ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+#include "ui_mesh_actions.h"
 #include "voice_clock.h"
 #endif
 
@@ -376,6 +377,7 @@ static K_MUTEX_DEFINE(voice_lock);
 static bool voice_active;
 static uint8_t voice_words[VOICE_PHRASE_MAX];
 static int voice_count;
+static bool voice_enabled = true;
 
 static void voice_end(void)
 {
@@ -513,7 +515,7 @@ void buzzer_play_force(const char *rtttl)
 }
 
 #ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
-void buzzer_say_time(int minute_of_day)
+static void voice_say(const uint8_t *words, int count)
 {
 	if (!ctx.initialized) {
 		return;
@@ -521,12 +523,8 @@ void buzzer_say_time(int minute_of_day)
 	buzzer_stop();
 
 	k_mutex_lock(&voice_lock, K_FOREVER);
-	if (minute_of_day < 0) {
-		voice_words[0] = VOICE_UNSET;
-		voice_count = 1;
-	} else {
-		voice_count = voice_time(minute_of_day, voice_words);
-	}
+	memcpy(voice_words, words, count);
+	voice_count = count;
 	voice_active = true;
 	ctx.playing = true;
 	buzzer_amp_on();
@@ -535,11 +533,57 @@ void buzzer_say_time(int minute_of_day)
 	k_work_reschedule_for_queue(&buzzer_wq, &voice_start_work, K_MSEC(10));
 }
 
+void buzzer_set_voice(bool on)
+{
+	voice_enabled = on;
+}
+
+bool buzzer_voice_on(void)
+{
+	return voice_enabled;
+}
+
+void buzzer_say_time(int minute_of_day)
+{
+	uint8_t words[VOICE_PHRASE_MAX] = {VOICE_UNSET};
+	int count = minute_of_day < 0 ? 1 : voice_time(minute_of_day, words);
+
+	voice_say(words, count);
+}
+
+void buzzer_say_toggle(enum buzzer_toggle what, bool on)
+{
+	const uint8_t words[] = {VOICE_TOGGLE + what, on ? VOICE_ON : VOICE_OFF};
+
+	voice_say(words, ARRAY_SIZE(words));
+}
+
 void buzzer_stop_voice(void)
 {
 	voice_end();
 }
 #endif
+
+void buzzer_play_toggle(enum buzzer_toggle what, bool on)
+{
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+	if (voice_enabled) {
+		haptic_pulse();
+		if (!buzzer_is_quiet()) {
+			mesh_say_toggle(what, on);
+		}
+		return;
+	}
+#endif
+	static const char *const melodies[][2] = {
+		[BUZZER_TRACKING] = {MELODY_TRACKING_OFF, MELODY_TRACKING_ON},
+		[BUZZER_SOUND] = {MELODY_BUZZER_OFF, MELODY_BUZZER_ON},
+		[BUZZER_LEDS] = {MELODY_LED_OFF, MELODY_LED_ON},
+		[BUZZER_GPS] = {MELODY_GPS_OFF, MELODY_GPS_ON},
+	};
+
+	buzzer_play(melodies[what][on]);
+}
 
 void buzzer_stop(void)
 {

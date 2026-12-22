@@ -695,3 +695,25 @@ TEST(pjson_sun, "UNIT-PJSON-032", "sunset: on by default and in an old prefs.jso
 	CHECK(companionPrefsFromJson(b, bad));
 	CHECK(b.sun_notice == 1);
 }
+
+TEST(pjson_voice, "UNIT-PJSON-033", "voice: on by default and in an old prefs.json, kept off, a bad byte back to on") {
+	NodePrefs p = defaults();
+	CHECK(p.voice == 1);
+
+	MemStream old("{zc:{sunset:1}}");
+	NodePrefs o = defaults();
+	CHECK(companionPrefsFromJson(o, old));
+	CHECK(o.voice == 1);
+
+	p.voice = 0;
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, out));
+	CHECK(back.voice == 0);
+
+	MemStream bad("{zc:{voice:7}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.voice == 1);
+}

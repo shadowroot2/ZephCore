@@ -93,6 +93,7 @@ protected:
 		def("bl_tap", _p->bl_tap);
 		def("steps", _p->steps);
 		def("sunset", _p->sun_notice);
+		def("voice", _p->voice);
 		def("alarm_on", _p->alarm_on);
 		def("chime", _p->chime);
 		for (int i = 0; i < ALARM_COUNT; i++) {

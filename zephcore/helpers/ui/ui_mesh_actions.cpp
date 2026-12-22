@@ -108,6 +108,8 @@ static atomic_t pending_ui_actions;
 #ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
 /* pending_ui_actions has no bit left. */
 static atomic_t pending_say_time;
+/* 0: none, else 1 + enum buzzer_toggle * 2 + on. */
+static atomic_t pending_say_toggle;
 #endif
 /* BIT(enum mesh_setting): pending_ui_actions has no bit left. */
 static atomic_t pending_settings;
@@ -187,6 +189,12 @@ extern "C" void mesh_send_sos(void)
 extern "C" void mesh_say_time(void)
 {
 	atomic_set(&pending_say_time, 1);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_say_toggle(int what, bool on)
+{
+	atomic_set(&pending_say_toggle, 1 + what * 2 + (on ? 1 : 0));
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
 
@@ -987,6 +995,14 @@ extern "C" void mesh_handle_ui_actions(void)
 		s_data_store->savePrefs(s_mesh->prefs);
 		LOG_INF("prefs saved (button action)");
 	}
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+	/* After the save: a flash write stalls the CPU and breaks up speech. */
+	int toggle = (int)atomic_clear(&pending_say_toggle);
+
+	if (toggle != 0) {
+		buzzer_say_toggle((enum buzzer_toggle)((toggle - 1) / 2), (toggle - 1) % 2 != 0);
+	}
+#endif
 
 	if (actions & (UI_ACTION_SAVE_RESTART | UI_ACTION_WIFI_RESTART)) {
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER

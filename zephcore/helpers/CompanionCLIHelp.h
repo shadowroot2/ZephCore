@@ -359,6 +359,9 @@ static inline const char *companion_app_cli_help(const char *line)
 #if COMPANION_HAS_LEDS
 			"\nleds [on|off]"
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)
+			"\nvoice [on|off]"
+#endif
 #if ZEPHCORE_HAS_HB_LED
 			"\nget/set leds.hb"
 #endif
@@ -507,6 +510,9 @@ static inline const char *companion_remote_cli_help(const char *line)
 #if COMPANION_HAS_LEDS
 		       "leds [on|off]\n"
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)
+		       "voice [on|off]\n"
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
@@ -599,6 +605,12 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 #if UI_STEP_COUNTER
 	if (strcmp(cmd, "steps") == 0 || strcmp(cmd, "steps on") == 0 ||
 	    strcmp(cmd, "steps off") == 0) {
+		return true;
+	}
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)
+	if (strcmp(cmd, "voice") == 0 || strcmp(cmd, "voice on") == 0 ||
+	    strcmp(cmd, "voice off") == 0) {
 		return true;
 	}
 #endif

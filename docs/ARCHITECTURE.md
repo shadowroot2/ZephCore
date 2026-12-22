@@ -1712,8 +1712,10 @@ acknowledgement remains a separate forced-alarm path.
 
 `CONFIG_ZEPHCORE_UI_VOICE_CLOCK` (off by default, `boards/common/voice_clock.conf`) makes that single tap speak the
 local time in Russian instead of sending the advert. The main thread builds the phrase; recorded IMA ADPCM words play
-by EasyDMA on `pwm1`, which takes the buzzer's pin for the phrase, so the option needs `pwm1` free and about 150 KB
-of flash. A melody or the next press ends the phrase.
+by EasyDMA on `pwm1`, which takes the buzzer's pin for the phrase, so the option needs `pwm1` free and about 180 KB
+of flash. `buzzer_play_toggle()` confirms tracking, sound, LEDs and GPS in words instead of beeps, on the main
+thread after the settings are saved, as a flash write would break up the speech. A melody or the next press ends the phrase.
+`voice off` (prefs `voice`, on by default) brings back the beeps and the single-tap advert at runtime.
 
 Boards with a display also map a 1 s hold to `KEY_ENTER` (a `zephyr,input-longpress` filter), which runs the item on
 the page. On the SOS page, ENTER starts a manual SOS or cancels one while it is

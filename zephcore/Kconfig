@@ -1439,8 +1439,10 @@ config ZEPHCORE_UI_VOICE_CLOCK
 	depends on !$(dt_nodelabel_enabled,pwm1)
 	help
 	  A single tap speaks the local time in Russian through the buzzer
-	  instead of sending an advert. The tap still arms the SOS hold. Plays
-	  recorded words by EasyDMA on pwm1; about 150 KB of flash.
+	  instead of sending an advert. The tap still arms the SOS hold. The
+	  tracking, sound, LED and GPS actions are confirmed in words too.
+	  "voice off" in the CLI brings back the beeps and the advert.
+	  Plays recorded words by EasyDMA on pwm1; about 180 KB of flash.
 
 config ZEPHCORE_UI_BUZZER
 	bool "Enable buzzer"

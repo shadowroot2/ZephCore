@@ -129,6 +129,9 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if COMPANION_HAS_LEDS
 		"leds [on|off]\r\n"
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE_CLOCK)
+		"voice [on|off]\r\n"
+#endif
 		"meshtimesync [on|off]\r\n"
 		CLI_BL_SWITCH_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)

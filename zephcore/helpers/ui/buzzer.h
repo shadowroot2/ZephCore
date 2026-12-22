@@ -105,11 +105,33 @@ void buzzer_play(const char *rtttl);
  */
 void buzzer_play_force(const char *rtttl);
 
+/** The one-button on/off actions, in the order of their beep counts. */
+enum buzzer_toggle {
+	BUZZER_TRACKING,
+	BUZZER_SOUND,
+	BUZZER_LEDS,
+	BUZZER_GPS,
+};
+
+/* Speech instead of beeps and of the single-tap advert ("voice");
+ * CONFIG_ZEPHCORE_UI_VOICE_CLOCK only. */
+void buzzer_set_voice(bool on);
+bool buzzer_voice_on(void);
+
+/**
+ * Confirm an on/off action by its melody, or in words when buzzer_voice_on().
+ * No-op if quiet, as buzzer_play().
+ */
+void buzzer_play_toggle(enum buzzer_toggle what, bool on);
+
 /**
  * Say the time (CONFIG_ZEPHCORE_UI_VOICE_CLOCK), past the mute: the user asked.
  * minute_of_day is local, or -1 if the clock is not set.
  */
 void buzzer_say_time(int minute_of_day);
+
+/** Say an on/off action, past the mute: buzzer_play_toggle() has checked it. */
+void buzzer_say_toggle(enum buzzer_toggle what, bool on);
 
 /** Cut a phrase short; a melody plays on. */
 void buzzer_stop_voice(void);
