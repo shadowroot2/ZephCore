@@ -11,7 +11,7 @@
 
 ## Профили
 
-| Профиль | West target | Роли профиля | Артефакт |
+| Профиль | Цель west | Роли профиля | Артефакт |
 |---|---|---|---|
 | `thinknode_m1` | `thinknode_m1` | companion | UF2 |
 | `thinknode_m3` | `thinknode_m3` | companion | UF2 |
@@ -37,10 +37,10 @@
 
 - `lilygo_techo companion 433` добавляет
   `boards/nrf52840/lilygo_techo/lilygo_techo_433.conf`.
-- `thinknode_m6 bridge 868` использует repeater + nRF BLE bridge config.
-- `heltec_v3 bridge 433|868` использует repeater + ESP-NOW/BLE bridge config и
-  соответствующий частотный профиль.
-- `companion` без варианта использует board defaults.
+- `thinknode_m6 bridge 868` собирается как репитер с конфигурацией моста nRF BLE.
+- `heltec_v3 bridge 433|868` собирается как репитер с конфигурацией моста ESP-NOW/BLE
+  и соответствующим частотным профилем.
+- `companion` без варианта собирается с настройками платы по умолчанию.
 
 ## Примеры
 
@@ -59,5 +59,5 @@ scripts/shadow_build.sh heltec_v3 bridge 433
 scripts/shadow_build.sh thinknode_m1 companion --run
 ```
 
-Build trees всегда находятся в `builds/<profile>-<role>[-variant]`. Упаковку
+Каталоги сборки всегда находятся в `builds/<profile>-<role>[-variant]`. Упаковку
 после успешной сборки выполняет `scripts/package_firmware.sh`.

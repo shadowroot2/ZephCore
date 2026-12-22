@@ -1,75 +1,79 @@
-# ADR 0017 — Geofence (`geo`): exit/return alerts over LoRa only
+# ADR 0017 — Геозона (`geo`): оповещения о выходе и возврате только по LoRa
 
-Status: accepted (recorded 2026-11-05)
+Статус: принято (записано 2026-11-05)
 
-## Context
+## Контекст
 
-- Feature request ("поводок"): alert when the node itself leaves a radius around one point.
-- Decided 2026-11-05: (1) only the own distance to a point set by CLI — no group-node leash; (2) the alert goes
-  to the tracking group as a hidden message (`sendGroupMessage` without `queueLocalAutomatedChannelMessage`),
-  never shown in local outgoing; (3) one global radius, set in meters.
-- Follow-ups the same day: a `geo` help group placed after `nav`; remote coordinate edits only via
-  `set geo.center` (help shows a coordinate example); a return-to-zone message; all event messages LoRa-only
-  (no vContact/BLE path); a `geo on|off` toggle available in every CLI, first in the group, pinning the GPS
-  duty while on (GPS on, duty 500 s). 2026-11-06: the GPS duty ownership model was rewritten — tracking,
-  nav, geo and sos are users of one GPS, the configured duty lives in `prefs.gps_interval` and only the
-  last user out powers the GPS down; tracking, nav and sos outrank geo.
-- Reused cores: `tracking_distance_m` and `nav_distance_ru_str` (TrackingMessage.h); the wait-for-fix save
-  process of `wp save` (`companion_home_start_save`, main_companion.cpp); the GPS save/restore pattern of
-  `companion_tracking_set_enabled` (main_companion.cpp:1501); the remote CLI allowlist
+- Запрос («поводок»): оповещать, когда сам узел выходит за радиус вокруг одной точки.
+- Решено 2026-11-05: (1) только собственное расстояние до точки, заданной из CLI, — никакого поводка между
+  узлами группы; (2) оповещение уходит в группу tracking скрытым сообщением (`sendGroupMessage` без
+  `queueLocalAutomatedChannelMessage`) и никогда не показывается в локальных исходящих; (3) один общий радиус
+  в метрах.
+- Дополнения в тот же день: группа справки `geo` сразу после `nav`; удалённо координаты меняются только через
+  `set geo.center` (в справке пример координат); сообщение о возврате в зону; все сообщения о событиях — только
+  по LoRa (без vContact и BLE); переключатель `geo on|off` во всех CLI, первым в группе, который, пока включён,
+  закрепляет режим GPS (GPS включён, duty 500 с). 2026-11-06: модель владения duty GPS переписана — tracking,
+  nav, geo и sos являются пользователями одного GPS, настроенный duty хранится в `prefs.gps_interval`, и GPS
+  выключает только последний уходящий пользователь; tracking, nav и sos главнее geo.
+- Переиспользовано: `tracking_distance_m` и `nav_distance_ru_str` (TrackingMessage.h); процесс сохранения
+  с ожиданием фикса из `wp save` (`companion_home_start_save`, main_companion.cpp); схема сохранения
+  и восстановления GPS из `companion_tracking_set_enabled` (main_companion.cpp:1501); allowlist удалённого CLI
   `companion_remote_cli_command_allowed` (CompanionCLIHelp.h:223).
 
-## Decision
+## Решение
 
-**Scope.** Own position vs a single geofence point. No per-contact radii and no group leash — those would be
-an ADR of their own.
+**Охват.** Собственная позиция относительно одной точки геозоны. Никаких радиусов на контакт и поводка для
+группы — для них нужен отдельный ADR.
 
-**Point.** `geo save` and a bare `set geo.center` (the center was `geo.point`) start the same wait-for-fix capture as `wp save` and are open to remote CLI (`wp save` still needs
-`CONFIG_ZEPHCORE_REMOTE_POINT_SAVE_CLI`, the M3-MAMA profile); the default
-coordinates are the home-slot defaults 43.241117 / 76.927301). `get geo.center` and `set geo.center <lat>,<lon>` read and
-writes the point manually and is the only coordinate-edit path available over remote CLI; the help text shows
-an example (`set geo.center 43.241117,76.927301`).
+**Точка.** `geo save` и голый `set geo.center` (раньше центр назывался `geo.point`) запускают тот же захват
+с ожиданием фикса, что и `wp save`, и доступны из удалённого CLI (`wp save` по-прежнему требует
+`CONFIG_ZEPHCORE_REMOTE_POINT_SAVE_CLI`, профиль M3-MAMA); координаты по умолчанию — те же, что у домашней
+точки, 43.241117 / 76.927301. `get geo.center` и `set geo.center <lat>,<lon>` читают и задают точку вручную;
+это единственный способ изменить координаты из удалённого CLI; в справке показан пример
+(`set geo.center 43.241117,76.927301`).
 
-**Radius.** One global `set geo.radius <m>` — the help text states meters. Guard 50..50000, default 300 (1000 until 2026-12-17, 3000 until 2026-12-08).
-Radius is the zone size; the toggle below is the on/off switch.
+**Радиус.** Один общий `set geo.radius <m>` — в справке указаны метры. Допустимо 50..50000, по умолчанию 300
+(1000 до 2026-12-17, 3000 до 2026-12-08). Радиус — это размер зоны; включает и выключает её переключатель ниже.
 
-**GPS duty ownership (2026-11-06).** The GPS has four users — tracking, nav, geo and sos. Each on
-ensures the GPS is powered and sets its own duty (tracking and nav 0, geo 500 s); the configured duty
-lives in `prefs.gps_interval` and no feature ever writes it, so it survives reboots by construction.
-When a user leaves and one of the higher-rank three is still active, nothing is touched; when only geo
-remains, its 500 s pin is re-asserted; with nobody left the GPS powers down and the live duty returns
-to `prefs.gps_interval` (`companion_gps_user_left`). Tracking, nav and sos outrank geo:
-`geo on`/`geo off` under them leaves the GPS and duty alone. After a reboot
-tracking and nav are gone and the configured duty returns; geo stays on and re-pins 500 s.
+**Владение duty GPS (2026-11-06).** У GPS четыре пользователя — tracking, nav, geo и sos. Каждый при включении
+обеспечивает питание GPS и ставит свой duty (tracking и nav 0, geo 500 с); настроенный duty хранится
+в `prefs.gps_interval`, и ни одна функция его не пишет, поэтому он переживает перезагрузки по построению.
+Когда пользователь уходит, а один из трёх старших ещё активен, ничего не меняется; когда остаётся только geo,
+её закрепление 500 с ставится заново; когда не остаётся никого, GPS выключается, а рабочий duty возвращается
+к `prefs.gps_interval` (`companion_gps_user_left`). Tracking, nav и sos главнее geo: `geo on`/`geo off`
+под ними не трогает ни GPS, ни duty. После перезагрузки tracking и nav выключены и настроенный duty
+возвращается; geo остаётся включённой и снова закрепляет 500 с.
 
-**Toggle.** `geo on|off`, available in every CLI and the first line of the `geo` help group. On: GPS on
-and duty 500 s when geo is the only user (see ownership above); a point save is refused meanwhile. While
-geo owns the duty, `gps off` and `set gps duty` are refused (the same block tracking applies). The toggle
-persists across reboots (`prefs.geo_on`): at boot a stored `on` re-pins the duty like `geo on`. The first
-fix after boot reports the zone state exactly once — `✅ Вернулся в геозону` when inside,
-`🚪 Вышел из геозоны` when beyond the radius.
+**Переключатель.** `geo on|off` есть во всех CLI и стоит первой строкой группы справки `geo`. Включение: GPS
+включён и duty 500 с, если geo — единственный пользователь (см. владение выше); сохранение точки в это время
+отклоняется. Пока geo владеет duty, `gps off` и `set gps duty` отклоняются (та же блокировка, что у tracking).
+Переключатель переживает перезагрузку (`prefs.geo_on`): при загрузке сохранённое `on` закрепляет duty, как
+`geo on`. Первый фикс после загрузки сообщает состояние зоны ровно один раз — `✅ Вернулся в геозону` внутри,
+`🚪 Вышел из геозоны` за радиусом.
 
-**CLI surface (2026-11-06).** The help line merges to `geo [on|off|save|log]`; the bare `geo`
-reply carries `INSIDE`/`OUTSIDE`/`NOFIX` plus the compact radius (`50m`, `2.5km`); `geo log`
-reports the persisted last in/out stamps; `set geo.center` takes `lat,lon` in one argument.
+**CLI (2026-11-06).** Строка справки объединена в `geo [on|off|save|log]`; ответ голого `geo` содержит
+`INSIDE`/`OUTSIDE`/`NOFIX` и компактный радиус (`50m`, `2.5km`); `geo log` выдаёт сохранённые отметки
+последнего входа и выхода; `set geo.center` принимает `lat,lon` одним аргументом.
 
-**Point save.** `geo save` and a bare `set geo.center` run the exact `wp save` pipeline (`companion_home_start_save` /
-`companion_home_save_process` with a geo target flag): force a fix, capture it, return the GPS to what it
-was. One save at a time — `wp save` and `geo save` refuse each other. Both saves play the save melody.
+**Сохранение точки.** `geo save` и голый `set geo.center` идут ровно по конвейеру `wp save`
+(`companion_home_start_save` / `companion_home_save_process` с флагом цели geo): принудительно получить фикс,
+захватить его, вернуть GPS в прежнее состояние. Одновременно идёт одно сохранение — `wp save` и `geo save`
+отклоняют друг друга. Оба сохранения играют мелодию сохранения.
 
-**Events.** Evaluated per fresh fix (age <= 30 s) on the main-thread `MESH_EVENT_GPS_FIX` path next to
-`companion_nav_fix_process`; `dist = tracking_distance_m(own, geo point)`. No fix, no evaluation.
+**События.** Проверяются на каждом свежем фиксе (возраст <= 30 с) на главном потоке, в обработке
+`MESH_EVENT_GPS_FIX` рядом с `companion_nav_fix_process`; `dist = tracking_distance_m(own, geo point)`.
+Нет фикса — нет проверки.
 
-- EXIT: the first fix with `dist > radius` -> one message.
-- REENTER: `dist < radius - 50 m` (the hysteresis clamps to `radius / 2` below 100 m — a
-  `GEO_RADIUS_M_MIN` zone keeps a return band) -> one message, and the exit trigger re-arms.
+- ВЫХОД: первый фикс с `dist > radius` -> одно сообщение.
+- ВОЗВРАТ: `dist < radius - 50 m` (ниже 100 м гистерезис ограничен `radius / 2`, чтобы у зоны
+  `GEO_RADIUS_M_MIN` оставалась полоса возврата) -> одно сообщение, и триггер выхода снова взводится.
 
-No repeats while the state does not change.
+Пока состояние не меняется, повторов нет.
 
-**Messages (LoRa only).** Both go to the tracking group via `sendGroupMessage` through a new
-`companion_send_hidden_group_message` — the same send as the visible helper minus
-`queueLocalAutomatedChannelMessage`, so the alert never appears in the sender's local group feed. No
-vContact, no BLE/USB text path. Nothing is signalled on the device itself.
+**Сообщения (только LoRa).** Оба уходят в группу tracking через `sendGroupMessage` новым
+`companion_send_hidden_group_message` — та же отправка, что у видимого помощника, но без
+`queueLocalAutomatedChannelMessage`, поэтому оповещение не появляется в локальной ленте группы отправителя.
+Без vContact, без текстового пути BLE/USB. На самом устройстве ничего не сигнализируется.
 
 ```
 🚪 Вышел из геозоны
@@ -83,36 +87,37 @@ vContact, no BLE/USB text path. Nothing is signalled on the device itself.
 📍 https://maps.google.com/?q=%.5f,%.5f
 ```
 
-Both distance lines come from `geofence_dist_str` — the compact form the zone
-messages use ("50м", "3км", "3.5км", unit glued to the value); the first is the
-radius, the other is the distance at event time. Emojis are single constants. The
-message is formatted into the real send budget (`MAX_TEXT_LEN` minus the
-"name: " prefix `sendGroupMessage` adds) and drops the radius line first when it
-does not fit, so the maps link is never cut.
+Обе строки расстояния берутся из `geofence_dist_str` — компактной формы сообщений о зоне («50м», «3км»,
+«3.5км», единица слитно со значением); первая — радиус, вторая — расстояние в момент события. Эмодзи —
+отдельные константы. Сообщение форматируется в реальный бюджет отправки (`MAX_TEXT_LEN` минус префикс
+«name: », который добавляет `sendGroupMessage`) и, если не помещается, первой теряет строку радиуса, так что
+ссылка на карту никогда не обрезается.
 
-**Help.** The `geo` group goes right after `nav` in LocalCLIHelp.h; the companion help lists the remote-allowed
-subset with the coordinate example.
+**Справка.** Группа `geo` стоит сразу после `nav` в LocalCLIHelp.h; справка компаньона перечисляет подмножество,
+разрешённое удалённо, с примером координат.
 
-**Remote allowlist.** `geo`, `geo on`, `geo off`, `geo save`, `geo log`, `get geo.center`, `set geo.center`, `set geo.center ` — matched in code, not in
-the allowlist tables (those pointers cost DRAM). `get geo.radius` and `set geo.radius ` stay
-local/app only.
+**Allowlist удалённого CLI.** `geo`, `geo on`, `geo off`, `geo save`, `geo log`, `get geo.center`,
+`set geo.center`, `set geo.center ` — проверяются в коде, а не в таблицах allowlist (эти указатели стоят DRAM).
+`get geo.radius` и `set geo.radius ` остаются только локальными и в приложении.
 
-**Prefs (prefs.json/zc only; the legacy PrefsCodec is frozen).** `geo_lat_e7`, `geo_lon_e7` (degrees x 1e7),
-`geo_saved`, `geo_on`, `geo_radius_m` — default point 43.241117 / 76.927301 with `geo_saved = 0`, toggle off,
-default radius 300 m (1000 m until 2026-12-17, 3000 m until 2026-12-08),
-range guards 50..50000. The fields sit in existing NodePrefs padding holes on purpose: NodePrefs rides in the
-static mesh object and companion DRAM (Heltec V3) has single-digit bytes free, so the struct must not grow.
+**Настройки (только prefs.json/zc; устаревший PrefsCodec заморожен).** `geo_lat_e7`, `geo_lon_e7` (градусы
+x 1e7), `geo_saved`, `geo_on`, `geo_radius_m` — точка по умолчанию 43.241117 / 76.927301 с `geo_saved = 0`,
+переключатель выключен, радиус по умолчанию 300 м (1000 м до 2026-12-17, 3000 м до 2026-12-08), допустимый
+диапазон 50..50000. Поля намеренно лежат в существующих дырах выравнивания NodePrefs: NodePrefs живёт
+в статическом объекте mesh, а у DRAM компаньона (Heltec V3) свободны единицы байт, поэтому структура расти
+не должна.
 
-## Consequences
+## Последствия
 
-- Alert latency is bounded by the pinned duty: one duty wake (500 s) plus fix acquisition. Exit fires on
-  the first fix beyond the radius (2026-11-06, was two — latency preferred over boundary debounce; the
-  50 m re-arm hysteresis remains the chatter guard). That
-  fits the 3 km use case; radii at the 50 m end will alert late — the fix is `set geo.radius` larger or a
-  future duty knob, not silent per-board tuning.
-- Hidden send means the sender's group feed has no record of its own alerts; the local log line is the trace.
-- The configured duty is never written by features, so nested on/off orders and reboots cannot lose it;
-  only `set gps duty` changes it. While tracking or nav holds duty 0 over geo, the leash rides on their
-  fixes; when they leave and only geo remains, its 500 s pin is re-asserted.
-- The GPS duty pin makes geo on/off a visible power trade-off: GPS stays powered at the 500 s cadence
-  until `geo off` or a higher-rank user takes over.
+- Задержка оповещения ограничена закреплённым duty: одно пробуждение (500 с) плюс получение фикса. Выход
+  срабатывает на первом фиксе за радиусом (2026-11-06, было два — задержка важнее подавления дребезга на
+  границе; от дребезга по-прежнему защищает гистерезис повторного взвода 50 м). Для сценария 3 км этого
+  достаточно; при радиусах около 50 м оповещение придёт поздно — решение в большем `set geo.radius` или
+  будущей настройке duty, а не в скрытой подстройке под плату.
+- Скрытая отправка означает, что в ленте группы отправителя нет записи о его собственных оповещениях; след
+  остаётся в строке локального лога.
+- Настроенный duty функции никогда не пишут, поэтому вложенные включения и выключения и перезагрузки не могут
+  его потерять; меняет его только `set gps duty`. Пока tracking или nav держат duty 0 поверх geo, поводок
+  работает на их фиксах; когда они уходят и остаётся только geo, её закрепление 500 с ставится заново.
+- Закрепление duty GPS делает `geo on/off` заметным компромиссом по питанию: GPS остаётся включённым
+  с интервалом 500 с до `geo off` или пока его не заберёт старший пользователь.

@@ -1,26 +1,26 @@
-# ThinkNode M8 bootloader (OTAFIX)
+# Загрузчик ThinkNode M8 (OTAFIX)
 
-Adafruit nRF52 bootloader, [OTAFIX](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX)
-`0.9.2-OTAFIX2.3-BP1.4` (commit `a62825be4733f500271c89b5ec489fd609748e97`), with a board definition for the
-Elecrow ThinkNode M8. ZephCore runs on it; on Elecrow's stock bootloader (`0.10.0-10-g8023c1e`) it reboots a few
-seconds after start, cause not yet known. Elecrow does not publish its M8 bootloader.
+Загрузчик Adafruit nRF52 [OTAFIX](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX)
+`0.9.2-OTAFIX2.3-BP1.4` (коммит `a62825be4733f500271c89b5ec489fd609748e97`) с описанием платы
+Elecrow ThinkNode M8. ZephCore на нём работает; на штатном загрузчике Elecrow (`0.10.0-10-g8023c1e`) прошивка
+перезагружается через несколько секунд после старта, причина пока неизвестна. Elecrow свой загрузчик M8 не публикует.
 
 | | |
 |---|---|
-| DFU button | E (P0.12), held at reset or power-on: BLE OTA (`TNM8_DFU`); ignored on a wake from System OFF |
-| FRESET | crown push (P0.06); E + crown at reset: BLE OTA |
-| LEDs | none (`LEDS_NUMBER 0`) |
-| No application | BLE OTA, advertising `TNM8_DFU`; double reset gives the UF2 drive |
-| Leave UF2 DFU | eject the drive, RESET once, or unplug USB and plug it back in with E held |
-| USB | 239A:00DA, Board-ID `nRF52840-ThinkNode-M8-v1`, as the stock bootloader |
+| Кнопка DFU | E (P0.12), зажатая при сбросе или включении: BLE OTA (`TNM8_DFU`); при пробуждении из System OFF не читается |
+| FRESET | нажатие коронки (P0.06); E + коронка при сбросе: BLE OTA |
+| Светодиоды | нет (`LEDS_NUMBER 0`) |
+| Нет приложения | BLE OTA, реклама `TNM8_DFU`; двойной сброс открывает диск UF2 |
+| Выход из UF2 DFU | извлечь диск, один раз RESET или отключить USB и подключить снова с зажатой E |
+| USB | 239A:00DA, Board-ID `nRF52840-ThinkNode-M8-v1`, как у штатного загрузчика |
 | SoftDevice | S140 6.1.1 |
 
-Do not flash the ThinkNode M1, M3 or M6 OTAFIX bootloader on an M8: the M1 one takes P1.10 (the M8's e-paper
-supply) for its DFU button and stays in BLE OTA with no USB.
+Не прошивайте на M8 загрузчик OTAFIX от ThinkNode M1, M3 или M6: загрузчик M1 берёт P1.10 (питание e-paper
+у M8) под кнопку DFU и остаётся в BLE OTA без USB.
 
-## Build
+## Сборка
 
-Needs the Arm GNU toolchain (`arm-none-eabi-gcc`) and `adafruit-nrfutil`.
+Нужны тулчейн Arm GNU (`arm-none-eabi-gcc`) и `adafruit-nrfutil`.
 
 ```bash
 git clone --branch 0.9.2-OTAFIX2.3-BP1.4 https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX.git otafix
@@ -34,35 +34,36 @@ cp /path/to/zephcore/tools/bootloader_thinknode_m8/board/* src/boards/thinknode_
 make BOARD=thinknode_m8 all
 ```
 
-`gcc15.patch` is only needed with GCC 15: it extends the GCC 12-14 `min-pagesize` workaround to 15 and adds the
-`nonstring` attribute to `ghostfat.c`, both as upstream Adafruit did.
+`gcc15.patch` нужен только с GCC 15: он распространяет обход `min-pagesize` для GCC 12–14 на 15 и добавляет
+атрибут `nonstring` в `ghostfat.c` — оба изменения так же, как сделал апстрим Adafruit.
 
-`wake-off-no-dfu-button.patch`: ZephCore powers the M8 on by holding E with the crown push
-(`CONFIG_ZEPHCORE_POWER_ON_HOLD_MS`, `wake-key2`), and
-a wake from System OFF is a reset that runs the bootloader first. Unpatched, the held keys are read as DFU (+ FRESET)
-and the watch sits in BLE OTA with no timeout. Patched, a reset with `RESETREAS.OFF` set skips the buttons; a
-reset-pin press or power-on still reads them.
+`wake-off-no-dfu-button.patch`: ZephCore включает M8 удержанием E вместе с нажатием коронки
+(`CONFIG_ZEPHCORE_POWER_ON_HOLD_MS`, `wake-key2`), а пробуждение из System OFF — это сброс, при котором сначала
+запускается загрузчик. Без патча зажатые кнопки читаются как DFU (+ FRESET), и часы висят в BLE OTA без таймаута.
+С патчем сброс с установленным `RESETREAS.OFF` кнопки пропускает; нажатие пина сброса или включение питания
+по-прежнему их читает.
 
-`dfu-exit.patch`: the USB (UF2) DFU stays up with no timeout once the host has mounted it, and this release
-ignores an eject, so the M8's only way out was the RESET pin. Patched, it resets into a valid application
-(`GPREGRET` = `DFU_MAGIC_SKIP`, so a held E is not read again) when the drive is ejected, as the Meshtastic
-bootloader 2.6 does, or when the cable is unplugged and plugged back in (VBUS off -> on) with E held. E counts
-only once it has been released in this DFU: it is still down from the hold that asked for the DFU, and a cable
-that drops out under that hold would otherwise read as a replug. Not in BLE OTA, where the
-SoftDevice owns the POWER registers.
+`dfu-exit.patch`: USB-DFU (UF2) после того, как хост смонтировал диск, работает без таймаута, а этот релиз
+игнорирует извлечение диска, так что выйти с M8 можно было только пином RESET. С патчем загрузчик сбрасывается
+в рабочее приложение (`GPREGRET` = `DFU_MAGIC_SKIP`, чтобы зажатая E не прочиталась снова), когда диск извлечён,
+как в загрузчике Meshtastic 2.6, или когда кабель отключили и подключили снова (VBUS off -> on) с зажатой E.
+E учитывается только после того, как её отпустили в этом DFU: она ещё зажата с того удержания, которым DFU
+запросили, и иначе пропадание кабеля под этим удержанием читалось бы как переподключение. В BLE OTA этого нет:
+там регистрами POWER владеет SoftDevice.
 
-Output in `_build/build-thinknode_m8/`:
+Результат в `_build/build-thinknode_m8/`:
 
-- `thinknode_m8_bootloader-..._s140_6.1.1.zip`: SoftDevice + bootloader, for BLE DFU (nRF Device Firmware Update,
-  nRF Connect). Same layout as the OTAFIX release packages.
-- `update-thinknode_m8_bootloader-..._nosd.uf2`: bootloader update from the UF2 drive.
+- `thinknode_m8_bootloader-..._s140_6.1.1.zip`: SoftDevice + загрузчик, для BLE DFU (nRF Device Firmware Update,
+  nRF Connect). Та же структура, что у релизных пакетов OTAFIX.
+- `update-thinknode_m8_bootloader-..._nosd.uf2`: обновление загрузчика с диска UF2.
 
-## Flash
+## Прошивка
 
-- From the UF2 drive (any Adafruit-style bootloader with VID/PID 239A:00DA): copy the `update-*.uf2`.
-- Over BLE: the `.zip` to the device in OTA mode. If it stalls or fails, turn off "Request High MTU" and set PRN
-  to 8 (or 4, 1). A transfer that stops leaves the running bootloader in place: the image is written to the
-  application area and swapped in only after it is complete and checked.
+- С диска UF2 (любой загрузчик в стиле Adafruit с VID/PID 239A:00DA): скопировать `update-*.uf2`.
+- По BLE: `.zip` на устройство в режиме OTA. Если передача зависает или обрывается, выключите «Request High MTU»
+  и поставьте PRN 8 (или 4, 1). Оборванная передача оставляет работающий загрузчик на месте: образ пишется
+  в область приложения и подменяет загрузчик только после того, как записан целиком и проверен.
 
-Built and flashed on one ThinkNode M8 on 2026-12-07 over BLE from the M1 OTAFIX bootloader. With both patches
-(2026-12-08): DFU entry by holding E on USB and every way out (eject, RESET, replug with E) checked on that M8.
+Собран и прошит на одном ThinkNode M8 7 декабря 2026 по BLE с загрузчика OTAFIX от M1. С обоими патчами
+(8 декабря 2026): вход в DFU удержанием E на USB и все способы выхода (извлечение диска, RESET, переподключение
+с E) проверены на этом M8.
