@@ -60,9 +60,16 @@ bool mesh_sos_cancel_if_active(void);
 bool companion_sos_cancel_available(void);
 void mesh_fall_alarm_acknowledge(void);
 void mesh_tracking_toggle(void);
+/* The GEO page: geo on <-> off, as the CLI does it. */
+void mesh_geo_toggle(void);
+/* The GEO page's hold: the current position as the zone's centre, once a
+ * fix comes (set geo.center). */
+void mesh_geo_save_request(void);
 void mesh_home_save_request(void); /* ZEPHCORE: GPS HOME */
 void mesh_nav_toggle(void);
 void mesh_wp_cycle(void);
+/* Waypoint steps, negative back; the encoder's detents add up. */
+void mesh_wp_step(int dir);
 void mesh_set_bridge_enabled(bool enabled);
 void mesh_gps_set_enabled(bool enable);
 void mesh_ble_set_enabled(bool enable);
@@ -74,17 +81,65 @@ void mesh_set_offgrid_mode(bool enable);
 /* False when the current band has no off-grid frequency (2.4 GHz). */
 bool mesh_offgrid_available(void);
 void mesh_set_leds_disabled(bool disabled);
+/* A repeater is waiting for charge (`chargewait on`): the LED and GPS
+ * toggles are refused until it ends. Weak false in ui_common.c. */
+bool mesh_charge_wait_active(void);
 void mesh_reboot_to_ota_dfu(void);
 void mesh_reboot_to_dfu(void);
-/* BLE OTA window (CONFIG_ZEPHCORE_BLE_OTA, ESP32 companions): open it, and the
- * seconds left in it. False / 0 in builds without BLE OTA. */
-bool mesh_ble_ota_open(void);
+/* BLE OTA window (CONFIG_ZEPHCORE_BLE_OTA, ESP32 companions). Opening is
+ * deferred to the mesh thread like every other button action that touches
+ * the Bluetooth host, so this posts the request and returns immediately --
+ * poll mesh_ble_ota_remaining_s() (0 in builds without BLE OTA) to know
+ * whether/when it actually opened. */
+void mesh_ble_ota_open(void);
 uint32_t mesh_ble_ota_remaining_s(void);
 void mesh_save_brightness(uint8_t brightness);
 void mesh_save_and_restart(void);
 void mesh_set_wake_on_msg(bool enabled);
 void mesh_save_screen_off_secs(uint16_t secs);
 void mesh_bl_timeout_toggle(void);
+/* The clock settings: the backlight window's next step (stepBacklightWindow)
+ * and the charge light's next mode (CHARGE_LIGHT_*), both saved. */
+void mesh_bl_window_step(void);
+void mesh_charge_light_step(void);
+/* The clock face's 24h <-> 12h, saved. */
+void mesh_clock_format_toggle(void);
+/* The clock face's DD.MM.YYYY <-> YYYY-MM-DD, saved. */
+void mesh_date_format_toggle(void);
+/* The clock face delay's next step (stepClockFaceTimeout), saved. */
+void mesh_clock_face_timeout_step(void);
+/* A watch SETTINGS row: the setting's next value, applied and saved on the
+ * mesh thread through the CLI command that sets it. */
+enum mesh_setting {
+	MESH_SETTING_TZ,		/* tz.offset: the next whole hour, -12..+14 */
+	MESH_SETTING_NIGHT,		/* nightmode on <-> off (23:00..8:00 if no window) */
+	MESH_SETTING_NIGHT_LEVEL,	/* bl.night: 5 -> 10 -> 20 -> 30 -> 50 % */
+	MESH_SETTING_NIGHT_FROM,	/* bl.night_start + 30 min */
+	MESH_SETTING_NIGHT_TO,		/* bl.night_end + 30 min */
+	MESH_SETTING_FALL,		/* fall on <-> off */
+	MESH_SETTING_FALL_SENS,		/* fall.sens 1..5 */
+	MESH_SETTING_FLASH,		/* leds.radio: off -> tx -> rx -> all -> off */
+	MESH_SETTING_ROTATE,		/* display.rotate on <-> off */
+	MESH_SETTING_INPUT,		/* input.rotate on <-> off */
+	MESH_SETTING_WRIST,		/* bl.wrist on <-> off */
+	MESH_SETTING_TAP,		/* bl.tap on <-> off */
+	MESH_SETTING_CHIME,		/* chime on <-> off */
+	MESH_SETTING_STEPS,		/* steps on <-> off */
+	MESH_SETTING_SUN,		/* sun on <-> off */
+};
+void mesh_setting_step(enum mesh_setting setting);
+/* The sunrise and sunset notices are on ("sunset"). */
+bool mesh_sun_notice_enabled(void);
+/* A watch's alarm row (UI_ALARMS): its next value, as mesh_setting_step. */
+enum mesh_alarm_field {
+	MESH_ALARM_ON,		/* alarm <n> on <-> off */
+	MESH_ALARM_HOUR,	/* the hour + 1 */
+	MESH_ALARM_MINUTE,	/* the minute + 5 */
+	MESH_ALARM_DAYS,	/* alarm_days_next() */
+	MESH_ALARM_TUNE,	/* the next tune, previewed */
+	MESH_ALARM_FIELDS
+};
+void mesh_alarm_step(uint8_t idx, enum mesh_alarm_field field);
 /* Mounting orientation. Both are applied live by the caller (panel remap /
  * axis swap are immediate and cheap); these only persist the choice. */
 void mesh_save_display_rotate(bool rotated);

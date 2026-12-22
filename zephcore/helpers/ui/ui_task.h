@@ -25,17 +25,68 @@ extern "C" {
 #define ZEPHCORE_UI_SERVER 1
 #endif
 
+/* A watch: a companion with the clock face. It has the face in place of the
+ * MESSAGES page, the CLOCK settings page in place of BACKLIGHT and BUZZER,
+ * and the "clock" CLI settings. */
+#if defined(CONFIG_ZEPHCORE_UI_CLOCK_FACE) && !defined(ZEPHCORE_UI_SERVER)
+#define UI_WATCH 1
+#else
+#define UI_WATCH 0
+#endif
+
+/* A watch with an accelerometer lights on a wrist raise ("bl.wrist"); one
+ * whose chip detects taps (SC7A20) also on a double tap ("bl.tap"). */
+#if defined(__ZEPHYR__)
+#include <zephyr/devicetree.h>
+#define UI_WRIST_WAKE (UI_WATCH && (DT_NODE_EXISTS(DT_ALIAS(accel_power)) || \
+				    DT_HAS_COMPAT_STATUS_OKAY(silan_sc7a20)))
+#define UI_TAP_WAKE (UI_WATCH && DT_HAS_COMPAT_STATUS_OKAY(silan_sc7a20))
+#else
+#define UI_WRIST_WAKE 0
+#define UI_TAP_WAKE 0
+#endif
+/* The step counter itself ("steps", helpers/ui/steps.c): a companion with an
+ * accelerometer, set from the CLI and reported at midnight; a watch also
+ * shows it on the face and the STEPS page (UI_STEPS). */
+#if defined(__ZEPHYR__) && defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && \
+    (DT_NODE_EXISTS(DT_ALIAS(accel_power)) || DT_HAS_COMPAT_STATUS_OKAY(silan_sc7a20))
+#define UI_STEP_COUNTER 1
+#else
+#define UI_STEP_COUNTER 0
+#endif
+#define UI_STEPS (UI_WATCH && UI_STEP_COUNTER)
+
+/* A watch with a buzzer has the alarm clocks ("alarm", helpers/ui/alarm.c)
+ * on its screens: the alarm list, the ringing screen, the TIMER page. */
+#if UI_WATCH && defined(CONFIG_ZEPHCORE_UI_BUZZER)
+#define UI_ALARMS 1
+#else
+#define UI_ALARMS 0
+#endif
+
+/* The alarm clocks and the hourly chime themselves ("alarm", "hourbeep"): a
+ * watch's, or a companion without a display that has a buzzer and keeps
+ * time in a battery-backed RTC chip; set from the CLI, the key snoozes or
+ * stops a ringing one. */
+#if defined(__ZEPHYR__) && !defined(ZEPHCORE_UI_SERVER) && \
+    defined(CONFIG_ZEPHCORE_UI_BUZZER) && !defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
+    DT_HAS_COMPAT_STATUS_OKAY(zephcore_rtc_i2c)
+#define UI_ALARM_CLOCK 1
+#else
+#define UI_ALARM_CLOCK UI_ALARMS
+#endif
+
 /* Update entry: nRF bootloader DFU, or the ESP32 BLE OTA window. Repeaters and
  * room servers with a display get the DFU page on the chips where "start dfu" exists (nRF52, ESP32-S3). */
 #if defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
     defined(CONFIG_SOC_FAMILY_NORDIC_NRF) && defined(CONFIG_ZEPHCORE_CLI_DFU)
 #define UI_UPDATE_DFU 1
-#define UI_DFU_ACTION_LABEL "Enter DFU Mode"
+#define UI_DFU_ACTION_LABEL "DFU MODE"
 #define UI_UPDATE_AVAILABLE 1
 #elif defined(ZEPHCORE_UI_SERVER) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
     (defined(CONFIG_SOC_SERIES_NRF52) || defined(CONFIG_SOC_SERIES_ESP32S3))
 #define UI_UPDATE_DFU 1
-#define UI_DFU_ACTION_LABEL "Enter DFU Mode"
+#define UI_DFU_ACTION_LABEL "DFU MODE"
 #define UI_UPDATE_AVAILABLE 1
 #elif defined(CONFIG_ZEPHCORE_ROLE_COMPANION) && defined(CONFIG_ZEPHCORE_UI_DISPLAY) && \
     defined(CONFIG_ZEPHCORE_BLE_OTA)
@@ -46,6 +97,14 @@ extern "C" {
 #define UI_UPDATE_DFU 0
 #define UI_DFU_ACTION_LABEL ""
 #define UI_UPDATE_AVAILABLE 0
+#endif
+
+/* BLE OTA page: the nRF52 bootloader's BLE DFU, what `start ota` does there. */
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && defined(CONFIG_SOC_SERIES_NRF52) && \
+    (defined(CONFIG_ZEPHCORE_ROLE_COMPANION) || defined(ZEPHCORE_UI_SERVER))
+#define UI_UPDATE_OTA 1
+#else
+#define UI_UPDATE_OTA 0
 #endif
 
 /* UI notification events (from mesh/BLE layer) */
@@ -107,7 +166,13 @@ void ui_notify(enum ui_event event);
 void ui_request_render(void); /* ZEPHCORE: explicit event-driven repaint */
 void ui_request_render_now(void); /* ZEPHCORE: skip the repaint debounce */
 void ui_home_refresh_set(bool on); /* ZEPHCORE: 5 s repaint while navigating */
-void ui_show_dfu_mode(void);
+void ui_show_dfu_mode(const char *text);
+/** The bootloader entry tune (OTA or DFU), blocking until it ends. */
+void ui_play_update_melody(bool ota);
+
+/* The radio activity light on the display frontlight, for a board whose
+ * lora-tx-pwm-led alias is disp_backlight_pwm (ThinkNode M8). */
+void ui_radio_flash(bool on);
 
 /**
  * Update the message count shown on the messages page.
@@ -136,10 +201,31 @@ void ui_set_radio_stats(uint32_t packets_rx, uint32_t packets_tx,
 			uint32_t packets_err);
 
 /**
+ * The geofence for the GEO screen (and the clock face icon): the toggle, the
+ * zone, and where the last fresh fix puts the node — UI_GEO_ZONE_*, the
+ * distance to the centre valid with a fix. Pushed by the companion on every
+ * fix and change on a board with a display (both UIs implement it); a
+ * displayless build does not compile the calls.
+ */
+#define UI_GEO_ZONE_NOFIX   (-1)
+#define UI_GEO_ZONE_INSIDE  0
+#define UI_GEO_ZONE_OUTSIDE 1
+void ui_set_geofence(bool enabled, uint16_t radius_m, int32_t lat_e7, int32_t lon_e7,
+		     int8_t zone, int32_t dist_m);
+
+/** The centre save's progress on the GEO screen (UI_GEO_SAVE_*). */
+#define UI_GEO_SAVE_IDLE    0
+#define UI_GEO_SAVE_WAITING 1	/* for a fix */
+#define UI_GEO_SAVE_SAVED   2
+#define UI_GEO_SAVE_NOFIX   3	/* none in time */
+#define UI_GEO_SAVE_BUSY    4	/* refused: navigation, tracking or a save */
+void ui_set_geo_save(int8_t status);
+
+/**
  * Update GPS data for display.
  */
 void ui_set_gps_data(bool has_fix, uint8_t sats,
-		     int32_t lat_mdeg, int32_t lon_mdeg, int32_t alt_mm);
+		     int32_t lat_e7, int32_t lon_e7, int32_t alt_mm);
 
 /**
  * Update battery data for display.
@@ -151,6 +237,20 @@ void ui_set_battery(uint16_t mv, uint8_t pct);
  * @param epoch  Unix timestamp (0 = time not set, hides clock)
  */
 void ui_set_clock(uint32_t epoch);
+
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+/**
+ * Seconds without a button press before the clock face covers the page
+ * ("clock.timeout"); 0 = never. Takes a face that is up down.
+ */
+void ui_set_clock_face_timeout_s(uint16_t seconds);
+/** The clock face on a 12-hour clock with AM/PM ("clock.format 12"). */
+void ui_set_clock_12h(bool on);
+/** The clock face's date as YYYY-MM-DD, else DD.MM.YYYY ("date.format"). */
+void ui_set_date_iso(bool on);
+/** The node's position for the face's sunrise and sunset; !valid: none. */
+void ui_set_face_position(bool valid, double lat, double lon);
+#endif
 
 /**
  * Set the offset from UTC used when formatting the on-device clock.  Display
@@ -244,6 +344,10 @@ void ui_set_buzzer_mode(uint8_t mode);
  */
 void ui_set_leds_disabled(bool disabled);
 
+/* Light the display on a wrist raise / a double tap (UI_WRIST_WAKE,
+ * UI_TAP_WAKE); starts or stops the accelerometer users. */
+void ui_set_motion_wake(bool wrist, bool tap);
+
 void ui_set_bridge_enabled(bool enabled);
 void ui_set_bridge_connected(bool connected);
 void ui_set_bridge_status(const char *status);
@@ -300,6 +404,14 @@ void ui_set_power_source_provider(bool (*provider)(void));
  */
 bool ui_external_power_present(void);
 
+/** The board can tell USB/charger power from battery (a detect GPIO or a
+ *  registered provider); without it ui_external_power_present() is false. */
+bool ui_external_power_known(void);
+
+/** USB/charger power as the main loop last saw it (housekeeping): a change
+ *  repaints the pages that depend on it (the DFU page). */
+void ui_set_external_power(bool present);
+
 /**
  * Lazy battery refresh: re-read the ADC only if cached value is stale.
  * Called from the page render path so the ADC fires at most once per
@@ -314,6 +426,13 @@ void ui_refresh_battery(void);
  * main loop still has a notice to deliver. Nothing without a display.
  */
 void ui_show_low_battery(bool hold);
+
+/** The same screen for a `shutdown y` / `poweroff` from any CLI (USB, app,
+ *  remote): "Батарея 3.9В" / "Удалённое выкл." and the uptime. E-paper only. */
+void ui_show_cli_shutdown(void);
+
+/** A power-off screen is up: the UI must not draw over it. */
+bool ui_power_off_screen_shown(void);
 
 bool ui_shutdown_in_progress(void);
 

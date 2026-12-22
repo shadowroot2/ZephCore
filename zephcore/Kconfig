@@ -5,11 +5,11 @@
 # Kconfig.zephyr, because a choice takes its first matching default and the
 # driver's own ESP_WIFI_HEAP default is unconditional.
 choice ESP_WIFI_HEAP
-	default ESP_WIFI_HEAP_SPIRAM if ZEPHCORE_COMPANION_WIFI && ESP_SPIRAM
+	default ESP_WIFI_HEAP_SPIRAM if ZEPHCORE_COMPANION_WIFI && SOC_FAMILY_ESPRESSIF_SPIRAM
 endchoice
 
 config ESP32_WIFI_NET_ALLOC_SPIRAM
-	default y if ZEPHCORE_COMPANION_WIFI && ESP_SPIRAM
+	default y if ZEPHCORE_COMPANION_WIFI && SOC_FAMILY_ESPRESSIF_SPIRAM
 
 # WiFi companion on an ESP32-S3 without PSRAM: the WiFi heap is the system heap,
 # and Espressif's ADD_SIZE reservation (51 KB for WiFi alone) is sized for its
@@ -21,16 +21,16 @@ config ESP32_WIFI_NET_ALLOC_SPIRAM
 # ~12 KB of DRAM, spent on contacts. S3 only: C3/C6 and the classic ESP32 run
 # different BLE controllers with different heap needs, not measured here.
 config HEAP_MEM_POOL_IGNORE_MIN
-	default y if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+	default y if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
 
 config ESP32_WIFI_STATIC_RX_BUFFER_NUM
-	default 6 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+	default 6 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
 
 config ESP32_WIFI_DYNAMIC_RX_BUFFER_NUM
-	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
 
 config ESP32_WIFI_DYNAMIC_TX_BUFFER_NUM
-	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !ESP_SPIRAM
+	default 16 if ZEPHCORE_COMPANION_WIFI && SOC_SERIES_ESP32S3 && !SOC_FAMILY_ESPRESSIF_SPIRAM
 
 # Main thread stack. Measured 2026-09-24 (CONFIG_ZEPHCORE_MEM_STATS,
 # devdocs/tools/mem_load.py: fresh BLE pairing + bonded reconnects, protocol
@@ -67,6 +67,13 @@ endchoice
 config NORDIC_QSPI_NOR_FLASH_LAYOUT_PAGE_SIZE
 	depends on NORDIC_QSPI_NOR
 	default 4096
+
+# The RP2040 has no System OFF in Zephyr; ours parks it in DORMANT
+# (adapters/board/rp2040_poweroff.c).
+config ZEPHCORE_RP2040_POWEROFF
+	bool
+	default y if SOC_RP2040
+	select HAS_POWEROFF
 
 # Power-off wherever the SoC supports it (not on MG24).
 config POWEROFF
@@ -196,6 +203,20 @@ config ZEPHCORE_ROLE_OBSERVER
 	  IATA location code) are configured at runtime via serial CLI
 	  and stored in LittleFS. No BLE, no advertising, no routing.
 
+config ZEPHCORE_ROLE_FORWARDER
+	bool "Forwarder (two radios, forwards between them, never repeats)"
+	depends on $(dt_alias_enabled,lora1)
+	help
+	  Connects two MeshCore networks that run different radio settings,
+	  one radio each (devicetree aliases lora0 = side a, lora1 = side b).
+	  A packet heard on one radio may go out on the other, by the `fwd`
+	  rules; nothing is retransmitted on the radio it arrived on, so a
+	  forwarder is not a repeater for either network. Both sides are one
+	  node identity with one ACL, region map and neighbour table, and
+	  answer as a repeater; each has its own name and radio settings.
+	  Configured over the USB serial CLI and remote admin, like a
+	  repeater (docs/adr/0015-forwarder-role.md).
+
 config ZEPHCORE_ROLE_ROOM_SERVER
 	bool "Room Server (shared BBS, USB serial CLI)"
 	help
@@ -283,7 +304,7 @@ config ZEPHCORE_COMPANION_SERIAL_POLLING
 	  Use uart_poll_in()/uart_poll_out() for bridges which do not provide
 	  reliable UART interrupts. Native USB CDC is unaffected.
 
-if ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_ROOM_SERVER
+if ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
 
 config ZEPHCORE_REPEATER_UPLINK
 	bool "Enable repeater WiFi+MQTT uplink"
@@ -345,13 +366,28 @@ config ZEPHCORE_GUEST_PASSWORD
 
 config ZEPHCORE_MAX_UNSYNCED_POSTS
 	int "Room server: max buffered posts"
-	default 32
+	default 128
+	range 1 255
 	depends on ZEPHCORE_ROLE_ROOM_SERVER
 	help
-	  Size of the room server's circular post buffer.  When full, the
-	  oldest unsynced post is overwritten.  Matches upstream MeshCore (32).
+	  Capacity of the room server's circular post buffer, about 188 bytes
+	  of RAM a post, reserved whatever `room.posts` is set to. `room.posts`
+	  keeps 1 to this many (32 until set); when full, the oldest post is
+	  overwritten.
+	  At most 255: a keep-alive ACK carries the unsynced count in one byte.
+	  Upstream MeshCore keeps 32.
 
-endif # ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_ROOM_SERVER
+config ZEPHCORE_PACKET_POOL_SIZE
+	int "Packets in the shared pool"
+	default 48 if ZEPHCORE_ROLE_FORWARDER
+	default 32
+	range 16 64
+	help
+	  Packets every Dispatcher allocates from, and the size of each send
+	  queue. A forwarder's two radios share the one pool and hold forwards
+	  for the other side's slot draw, so it gets more.
+
+endif # ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
 
 config ZEPHCORE_TIMESYNC_QUORUM
 	int "Mesh time sync: consensus quorum"
@@ -394,6 +430,17 @@ config ZEPHCORE_REMOTE_POINT_SAVE_CLI
 	help
 	  Let a remote CLI contact run the point saves (wp save).
 	  They stay local-only everywhere else; the M3-MAMA profile opts in.
+
+config ZEPHCORE_POWER_ON_HOLD_MS
+	int "Hold the wake key this long to power on (ms)"
+	default 0
+	range 0 5000
+	help
+	  nRF: after a power-off, a press of the wake key (sw0) powers the
+	  node on only if it is held this long, together with the key the
+	  wake-key2 alias names where the board has one (0.5 s to bring
+	  both down); anything less puts it straight back off. 0 = any press
+	  of sw0 powers on. Plugging in USB powers on either way.
 
 config ZEPHCORE_POWER_ANNOUNCE
 	bool "Announce power on and power off on the tracking group"
@@ -520,12 +567,6 @@ config ZEPHCORE_CLI_PWRMGT
 	help
 	  The board adapter implements power-source and boot-voltage queries.
 
-config ZEPHCORE_CLI_POWERSAVING
-	bool
-	default y if SOC_FAMILY_NORDIC_NRF || (PM && SOC_FAMILY_ESPRESSIF_ESP32)
-	help
-	  The server loop implements the runtime powersaving preference.
-
 config ZEPHCORE_BLE_DFU
 	bool "Buttonless BLE DFU (legacy Nordic/Adafruit OTA jump)"
 	depends on SOC_SERIES_NRF52
@@ -615,7 +656,7 @@ config ZEPHCORE_HOUSEKEEPING_INTERVAL_MS
 
 config ZEPHCORE_MAINTENANCE_BACKSTOP_MS
 	int "Repeater / room server maintenance backstop (ms)"
-	depends on ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_ROOM_SERVER
+	depends on ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
 	default 60000
 	range 15000 600000
 	help
@@ -802,7 +843,8 @@ config ZEPHCORE_SX126X_HELTEC_REG_PATCH
 	depends on ZEPHCORE_RADIO_NATIVE
 	default n
 	help
-	  Sets the LSB of undocumented register 0x8B5 after the first lora_config().
+	  Sets the LSB of undocumented register 0x8B5 while awake during radio
+	  configuration and retains it across warm sleep and AGC recalibration.
 	  Described by Heltec engineer @Quency-D in MeshCore PR#1398 — consistently
 	  improves RX reception on boards with GC1109 or KCT8103L PA (Heltec V4/V4.3/V4-R8).
 	  Upstream MeshCore also enables it for the RAK3401's SKY66122 FEM, so it is
@@ -855,7 +897,7 @@ config ZEPHCORE_AHT_TEMP_OFFSET_MILLIC
 	default 0
 	range -20000 20000
 	help
-	  Calibration added to AHT10/AHT20 temperature readings. Boards whose
+	  Calibration added to AHT10 temperature readings. Boards whose
 	  sensor placement causes a known thermal offset set this in board.conf.
 
 config ZEPHCORE_LED_PWM
@@ -865,6 +907,16 @@ config ZEPHCORE_LED_PWM
 	  Set when the devicetree has a heartbeat-pwm-led or lora-tx-pwm-led
 	  alias: that LED is driven through PWM and dimmed by leds.brightness.
 	  Pulls in CONFIG_PWM automatically.
+
+config ZEPHCORE_LED_DEFAULT_BRIGHTNESS
+	int "Default PWM LED brightness (%)"
+	depends on ZEPHCORE_LED_PWM
+	range 0 100
+	default 100
+	help
+	  leds.brightness on a node with no saved value. A board whose PWM
+	  LED is too bright for an always-on heartbeat lowers it in
+	  board.conf.
 
 endmenu
 
@@ -881,6 +933,20 @@ config ZEPHCORE_PACKET_LOGGING
 	  The lines are printk(), so they need no logging subsystem:
 	  packet_logging.conf keeps CONFIG_LOG=n and the console carries
 	  nothing else.
+
+config ZEPHCORE_LBT_LOGGING
+	bool "Log every listen-before-talk outcome (diagnostic)"
+	default n
+	depends on ZEPHCORE_PACKET_LOGGING
+	help
+	  One "LBT ..." line per transmit attempt and per hold-back: CAD
+	  clear/busy (with the RSSI right after a busy), driver errors,
+	  gate refusals, RX-busy holds, the 4 s recovery, the starvation
+	  relax, and the backoff picked. Printed like the packet lines, on
+	  the mesh thread, so packet lines stay whole; line-parsing tools
+	  such as mctomqtt ignore them. Adds "+lbtlog" to the version.
+	  Build with lbt_logging.conf after packet_logging.conf. Format:
+	  docs/CLI_commands.md (get lbt.stats) and LLD 03.
 
 endmenu
 
@@ -1106,10 +1172,11 @@ config ZEPHCORE_GPS_FIRST_FIX_TIMEOUT_SEC
 	  when the duty interval is above the `gps standby` limit, on every
 	  board. Longer than the normal fix timeout because a cold start may
 	  need to download almanac data. If no fix is acquired in this
-	  window the node drops into the normal duty cycle anyway, so the
-	  GPS can never stay powered indefinitely with no sky view.
-	  Default 300s (5 minutes). Companion mode only; repeaters use a
-	  fixed 5-minute time-sync window.
+	  window the node drops into the normal duty cycle anyway.
+	  Default 300s (5 minutes). The build default of `gps firstfix`
+	  (prefs gps.ffix), which overrides it at runtime (0 = until a fix,
+	  up to 1 day). Repeaters use it for their first window after
+	  enable, then a fixed 5-minute time-sync window.
 
 config ZEPHCORE_REPEATER_GPS_INTERVAL_SEC
 	int "Repeater GPS duty interval in seconds (boot default)"
@@ -1139,7 +1206,7 @@ config ZEPHCORE_GPS_NMEA_DUMP
 config ZEPHCORE_GPS_NAV_MODE
 	int "GNSS navigation dynamic model (CASIC $PCAS11)"
 	range -1 7
-	default 1 if ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_ROOM_SERVER
+	default 1 if ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
 	default 3
 	help
 	  Dynamic model sent to CASIC-family GNSS modules (Quectel L76K/L76KB,
@@ -1165,7 +1232,7 @@ config ZEPHCORE_GPS_SAT_DIAG
 	# this on for every GNSS-less repeater target.
 	depends on GNSS
 	select GNSS_SATELLITES
-	default y if ZEPHCORE_ROLE_REPEATER_BASE
+	default y if ZEPHCORE_ROLE_REPEATER_BASE || ZEPHCORE_ROLE_FORWARDER
 	help
 	  Tally tracked satellites per constellation from GSV sentences and
 	  report them in "get gps" as sys=G<n>/R<n>/E<n>/B<n>/?<n>
@@ -1219,6 +1286,62 @@ config ZEPHCORE_GPS_REAPPLY
 
 	  Turn it off in a board.conf only with a reason, e.g. a CASIC board
 	  proven to lose fixes to the navigation restart PCAS04 triggers.
+
+config ZEPHCORE_GPS_GUARD
+	bool "GPS anti-spoofing guard (upstream GPS_GUARD)"
+	depends on GNSS
+	help
+	  Check every GPS fix and GPS time before they are used. A fix is
+	  rejected for fewer than 4 satellites, HDOP above 4.0, a position
+	  outside the region box (ZEPHCORE_GPS_GUARD_REGION) or the fence
+	  around the configured lat/lon (repeater and room server), or a jump
+	  faster than 250 km/h from the last trusted fix; five consecutive
+	  fixes within 100 m make it trusted. Untrusted fixes set neither the
+	  position nor the clock. GPS time is taken only with a current
+	  trusted fix, not before the build date, at most 10 minutes off a
+	  plausible clock, and after the first sync only by clock drift; a
+	  steady disagreement raises an alert that `gps guard accept` clears.
+
+	  CLI: gps guard [on|off|accept], gps fence [<m>], gps ref. Saved as
+	  gps.guard and gps.fence in prefs.json, as upstream.
+
+config ZEPHCORE_GPS_GUARD_FENCE_M
+	int "GPS guard: default fence radius in metres (0 = off)"
+	depends on ZEPHCORE_GPS_GUARD
+	default 1000
+	range 0 20000000
+	help
+	  Fixes further than this from the configured lat/lon are rejected.
+	  Only when a reference is set (lat/lon not 0,0, servers only).
+	  `gps fence <m>` overrides it and is saved.
+
+config ZEPHCORE_GPS_GUARD_REGION
+	bool "GPS guard: reject fixes outside a lat/lon box"
+	depends on ZEPHCORE_GPS_GUARD
+
+if ZEPHCORE_GPS_GUARD_REGION
+
+config ZEPHCORE_GPS_GUARD_LAT_MIN_E6
+	int "Region: southern edge, micro-degrees"
+	range -90000000 90000000
+	default -90000000
+
+config ZEPHCORE_GPS_GUARD_LAT_MAX_E6
+	int "Region: northern edge, micro-degrees"
+	range -90000000 90000000
+	default 90000000
+
+config ZEPHCORE_GPS_GUARD_LON_MIN_E6
+	int "Region: western edge, micro-degrees"
+	range -180000000 180000000
+	default -180000000
+
+config ZEPHCORE_GPS_GUARD_LON_MAX_E6
+	int "Region: eastern edge, micro-degrees"
+	range -180000000 180000000
+	default 180000000
+
+endif # ZEPHCORE_GPS_GUARD_REGION
 
 endmenu
 
@@ -1378,8 +1501,46 @@ config ZEPHCORE_UI_TIMEZONE_OFFSET_MINUTES
 	help
 	  Applied only while rendering local UI clocks. Protocol timestamps stay UTC.
 
+config ZEPHCORE_SERVER_AUTO_SHUTDOWN_MILLIVOLTS
+	int "Low-battery auto-shutdown default on the server roles (mV, 0 = off)"
+	default 0
+	help
+	  Threshold a new repeater, room server or observer starts with. 0 keeps
+	  it off until `autoshutdown on`. Takes effect only where
+	  ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS is above 0. A board sets it in its
+	  board.conf.
+
+config ZEPHCORE_CHARGE_WAIT_DEFAULT_MILLIVOLTS
+	int "Wait-for-charge threshold a new repeater starts with (mV)"
+	range 2800 4200
+	default 3400
+	help
+	  `chargewait.threshold` of a new repeater (`chargewait` itself starts
+	  off). A board whose battery curve puts the default too low sets its
+	  own in board.conf.
+
+config ZEPHCORE_BATTERY_LIPO
+	bool "LiPo cell profile"
+	help
+	  The board runs on a single LiPo cell: auto-shutdown defaults to
+	  3300 mV (on nRF52, where external power is detected) and no cutoff
+	  below 3200 mV is accepted. Set in the board's board.conf.
+
+config ZEPHCORE_AUTO_SHUTDOWN_MIN_MILLIVOLTS
+	int "Lowest auto-shutdown threshold the CLI accepts (mV)"
+	range 2800 4200
+	default 3200 if ZEPHCORE_BATTERY_LIPO
+	default 2800
+	help
+	  Floor of the companion's `autoshutdown.threshold` and of
+	  `chargewait.threshold`; the server roles' `autoshutdown.threshold` goes
+	  down to 2500 mV whatever this is. A cutoff saved below the floor rises
+	  to it at boot and stays on. A board whose cell should not go that low
+	  sets its own in board.conf.
+
 config ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS
 	int "Low-battery auto-shutdown threshold (mV, 0 = disabled)"
+	default 3300 if ZEPHCORE_BATTERY_LIPO && SOC_SERIES_NRF52
 	default 3200 if SOC_SERIES_NRF52
 	default 0
 	help
@@ -1531,6 +1692,51 @@ config ZEPHCORE_UI_DESIGN_BUTTON
 	  Auto-selected when any UI hardware is present and the joystick UI
 	  design is not active. Disable to supply a custom ui_task.h
 	  implementation without touching this Kconfig.
+
+config ZEPHCORE_WATCH
+	bool "The board is a watch"
+	help
+	  Set in a watch board's board.conf. Its companion gets the clock
+	  face (ZEPHCORE_UI_CLOCK_FACE) and the watch pages; its repeater and
+	  room server keep the plain pages.
+
+config ZEPHCORE_UI_CLOCK_FACE
+	bool
+	default y if ZEPHCORE_WATCH && ZEPHCORE_ROLE_COMPANION
+	depends on ZEPHCORE_UI_DISPLAY && ZEPHCORE_UI_DESIGN_BUTTON
+	help
+	  After `clock.timeout` seconds without a button press (prefs, default
+	  30, 0 = never) the display shows the local time (HH:MM) in large
+	  digits, the date (DD.MM.YYYY) and the battery charge. It is redrawn
+	  when the minute changes; an e-paper panel is redrawn with the display
+	  off too, without the backlight. A press with the display off only
+	  lights it; the next one, while lit, takes the face down.
+	  Meant for watch-style boards.
+
+config ZEPHCORE_UI_BACKLIGHT_DEFAULT_PCT
+	int "Default PWM backlight brightness (%)"
+	depends on ZEPHCORE_UI_DISPLAY
+	range 1 100
+	default 50 if ZEPHCORE_UI_CLOCK_FACE
+	default 100
+	help
+	  bl.brightness (the CLOCK page's Brightness on a watch) on a node with no saved
+	  value. A watch is close to the eye: half duty.
+
+config ZEPHCORE_UI_CHARGE_BREATH
+	bool "PWM backlight charge light"
+	depends on ZEPHCORE_UI_DISPLAY && $(dt_nodelabel_enabled,disp_backlight_pwm)
+	default y if !$(dt_alias_enabled,led0) && !$(dt_alias_enabled,led1) && \
+		     !$(dt_alias_enabled,lora-tx-led) && !$(dt_alias_enabled,lora-tx-pwm-led) && \
+		     !$(dt_alias_enabled,heartbeat-pwm-led) && \
+		     !$(dt_alias_enabled,low-battery-led) && !$(dt_alias_enabled,ble-status-led)
+	help
+	  While on external power, with the display off, the PWM backlight
+	  breathes, stays lit or stays dark (bl.charge fade|on|off; the light
+	  key INPUT_KEY_L steps it). Not when the backlight is switched off
+	  or at night (nightmode). On by default
+	  on a board with a PWM backlight and no LED (the aliases of
+	  ZEPHCORE_HAS_LEDS): its charge indicator.
 
 config ZEPHCORE_UI_DESIGN_JOYSTICK
 	bool "Full companion UI (joystick or keyboard driven)"

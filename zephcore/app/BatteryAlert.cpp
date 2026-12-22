@@ -4,8 +4,10 @@
 
 #include "BatteryAlert.h"
 
+#include <helpers/AlertGroup.h>
 #include <helpers/CommonCLI.h>
 #include <helpers/TrackingMessage.h>
+#include <helpers/UTF8Helpers.h>
 #include <helpers/battery_curve.h>
 #include <mesh/Utils.h>
 #include <zephyr/kernel.h>
@@ -20,6 +22,9 @@ static constexpr uint32_t BATTERY_CHECK_MS = 30000;
 static constexpr uint32_t STAT_SAMPLE_MS = 300000;
 static constexpr uint32_t STAT_CLOCK_RETRY_MS = 60000;
 static constexpr uint32_t STAT_RETRY_MS = 10000;
+/* The daily report leaves at a random point this long after local midnight,
+ * so nodes with synchronised clocks do not all transmit in the same second. */
+static constexpr uint32_t STAT_SEND_SPREAD_MS = 300000;
 static constexpr uint32_t CLOCK_VALID_FROM = 1577836800U;
 
 void BatteryAlert::formatUptime(uint64_t uptime_ms, char* out, size_t out_len)
@@ -51,6 +56,7 @@ uint32_t BatteryAlert::msUntilCheck() const
 {
 	uint64_t at = UINT64_MAX;
 	if (alertArmed()) at = check_at_;
+	if (join_notice_ && join_notice_at_ < at) at = join_notice_at_;
 	if (prefs_.stat_enabled) {
 		const uint64_t stat = stat_.reportPending() && stat_send_at_ < stat_at_ ? stat_send_at_ : stat_at_;
 		if (stat < at) at = stat;
@@ -59,17 +65,184 @@ uint32_t BatteryAlert::msUntilCheck() const
 	return at > uptime_now ? (uint32_t)(at - uptime_now) : 0;
 }
 
-/* Values are validated to 5000 and 168; the moduli bound the text length. */
+/* Values are validated to 4200 and 168; the moduli bound the text length. */
 static void formatSettings(char* reply, const RepeaterBatteryPrefs& p)
 {
 	snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3,
-		 "OK: battery.alert %s; battery.alert.threshold %u mV; battery.alert.interval %u hours; messages.group %s",
+		 "OK: bat.alert %s; bat.alert.threshold %u mV; bat.alert.interval %u hours; alerts.group %s",
 		 p.enabled ? "on" : "off", p.threshold_mv % 10000U, p.interval_hours % 1000U,
 		 p.group_name);
 }
 
-bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoard& board)
+bool BatteryAlert::saveGroup(const char* name, bool is_private, const uint8_t* key)
 {
+	RepeaterBatteryPrefs updated = prefs_;
+	memcpy(updated.group_name, name, sizeof(updated.group_name));
+	updated.group_private = is_private;
+	memset(updated.group_key, 0, sizeof(updated.group_key));
+	if (is_private) memcpy(updated.group_key, key, sizeof(updated.group_key));
+	const bool changed = strcmp(updated.group_name, prefs_.group_name) != 0 ||
+			     updated.group_private != prefs_.group_private ||
+			     memcmp(updated.group_key, prefs_.group_key, sizeof(updated.group_key)) != 0;
+	if (!store_ || !store_->saveBatteryPrefs(updated)) return false;
+	prefs_ = updated;
+	if (changed) {
+		join_notice_ = true;
+		join_notice_at_ = 0;
+	}
+	return true;
+}
+
+/* `alerts.private` and `alerts.group.key` keep the group's name. Every group
+ * command runs remotely too: a remote CLI reply travels inside the admin's
+ * encrypted session, as the `alerts join` slip does. */
+bool BatteryAlert::groupCommand(const char* command, char* reply, mesh::RNG& rng)
+{
+	const size_t cap = CLI_REMOTE_REPLY_SIZE - 3;
+	char name[ALERT_GROUP_NAME_SIZE];
+	uint8_t key[JOIN_TOKEN_KEY_LEN] = {};
+	char hex[33];
+
+	if (strcmp(command, "get alerts.group") == 0) {
+		snprintf(reply, cap, "alerts.group: %s (%s)", prefs_.group_name,
+			 prefs_.group_private ? "private" : "public");
+		return true;
+	}
+	if (strcmp(command, "get alerts.private") == 0) {
+		snprintf(reply, cap, "alerts.private: %u", prefs_.group_private ? 1U : 0U);
+		return true;
+	}
+	if (strcmp(command, "alerts join") == 0) {
+		char token[96];
+		if (join_token_encode(prefs_.group_name, prefs_.group_private ? prefs_.group_key : nullptr,
+				      token, sizeof(token)) <= 0) {
+			strcpy(reply, "ERR: unable to build join token");
+		} else {
+			snprintf(reply, cap, "alerts join %s", token);
+		}
+		return true;
+	}
+	if (strcmp(command, "alerts join y") == 0) {
+		if (!join_.pending) {
+			strcpy(reply, "ERR: no join pending");
+		} else if (!saveGroup(join_.name, join_.is_private, join_.key)) {
+			strcpy(reply, "ERR: battery settings save failed");
+		} else {
+			join_.pending = false;
+			snprintf(reply, cap, "OK: alerts.group %s (%s)", prefs_.group_name,
+				 prefs_.group_private ? "private" : "public");
+		}
+		return true;
+	}
+	if (strncmp(command, "alerts join ", 12) == 0) {
+		const int kind = alert_group_from_token(command + 12, name, key);
+		if (kind == 0) {
+			strcpy(reply, "ERR: bad join token");
+			return true;
+		}
+		join_.pending = true;
+		join_.is_private = kind == 1;
+		memcpy(join_.name, name, sizeof(join_.name));
+		memcpy(join_.key, key, sizeof(join_.key));
+		if (join_.is_private) {
+			tracking_key_hex(hex, key);
+			snprintf(reply, cap, "Join \"%s\" (key %.4s…%s)? To confirm use alerts join y",
+				 name, hex, hex + 28);
+		} else {
+			snprintf(reply, cap, "Join \"%s\" (public)? To confirm use alerts join y", name);
+		}
+		return true;
+	}
+
+	const bool set_group = strncmp(command, "set alerts.group", 16) == 0 &&
+			       (command[16] == ' ' || command[16] == '\0');
+	const bool get_key = strcmp(command, "get alerts.group.key") == 0;
+	const bool set_key = strncmp(command, "set alerts.group.key", 20) == 0 &&
+			     (command[20] == ' ' || command[20] == '\0');
+	const bool set_private = strncmp(command, "set alerts.private", 18) == 0 &&
+				 (command[18] == ' ' || command[18] == '\0');
+	if (!set_group && !get_key && !set_key && !set_private) return false;
+
+	if (get_key) {
+		if (!prefs_.group_private) {
+			strcpy(reply, "alerts.group.key: group is public");
+		} else {
+			tracking_key_hex(hex, prefs_.group_key);
+			snprintf(reply, cap, "alerts.group.key: %s", hex);
+		}
+		return true;
+	}
+
+	const char* arg = command + (set_key ? 20 : set_private ? 18 : 16);
+	while (*arg == ' ' || *arg == '\t') ++arg;
+	size_t len = strlen(arg);
+	while (len > 0 && (arg[len - 1] == ' ' || arg[len - 1] == '\t')) --len;
+	const char* current = prefs_.group_name;
+	const size_t current_len = strlen(current);
+	bool is_private = prefs_.group_private;
+	bool minted = false;
+
+	if (set_key) {
+		char text[33] = {};
+		if (len != 32) {
+			strcpy(reply, "ERR: key must be 32 hex chars");
+			return true;
+		}
+		memcpy(text, arg, 32);
+		if (!tracking_key_parse(text, key)) {
+			strcpy(reply, "ERR: key must be 32 hex chars");
+			return true;
+		}
+		is_private = true;
+		alert_group_form(current, current_len, true, name);  // stripping a '#' always fits
+	} else if (set_private) {
+		if (len == 1 && (arg[0] == '0' || arg[0] == '1')) {
+			is_private = arg[0] == '1';
+		} else {
+			strcpy(reply, "ERR: alerts.private must be 0 or 1");
+			return true;
+		}
+		if (is_private && prefs_.group_private) {
+			memcpy(key, prefs_.group_key, sizeof(key));
+		} else if (is_private) {
+			rng.random(key, sizeof(key));
+			minted = true;
+		}
+		if (!alert_group_form(current, current_len, is_private, name)) {
+			strcpy(reply, "ERR: group name must be 1-31 bytes including #");
+			return true;
+		}
+	} else {
+		if (!alert_group_form(arg, len, is_private, name)) {
+			strcpy(reply, "ERR: group name must be 1-31 bytes including #");
+			return true;
+		}
+		if (is_private && strcmp(name, current) == 0) {
+			memcpy(key, prefs_.group_key, sizeof(key));
+		} else if (is_private) {
+			rng.random(key, sizeof(key));
+			minted = true;
+		}
+	}
+	if (!saveGroup(name, is_private, key)) {
+		strcpy(reply, "ERR: battery settings save failed");
+		return true;
+	}
+	join_.pending = false;
+	if (is_private) {
+		tracking_key_hex(hex, key);
+		snprintf(reply, cap, "OK: alerts.group %s (private, %skey %s)", name,
+			 minted ? "new " : "", hex);
+	} else {
+		snprintf(reply, cap, "OK: alerts.group %s (public)", name);
+	}
+	return true;
+}
+
+bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoard& board,
+				 mesh::RNG& rng)
+{
+	if (groupCommand(command, reply, rng)) return true;
 	if (strcmp(command, "bat") == 0) {
 		const uint16_t mv = board.getBattMilliVolts();
 		char charge[24];
@@ -91,26 +264,25 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 	}
 	if (strcmp(command, "stats-charge") == 0) {
 		if (!prefs_.stat_enabled) {
-			strcpy(reply, "stats-charge: off (set battery.stats on)");
+			strcpy(reply, "stats-charge: off (bat.stats on)");
 		} else if (!stat_.today(reply, CLI_REMOTE_REPLY_SIZE - 3)) {
 			strcpy(reply, "stats-charge: no data yet");
 		}
 		return true;
 	}
-	if (strcmp(command, "get battery.stats") == 0) {
-		sprintf(reply, "battery.stats: %s (daily at 00:00, %s)",
+	if (strcmp(command, "bat.stats") == 0) {
+		sprintf(reply, "bat.stats: %s (daily at 00:00, %s)",
 			prefs_.stat_enabled ? "on" : "off", prefs_.group_name);
 		return true;
 	}
-	if (strncmp(command, "set battery.stats", 17) == 0 &&
-	    (command[17] == ' ' || command[17] == '\0')) {
+	if (strncmp(command, "bat.stats ", 10) == 0) {
 		RepeaterBatteryPrefs updated = prefs_;
-		if (strcmp(command, "set battery.stats on") == 0) {
+		if (strcmp(command, "bat.stats on") == 0) {
 			updated.stat_enabled = true;
-		} else if (strcmp(command, "set battery.stats off") == 0) {
+		} else if (strcmp(command, "bat.stats off") == 0) {
 			updated.stat_enabled = false;
 		} else {
-			strcpy(reply, "ERR: set battery.stats on|off");
+			strcpy(reply, "ERR: bat.stats [on|off]");
 			return true;
 		}
 		if (updated.stat_enabled != prefs_.stat_enabled) {
@@ -123,59 +295,55 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 			stat_in_flight_ = false;
 			stat_at_ = 0;
 		}
-		snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3, "OK: battery.stats %s; messages.group %s",
+		snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3, "OK: bat.stats %s; alerts.group %s",
 			 prefs_.stat_enabled ? "on" : "off", prefs_.group_name);
 		return true;
 	}
-	if (strcmp(command, "get battery.alert") == 0) {
-		sprintf(reply, "battery.alert: %s (below %u mV, %s)",
+	if (strcmp(command, "bat.alert") == 0) {
+		sprintf(reply, "bat.alert: %s (below %u mV, %s)",
 			prefs_.enabled ? "on" : "off", prefs_.threshold_mv, prefs_.group_name);
 		return true;
 	}
-	if (strcmp(command, "get battery.alert.threshold") == 0) {
-		sprintf(reply, "battery.alert.threshold: %u mV", prefs_.threshold_mv);
+	if (strcmp(command, "get bat.alert.threshold") == 0) {
+		sprintf(reply, "bat.alert.threshold: %u mV", prefs_.threshold_mv);
 		return true;
 	}
-	if (strcmp(command, "get battery.alert.interval") == 0) {
-		sprintf(reply, "battery.alert.interval: %u hours", prefs_.interval_hours);
-		return true;
-	}
-	if (strcmp(command, "get messages.group") == 0) {
-		sprintf(reply, "messages.group: %s", prefs_.group_name);
+	if (strcmp(command, "get bat.alert.interval") == 0) {
+		sprintf(reply, "bat.alert.interval: %u hours", prefs_.interval_hours);
 		return true;
 	}
 	RepeaterBatteryPrefs updated = prefs_;
 	bool enabling = false;
-	if (strncmp(command, "set battery.alert", 17) == 0 &&
-	    (command[17] == ' ' || command[17] == '\0')) {
-		if (strcmp(command, "set battery.alert on") == 0) {
+	if (strncmp(command, "bat.alert ", 10) == 0) {
+		if (strcmp(command, "bat.alert on") == 0) {
 			updated.enabled = true;
-		} else if (strcmp(command, "set battery.alert off") == 0) {
+		} else if (strcmp(command, "bat.alert off") == 0) {
 			updated.enabled = false;
 		} else {
-			strcpy(reply, "ERR: set battery.alert on|off");
+			strcpy(reply, "ERR: bat.alert [on|off]");
 			return true;
 		}
 		enabling = updated.enabled && !prefs_.enabled;
-	} else if (strncmp(command, "set battery.alert.threshold", 27) == 0 &&
-		   (command[27] == ' ' || command[27] == '\0')) {
-		const char* value = command + 27;
+	} else if (strncmp(command, "set bat.alert.threshold", 23) == 0 &&
+		   (command[23] == ' ' || command[23] == '\0')) {
+		const char* value = command + 23;
 		while (*value == ' ' || *value == '\t') ++value;
 		unsigned mv = 0;
 		bool valid = *value >= '0' && *value <= '9';
 		while (*value >= '0' && *value <= '9') {
 			mv = mv * 10 + (unsigned)(*value++ - '0');
-			if (mv > 5000) { valid = false; break; }
+			if (mv > BATTERY_ALERT_MAX_MV) { valid = false; break; }
 		}
 		while (*value == ' ' || *value == '\t') ++value;
-		if (!valid || *value) {
-			strcpy(reply, "ERR: set battery.alert.threshold <mV>: 0..5000");
+		if (!valid || *value || mv < BATTERY_ALERT_MIN_MV) {
+			snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3, "ERR: set bat.alert.threshold <mV>: %u..%u",
+				 BATTERY_ALERT_MIN_MV, BATTERY_ALERT_MAX_MV);
 			return true;
 		}
 		updated.threshold_mv = mv;
-	} else if (strncmp(command, "set battery.alert.interval", 26) == 0 &&
-		   (command[26] == ' ' || command[26] == '\0')) {
-		const char* value = command + 26;
+	} else if (strncmp(command, "set bat.alert.interval", 22) == 0 &&
+		   (command[22] == ' ' || command[22] == '\0')) {
+		const char* value = command + 22;
 		while (*value == ' ') ++value;
 		unsigned hours = 0;
 		bool valid = *value != '\0';
@@ -185,37 +353,16 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 			if (hours > 168) { valid = false; break; }
 		}
 		if (!valid || hours < 1) {
-			strcpy(reply, "ERR: set battery.alert.interval <hours>, 1..168");
+			strcpy(reply, "ERR: set bat.alert.interval <hours>, 1..168");
 			return true;
 		}
 		updated.interval_hours = hours;
-	} else if (strncmp(command, "set messages.group", 18) == 0 &&
-		   (command[18] == ' ' || command[18] == '\0')) {
-		const char* arg = command + 18;
-		while (*arg == ' ' || *arg == '\t') ++arg;
-		size_t len = strlen(arg);
-		while (len > 0 && (arg[len - 1] == ' ' || arg[len - 1] == '\t')) --len;
-		const bool add_hash = len > 0 && arg[0] != '#';
-		if (len == 0 || len + (add_hash ? 1U : 0U) >= sizeof(updated.group_name)) {
-			strcpy(reply, "ERR: group name must be 1-31 bytes including #");
-			return true;
-		}
-		for (size_t i = 0; i < len; ++i) {
-			if (arg[i] == '\r' || arg[i] == '\n') {
-				strcpy(reply, "ERR: invalid group name");
-				return true;
-			}
-		}
-		memset(updated.group_name, 0, sizeof(updated.group_name));
-		if (add_hash) updated.group_name[0] = '#';
-		memcpy(updated.group_name + (add_hash ? 1 : 0), arg, len);
 	} else {
 		return false;
 	}
 	const bool threshold_changed = updated.threshold_mv != prefs_.threshold_mv;
 	const bool changed = threshold_changed || updated.enabled != prefs_.enabled ||
-			     updated.interval_hours != prefs_.interval_hours ||
-			     strcmp(updated.group_name, prefs_.group_name) != 0;
+			     updated.interval_hours != prefs_.interval_hours;
 	if (changed && (!store_ || !store_->saveBatteryPrefs(updated))) {
 		strcpy(reply, "ERR: battery settings save failed");
 		return true;
@@ -227,13 +374,18 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 	return true;
 }
 
-/* Same public-channel PSK/hash and plaintext envelope as BaseChatMesh.
- * 160 text bytes includes the sender prefix; no channel table is needed. */
+/* The group's key (its own when private, else derived from the "#name"), hash
+ * and plaintext envelope as BaseChatMesh. 160 text bytes includes the sender
+ * prefix; no channel table is needed. */
 char* BatteryAlert::envelope(mesh::RTCClock& rtc, mesh::GroupChannel& channel, uint8_t* data) const
 {
 	channel = {};
 	const char* name = prefs_.group_name;
-	mesh::Utils::sha256(channel.secret, 16, (const uint8_t*)name, strlen(name));
+	if (prefs_.group_private) {
+		memcpy(channel.secret, prefs_.group_key, sizeof(prefs_.group_key));
+	} else {
+		mesh::Utils::sha256(channel.secret, 16, (const uint8_t*)name, strlen(name));
+	}
 	mesh::Utils::sha256(channel.hash, sizeof(channel.hash), channel.secret, 16);
 	memset(data, 0, DATA_SIZE);
 	uint32_t timestamp = rtc.getCurrentTimeUnique();
@@ -242,7 +394,7 @@ char* BatteryAlert::envelope(mesh::RTCClock& rtc, mesh::GroupChannel& channel, u
 }
 
 void BatteryAlert::sampleStat(uint64_t now, mesh::MainBoard& board, mesh::RTCClock& rtc,
-			      int16_t tz_minutes)
+			      mesh::RNG& rng, int16_t tz_minutes)
 {
 	const uint32_t utc = rtc.getCurrentTime();
 	const uint16_t mv = board.getBattMilliVolts();
@@ -251,18 +403,38 @@ void BatteryAlert::sampleStat(uint64_t now, mesh::MainBoard& board, mesh::RTCClo
 		return;
 	}
 	const uint32_t local = (uint32_t)((int64_t)utc + (int64_t)tz_minutes * 60);
+	const bool pending = stat_.reportPending();
 	stat_.sample(local, mv);
+	if (!pending && stat_.reportPending()) {
+		stat_send_at_ = now + rng.nextInt(0, STAT_SEND_SPREAD_MS);
+	}
 	const uint32_t to_midnight_ms = (BatteryStat::DAY_SECONDS - local % BatteryStat::DAY_SECONDS) * 1000U;
 	stat_at_ = now + (to_midnight_ms < STAT_SAMPLE_MS ? to_midnight_ms : STAT_SAMPLE_MS);
 }
 
-bool BatteryAlert::poll(mesh::MainBoard& board, mesh::RTCClock& rtc, const char* node_name,
+bool BatteryAlert::poll(mesh::MainBoard& board, mesh::RTCClock& rtc, mesh::RNG& rng, const char* node_name,
 			int16_t tz_minutes, mesh::GroupChannel& channel, uint8_t* data, size_t& len)
 {
 	stat_in_flight_ = false;
+	join_in_flight_ = false;
+	if (join_notice_ && (uint64_t)k_uptime_get() >= join_notice_at_) {
+		char token[96];
+		if (join_token_encode(prefs_.group_name, prefs_.group_private ? prefs_.group_key : nullptr,
+				      token, sizeof(token)) <= 0) {
+			join_notice_ = false;
+		} else {
+			char* text = envelope(rtc, channel, data);
+			snprintf(text, BatteryStat::TEXT_MAX + 1, "%.31s: alerts join %s", node_name, token);
+			len = 5 + strlen(text);
+			join_in_flight_ = true;
+			join_notice_at_ = k_uptime_get() + STAT_RETRY_MS;
+			LOG_INF("Join notice due in %s", prefs_.group_name);
+			return true;
+		}
+	}
 	if (prefs_.stat_enabled) {
 		const uint64_t now = k_uptime_get();
-		if (now >= stat_at_) sampleStat(now, board, rtc, tz_minutes);
+		if (now >= stat_at_) sampleStat(now, board, rtc, rng, tz_minutes);
 		if (stat_.reportPending() && now >= stat_send_at_) {
 			char prefix[40];
 			snprintf(prefix, sizeof(prefix), "%.31s: ", node_name);
@@ -318,9 +490,10 @@ bool BatteryAlert::pollAlert(mesh::MainBoard& board, mesh::RTCClock& rtc, const 
 	return true;
 }
 
-void BatteryAlert::shutdownMessage(mesh::MainBoard& board, mesh::RTCClock& rtc,
-				   const char* node_name, uint16_t mv, mesh::GroupChannel& channel,
-				   uint8_t* data, size_t& len)
+void BatteryAlert::noticeMessage(mesh::MainBoard& board, mesh::RTCClock& rtc,
+				 const char* node_name, uint16_t mv, const char* headline,
+				 const char* extra, mesh::GroupChannel& channel, uint8_t* data,
+				 size_t& len)
 {
 	char* text = envelope(rtc, channel, data);
 	char temperature[10] = "n/a";
@@ -330,14 +503,31 @@ void BatteryAlert::shutdownMessage(mesh::MainBoard& board, mesh::RTCClock& rtc,
 	}
 	char uptime[16];
 	tracking_duration_str(uptime, sizeof(uptime), (uint64_t)k_uptime_get());
-	snprintf(text, 161, "%.31s: Отключение!\n🪫 %u%% %u.%02uV\n🌡️ %s\n⏱️ %s",
-		 node_name, battery_curve_lookup(&battery_curve_default, mv),
-		 mv / 1000U, (mv % 1000U) / 10U, temperature, uptime);
-	len = 5 + strlen(text);
+	char body[161];
+	snprintf(body, sizeof(body), "%s\n🪫 %u%% %u.%02uV\n🌡️ %s\n⏱️ %s%s%s",
+		 headline, battery_curve_lookup(&battery_curve_default, mv),
+		 mv / 1000U, (mv % 1000U) / 10U, temperature, uptime,
+		 extra ? "\n" : "", extra ? extra : "");
+	/* One message holds 160 bytes: the node name gives way, whole UTF-8
+	 * characters only, so the readings are never cut. */
+	size_t body_len = strlen(body);
+	const size_t room = body_len + 2 < 160 ? 160 - 2 - body_len : 0;
+	const size_t name_len = mesh::validUtf8PrefixLength(node_name, room < 31 ? room : 31);
+	body_len = mesh::validUtf8PrefixLength(body, 160 - 2 - name_len);
+	memcpy(text, node_name, name_len);
+	memcpy(text + name_len, ": ", 2);
+	memcpy(text + name_len + 2, body, body_len);
+	text[name_len + 2 + body_len] = '\0';
+	len = 5 + name_len + 2 + body_len;
 }
 
 void BatteryAlert::sent(mesh::RTCClock& rtc)
 {
+	if (join_in_flight_) {
+		join_in_flight_ = false;
+		join_notice_ = false;
+		return;
+	}
 	if (stat_in_flight_) {
 		stat_in_flight_ = false;
 		stat_.done();

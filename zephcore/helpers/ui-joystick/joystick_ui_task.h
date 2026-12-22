@@ -80,6 +80,9 @@ public:
 	void gotoStopwatchScreen();
 	void gotoCountdownScreen();
 	void gotoSnakeScreen();
+#if ZEPHCORE_HAS_GPS
+	void gotoGeoScreen();
+#endif
 #ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
 	void gotoDoomScreen();
 #endif
@@ -137,6 +140,7 @@ public:
 	bool isLedsDisabled() const { return _prefs && _prefs->leds_disabled != 0; }
 	void toggleLeds();
 	void rebootToDFU();
+	void rebootToOTA();
 	void shutdown(bool restart = false);
 	void playCountdownAlarm();
 
@@ -254,6 +258,9 @@ private:
 	StopwatchScreen *_stopwatch;
 	CountdownScreen *_countdown;
 	SnakeScreen *_snake;
+#if ZEPHCORE_HAS_GPS
+	GeoScreen *_geo = nullptr;
+#endif
 #ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
 	DoomScreen *_doom;
 #endif

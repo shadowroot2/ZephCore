@@ -23,8 +23,6 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #include <adapters/clock/ZephyrRTCClock.h>
 #include <adapters/clock/ZephyrRTCDiscover.h>
 #include <zephyr/bluetooth/bluetooth.h>
-#include <zephyr/drivers/hwinfo.h>
-#include <helpers/boot_info.h>
 #include <helpers/LoopWakeStats.h>
 #include "mesh_events.h"
 #include <zephyr/sys/reboot.h>
@@ -33,12 +31,16 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #include <helpers/LocalCLIHelp.h>
 #if defined(ZEPHCORE_FALL_DETECTOR)
 #include <FallDetector.h>
+#include <AccelStream.h>
 #endif
 #include "ui_task.h"
 #include "UiFeed.h"
 #include "ui_radio_state.h"
 #include "ui_mesh_actions.h"
 #include <helpers/ui/ui_timezone.h>
+#include <helpers/ui/alarm.h>
+#include <helpers/ui/steps.h>
+#include <helpers/sun_notice.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #include "display.h"
 #endif
@@ -475,6 +477,12 @@ static void run_contact_iteration(void)
 #endif
 }
 
+static void companion_group_announce_process(void);
+#if UI_STEP_COUNTER
+static void companion_steps_process(void);
+#endif
+static void companion_sun_process(void);
+
 /* The main thread: blocks until an event, plus the housekeeping tick. */
 static void mesh_event_loop(void)
 {
@@ -656,6 +664,11 @@ static void mesh_event_loop(void)
 #endif
 
 			mesh_housekeeping_ui_refresh();
+			companion_group_announce_process();
+#if UI_STEP_COUNTER
+			companion_steps_process();
+#endif
+			companion_sun_process();
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI) && defined(ZEPHCORE_LORA)
 			companion_wifi_ui_refresh();
 #endif
@@ -775,7 +788,7 @@ static bool companion_tx_pending(void)
  * offline queue are ~110 KB) in PSRAM, so WiFi and BLE fit in internal DRAM.
  * Safe: only the main thread touches it, never an ISR or a flash operation,
  * and the SoC boot zeroes .ext_ram.bss before any constructor runs. */
-#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI) && IS_ENABLED(CONFIG_ESP_SPIRAM)
+#if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI) && IS_ENABLED(CONFIG_SOC_FAMILY_ESPRESSIF_SPIRAM)
 #define COMPANION_MESH_SECTION __attribute__((section(".ext_ram.bss.companion_mesh")))
 #else
 #define COMPANION_MESH_SECTION
@@ -822,11 +835,6 @@ static bool companion_get_public_channel(const char *channel_name,
 	return true;
 }
 
-static bool companion_get_emergency_channel(ChannelDetails &emergency_channel)
-{
-	return companion_get_public_channel("#zephcore", emergency_channel);
-}
-
 /* The slot holding `channel_name`, or -1 when absent. */
 static int companion_find_channel(const char *channel_name,
 				  ChannelDetails &found)
@@ -843,10 +851,43 @@ static int companion_find_channel(const char *channel_name,
 	return -1;
 }
 
-/* The generated key reaches the family by phone: vContact only, never the
- * group — the key must not fly over the air. A NULL key sends the public
- * form, whose key derives from the name anyway. */
-static void tracking_key_vcontact(const char *group_name, const uint8_t *key)
+/* A group the companion posts to on its own: tracking (`tracking.*`), SOS
+ * (`sos.*`) and alerts, which takes the auto-shutdown message (`alerts.*`).
+ * "#name" is public (its key derives from the name); a bare name is private
+ * and carries its own 16-byte key, kept in prefs so a lost channel is rebuilt
+ * from it. The commands are `get/set <cmd>.group`, `get/set <cmd>.group.key`,
+ * `get/set <cmd>.private` and `<cmd> join [<slip>|y]`. */
+struct companion_group {
+	const char *cmd;	/* "tracking", "sos", "alerts" */
+	const char *title;	/* the vContact key notice */
+	char *name;		/* prefs, 32 bytes */
+	uint8_t *priv;
+	char *key_hex;		/* prefs, 33 bytes */
+	uint8_t announce_bit;	/* GROUP_ANNOUNCE_* */
+};
+
+static struct companion_group grp_tracking = {
+	"tracking", "Трекинг-группа", companion_mesh.prefs.tracking_group_name,
+	&companion_mesh.prefs.tracking_private, companion_mesh.prefs.tracking_group_key_hex,
+	GROUP_ANNOUNCE_TRACKING,
+};
+static struct companion_group grp_sos = {
+	"sos", "SOS-группа", companion_mesh.prefs.sos_group_name,
+	&companion_mesh.prefs.sos_private, companion_mesh.prefs.sos_group_key_hex,
+	GROUP_ANNOUNCE_SOS,
+};
+static struct companion_group grp_alerts = {
+	"alerts", "Группа оповещений", companion_mesh.prefs.alerts_group_name,
+	&companion_mesh.prefs.alerts_private, companion_mesh.prefs.alerts_group_key_hex,
+	GROUP_ANNOUNCE_ALERTS,
+};
+#define GROUP_NAME_SIZE sizeof(companion_mesh.prefs.tracking_group_name)
+
+/* The generated key reaches the members by phone: vContact only, never the
+ * air in the clear. A NULL key sends the public form, whose key derives from
+ * the name anyway. */
+static void group_key_vcontact(const struct companion_group *g, const char *group_name,
+			       const uint8_t *key)
 {
 	char text[256], token[96];
 
@@ -855,15 +896,15 @@ static void tracking_key_vcontact(const char *group_name, const uint8_t *key)
 	}
 	/* Two notices: the name for the eye, the command alone so a copy
 	 * takes just the command. */
-	snprintf(text, sizeof(text), "🔑 Трекинг-группа \"%s\"", group_name);
+	snprintf(text, sizeof(text), "🔑 %s \"%s\"", g->title, group_name);
 	companion_mesh.vcontactNotify(text);
-	snprintf(text, sizeof(text), "tracking join %s", token);
+	snprintf(text, sizeof(text), "%s join %s", g->cmd, token);
 	companion_mesh.vcontactNotify(text);
 }
 
 /* The join preview keeps the decoded offer until it is confirmed. */
 static struct {
-	bool pending;
+	const struct companion_group *group;	/* NULL: none pending */
 	bool is_private;
 	char name[32];
 	uint8_t key[16];
@@ -893,11 +934,10 @@ static bool tracking_group_has_custom_key(const ChannelDetails &ch)
 	return memcmp(ch.channel.secret, derived, sizeof(derived)) != 0;
 }
 
-/* Points the tracking group at `name` with `secret16` (NULL = derive the key
- * from the name, the public form). Persists the channel and the prefs. */
-static bool companion_tracking_group_bind(const char *name,
-					  const uint8_t *secret16,
-					  bool is_private)
+/* Points group `g` at `name` with `secret16` (NULL = derive the key from the
+ * name, the public form). Persists the channel and the prefs. */
+static bool companion_group_bind(struct companion_group *g, const char *name,
+				 const uint8_t *secret16, bool is_private)
 {
 	uint8_t derived[16];
 	ChannelDetails ch;
@@ -928,7 +968,7 @@ static bool companion_tracking_group_bind(const char *name,
 	{
 		/* The stored key belongs to the group it was minted for: a
 		 * group switch must not resurrect it on the new one. */
-		const char *prev = companion_mesh.prefs.tracking_group_name;
+		const char *prev = g->name;
 		const char *cur = name;
 
 		if (*prev == '#') {
@@ -938,49 +978,77 @@ static bool companion_tracking_group_bind(const char *name,
 			cur++;
 		}
 		if (strcmp(prev, cur) != 0) {
-			companion_mesh.prefs.tracking_group_key_hex[0] = '\0';
+			g->key_hex[0] = '\0';
 		}
 	}
-	strncpy(companion_mesh.prefs.tracking_group_name, name,
-		sizeof(companion_mesh.prefs.tracking_group_name) - 1);
-	companion_mesh.prefs.tracking_group_name[
-		sizeof(companion_mesh.prefs.tracking_group_name) - 1] = '\0';
-	companion_mesh.prefs.tracking_private = is_private ? 1 : 0;
+	strncpy(g->name, name, GROUP_NAME_SIZE - 1);
+	g->name[GROUP_NAME_SIZE - 1] = '\0';
+	*g->priv = is_private ? 1 : 0;
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+	if (g == &grp_tracking) {
+		ui_pages_set_tracking_group(g->name, is_private);
+	}
+#endif
 	if (is_private) {
 		/* Keep the key in prefs too: a lost channel is rebuilt from it
-		 * on the next send, with the family none the wiser. */
-		tracking_key_hex(companion_mesh.prefs.tracking_group_key_hex,
-				 secret16);
+		 * on the next send, with the members none the wiser. */
+		tracking_key_hex(g->key_hex, secret16);
 	}
 	k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
 	return true;
 }
 
-/* The tracking group channel. A "#name" group derives its key from the name
+/* The channel of group `g`. A "#name" group derives its key from the name
  * and is created on demand; a private group carries a custom key — its
  * channel is rebuilt from the stored key when lost, and never replaced by a
  * derived one. */
-static bool companion_get_tracking_channel(ChannelDetails &group_channel)
+static bool companion_group_channel(struct companion_group *g, ChannelDetails &group_channel)
 {
-	const char *group_name = companion_mesh.prefs.tracking_group_name;
-
-	if (companion_find_channel(group_name, group_channel) >= 0) {
+	if (companion_find_channel(g->name, group_channel) >= 0) {
 		return true;
 	}
-	if (companion_mesh.prefs.tracking_private) {
+	if (*g->priv) {
 		uint8_t key[16];
 
-		if (tracking_key_parse(companion_mesh.prefs.tracking_group_key_hex,
-				       key) &&
-		    companion_tracking_group_bind(group_name, key, true)) {
-			LOG_INF("tracking: rebuilt private group %s", group_name);
-			return companion_find_channel(group_name,
-						      group_channel) >= 0;
+		if (tracking_key_parse(g->key_hex, key) &&
+		    companion_group_bind(g, g->name, key, true)) {
+			LOG_INF("%s: rebuilt private group %s", g->cmd, g->name);
+			return companion_find_channel(g->name, group_channel) >= 0;
 		}
-		LOG_WRN("tracking: private group %s missing", group_name);
+		LOG_WRN("%s: private group %s missing", g->cmd, g->name);
 		return false;
 	}
-	return companion_get_public_channel(group_name, group_channel);
+	return companion_get_public_channel(g->name, group_channel);
+}
+
+static bool companion_get_tracking_channel(ChannelDetails &group_channel)
+{
+	return companion_group_channel(&grp_tracking, group_channel);
+}
+
+/* The join slip of group `g` (`<cmd> join ZJ1…`) into `out`: the current
+ * key, never a new one. False when the group's key is gone. */
+static bool companion_group_slip(struct companion_group *g, char *out, size_t cap,
+				 const uint8_t **key_out)
+{
+	ChannelDetails channel;
+	char token[96];
+	const uint8_t *keyp = nullptr;
+
+	if (!companion_group_channel(g, channel)) {
+		return false;
+	}
+	if (tracking_group_has_custom_key(channel)) {
+		keyp = channel.channel.secret;
+	}
+	if (join_token_encode(channel.name, keyp, token, sizeof(token)) <= 0) {
+		return false;
+	}
+	snprintf(out, cap, "%s join %s", g->cmd, token);
+	if (key_out != nullptr) {
+		*key_out = keyp;
+	}
+	return true;
 }
 
 static void format_uptime(uint64_t uptime_ms, char *out, size_t out_len)
@@ -1077,7 +1145,7 @@ static void companion_format_shutdown_notice(char *text, uint16_t battery_mv,
 	}
 }
 
-/* Queue the low-battery notice in the #zephcore group. This is
+/* Queue the low-battery notice in the alerts group (default #zephcore). This is
  * deliberately called only by companion_shutdown_hook(), which is invoked by
  * ui_auto_shutdown_check() after its low-voltage confirmation — never by a
  * manual shutdown action. */
@@ -1085,7 +1153,7 @@ static bool companion_send_auto_shutdown_emergency(uint16_t battery_mv,
 								uint32_t uptime_ms)
 {
 	ChannelDetails emergency_channel;
-	if (!companion_get_emergency_channel(emergency_channel)) {
+	if (!companion_group_channel(&grp_alerts, emergency_channel)) {
 		return false;
 	}
 	char text[160];
@@ -1095,11 +1163,11 @@ static bool companion_send_auto_shutdown_emergency(uint16_t battery_mv,
 							  emergency_channel.channel,
 							  companion_mesh_ptr->prefs.node_name,
 							  text, (int)strlen(text))) {
-		LOG_WRN("auto-shutdown: unable to queue #zephcore emergency message");
+		LOG_WRN("auto-shutdown: unable to queue %s message", grp_alerts.name);
 		return false;
 	}
 
-	LOG_INF("auto-shutdown: queued #zephcore emergency message: %s", text);
+	LOG_INF("auto-shutdown: queued %s message: %s", grp_alerts.name, text);
 	return true;
 }
 
@@ -1223,6 +1291,133 @@ static bool companion_send_visible_group_message(ChannelDetails &channel,
 	return true;
 }
 
+#if UI_STEP_COUNTER
+/* The day's steps once the local day ends: to the v-contact at once, and to
+ * the tracking group at a random point within STEPS_REPORT_SPREAD_MS after
+ * midnight (as a repeater's bat.stats), so watches with synchronised clocks
+ * do not transmit together. */
+#define STEPS_REPORT_SPREAD_MS 300000U
+#define STEPS_REPORT_RETRY_MS  10000
+static char steps_report[48];
+static int64_t steps_report_at = -1;	/* uptime ms; -1: nothing to send */
+
+static void companion_steps_process(void)
+{
+	int16_t tz = tz_offset_minutes(companion_mesh.prefs.tz_offset);
+	uint32_t steps, day;
+
+	if (steps_tick(rtc_clock.getCurrentTime(), tz, &steps, &day)) {
+		char date[11];
+
+		/* Noon of that day, local, as UTC: its date. */
+		ui_format_local_date((uint32_t)((int64_t)day * 86400 + 43200 - tz * 60),
+				     companion_mesh.prefs.date_iso != 0, date, sizeof(date));
+		snprintf(steps_report, sizeof(steps_report), "👣 Шаги за %s: %u", date,
+			 (unsigned)steps);
+		companion_mesh.vcontactNotify(steps_report);
+		steps_report_at = k_uptime_get() + zephyr_rng.nextInt(0, STEPS_REPORT_SPREAD_MS);
+	}
+	if (steps_report_at < 0 || k_uptime_get() < steps_report_at) {
+		return;
+	}
+
+	ChannelDetails ch;
+
+	if (!companion_get_tracking_channel(ch)) {
+		steps_report_at = -1;
+		return;
+	}
+	if (!companion_send_visible_group_message(ch, steps_report)) {
+		LOG_WRN("steps: unable to queue %s report", companion_mesh.prefs.tracking_group_name);
+		steps_report_at = k_uptime_get() + STEPS_REPORT_RETRY_MS;
+		return;
+	}
+	steps_report_at = -1;
+	LOG_INF("steps: queued %s report: %s", companion_mesh.prefs.tracking_group_name, steps_report);
+}
+#endif
+
+/* Sunrise and sunset to the v-contact ("sunset", on by default), at the node's
+ * position, once the clock is set. */
+static struct sun_notice sun_notice_state;
+
+static bool companion_sun_position(void)
+{
+	return companion_mesh.prefs.node_lat != 0.0 || companion_mesh.prefs.node_lon != 0.0;
+}
+
+static void companion_sun_process(void)
+{
+	const NodePrefs &p = companion_mesh.prefs;
+	uint32_t utc = rtc_clock.getCurrentTime();
+
+	if (!p.sun_notice || utc < FIRMWARE_BUILD_EPOCH || !companion_sun_position()) {
+		sun_notice_state.prev = 0;
+		return;
+	}
+
+	int16_t tz = tz_offset_minutes(p.tz_offset);
+	uint16_t rise, set;
+	enum sun_event e = sun_notice_tick(&sun_notice_state, utc + tz * 60, tz, p.node_lat,
+					   p.node_lon, &rise, &set);
+	char text[64];
+
+	if (e == SUN_EVENT_RISE) {
+		snprintf(text, sizeof(text), "🌅 Рассвет %02u:%02u, закат в %02u:%02u",
+			 rise / 60U, rise % 60U, set / 60U, set % 60U);
+	} else if (e == SUN_EVENT_SET) {
+		snprintf(text, sizeof(text), "🌇 Закат %02u:%02u", set / 60U, set % 60U);
+	} else {
+		return;
+	}
+	companion_mesh.vcontactNotify(text);
+}
+
+/* "sunset [on|off]": the sunrise and sunset notices. */
+static bool handle_sun_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "sunset") == 0) {
+		const NodePrefs &p = companion_mesh.prefs;
+		uint32_t utc = rtc_clock.getCurrentTime();
+		const char *state = p.sun_notice ? "on" : "off";
+
+		if (!companion_sun_position()) {
+			snprintf(reply, CLI_REPLY_SIZE, "> %s, no position", state);
+			return true;
+		}
+		if (utc < FIRMWARE_BUILD_EPOCH) {
+			snprintf(reply, CLI_REPLY_SIZE, "> %s, clock not set", state);
+			return true;
+		}
+
+		int16_t tz = tz_offset_minutes(p.tz_offset);
+		uint16_t rise, set;
+
+		switch (sun_times(utc + tz * 60, tz, p.node_lat, p.node_lon, &rise, &set)) {
+		case SUN_POLAR_DAY:
+			snprintf(reply, CLI_REPLY_SIZE, "> %s, polar day", state);
+			break;
+		case SUN_POLAR_NIGHT:
+			snprintf(reply, CLI_REPLY_SIZE, "> %s, polar night", state);
+			break;
+		default:
+			snprintf(reply, CLI_REPLY_SIZE, "> %s, rise %02u:%02u, set %02u:%02u", state,
+				 rise / 60U, rise % 60U, set / 60U, set % 60U);
+			break;
+		}
+		return true;
+	}
+	if (strcmp(line, "sunset on") == 0 || strcmp(line, "sunset off") == 0) {
+		companion_mesh.prefs.sun_notice = strcmp(line, "sunset on") == 0 ? 1 : 0;
+		k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+		ui_request_render();
+		snprintf(reply, CLI_REPLY_SIZE, "OK - sunset %s",
+			 companion_mesh.prefs.sun_notice ? "on" : "off");
+		return true;
+	}
+	return false;
+}
+
 #if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
 /* Power on/off notices to the tracking group (M3-MAMA's family channel). */
 static bool companion_power_announce(bool on)
@@ -1272,6 +1467,7 @@ static bool companion_power_announce_off_stats(uint16_t battery_mv,
 }
 #endif
 
+#if ZEPHCORE_HAS_GPS
 /* Geofence alerts (ADR 0011): out over LoRa only, never queued into the
  * local group feed. */
 static bool companion_send_hidden_group_message(ChannelDetails &channel,
@@ -1281,6 +1477,7 @@ static bool companion_send_hidden_group_message(ChannelDetails &channel,
 	return companion_mesh_ptr->sendGroupMessage(timestamp, channel.channel,
 			companion_mesh_ptr->prefs.node_name, text, (int)strlen(text));
 }
+#endif
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 /* Quick replies trust nothing: a direct message is delivered only on its
@@ -1529,21 +1726,21 @@ static void companion_send_fall_canceled_message(void)
 	ChannelDetails sos_channel;
 	static const char text[] = "❌ Падение отменено";
 
-	if (!companion_get_public_channel("#sos", sos_channel)) {
+	if (!companion_group_channel(&grp_sos, sos_channel)) {
 		return;
 	}
 	if (!companion_send_visible_group_message(sos_channel, text)) {
 		LOG_WRN("fall: unable to queue cancel message");
 		return;
 	}
-	LOG_INF("fall: queued #sos cancel message");
+	LOG_INF("fall: queued %s cancel message", grp_sos.name);
 }
 
 static void companion_send_sos_canceled_message(void)
 {
 	ChannelDetails sos_channel;
 
-	if (!companion_get_public_channel("#sos", sos_channel)) {
+	if (!companion_group_channel(&grp_sos, sos_channel)) {
 		return;
 	}
 	if (!companion_send_visible_group_message(sos_channel,
@@ -1551,7 +1748,7 @@ static void companion_send_sos_canceled_message(void)
 		LOG_WRN("SOS: unable to queue cancel message");
 		return;
 	}
-	LOG_INF("SOS: queued #sos cancel message");
+	LOG_INF("SOS: queued %s cancel message", grp_sos.name);
 }
 
 extern "C" bool companion_sos_cancel_available(void)
@@ -1623,7 +1820,7 @@ static bool companion_send_sos_waiting_message(void)
 	const char *text = companion_sos.type == COMPANION_EMERGENCY_FALL ?
 		"🆘 Падение!\nОжидание GPS-фикса..." : "🆘 SOS!\nОжидание GPS-фикса...";
 
-	if (!companion_get_public_channel("#sos", sos_channel)) {
+	if (!companion_group_channel(&grp_sos, sos_channel)) {
 		return false;
 	}
 
@@ -1632,14 +1829,14 @@ static bool companion_send_sos_waiting_message(void)
 		return false;
 	}
 
-	LOG_INF("emergency: queued #sos waiting message");
+	LOG_INF("emergency: queued %s waiting message", grp_sos.name);
 	return true;
 }
 
 static bool companion_send_sos_message(bool allow_coordinates)
 {
 	ChannelDetails sos_channel;
-	if (!companion_get_public_channel("#sos", sos_channel)) {
+	if (!companion_group_channel(&grp_sos, sos_channel)) {
 		return false;
 	}
 
@@ -1721,11 +1918,11 @@ static bool companion_send_sos_message(bool allow_coordinates)
 	uint32_t packets_before = lora_radio.getPacketsSent();
 	bool tx_was_active = lora_radio.isTxActive();
 	if (!companion_send_visible_group_message(sos_channel, text)) {
-		LOG_WRN("SOS: unable to queue #sos message");
+		LOG_WRN("SOS: unable to queue %s message", grp_sos.name);
 		return false;
 	}
 
-	LOG_INF("SOS: queued #sos message: %s", text);
+	LOG_INF("SOS: queued %s message: %s", grp_sos.name, text);
 	/* Waiting messages are silent. This marker is set only for the final SOS,
 	 * so its alarm plays once after that packet has actually left the radio. */
 	companion_sos_tone.after_packets_sent = packets_before +
@@ -2513,7 +2710,45 @@ static bool companion_tracking_set_enabled(bool enabled, char *reply, bool silen
 /* Geofence toggle (ADR 0011). Tracking, nav and sos outrank geo: while one
  * of them runs, geo leaves the GPS alone. Duty memory is prefs.gps_interval
  * and the last GPS user out powers the GPS down. */
-static bool companion_geo_set_enabled(bool enabled, char *reply)
+static bool companion_geo_set_enabled(bool enabled, char *reply, bool silent);
+
+/* The geofence for the GEO screen: the toggle, the zone, and where a fresh
+ * fix puts the node in it (as `geo` reports it). Pushed on every change and
+ * fix; nothing without a display. */
+static void companion_geo_ui_update(void)
+{
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+	int8_t zone = UI_GEO_ZONE_NOFIX;
+	int32_t dist = 0;
+	struct gps_position pos = {};
+
+	if (gps_is_enabled() && gps_get_last_known_position(&pos) && pos.valid &&
+	    (k_uptime_get() - pos.timestamp_ms) <= GEO_FIX_MAX_AGE_MS) {
+		double d = tracking_distance_m(pos.latitude_ndeg, pos.longitude_ndeg,
+			(int64_t)companion_mesh.prefs.geo_lat_e7 * 100,
+			(int64_t)companion_mesh.prefs.geo_lon_e7 * 100);
+
+		zone = d > (double)companion_mesh.prefs.geo_radius_m ?
+			       UI_GEO_ZONE_OUTSIDE : UI_GEO_ZONE_INSIDE;
+		dist = d > 2e9 ? INT32_MAX : (int32_t)d;
+	}
+	ui_set_geofence((companion_geo.flags & GEO_FLAG_ENABLED) != 0,
+			companion_mesh.prefs.geo_radius_m, companion_mesh.prefs.geo_lat_e7,
+			companion_mesh.prefs.geo_lon_e7, zone, dist);
+#endif
+}
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+extern "C" void companion_geo_toggle_from_ui(void)
+{
+	char reply[CLI_REPLY_SIZE];
+
+	companion_geo_set_enabled((companion_geo.flags & GEO_FLAG_ENABLED) == 0, reply, false);
+	LOG_INF("%s (button)", reply);
+}
+#endif
+
+static bool companion_geo_set_enabled(bool enabled, char *reply, bool silent)
 {
 	if (companion_home.save_active) {
 		strcpy(reply, "ERROR: saving point");
@@ -2546,6 +2781,12 @@ static bool companion_geo_set_enabled(bool enabled, char *reply)
 		}
 		companion_mesh.prefs.geo_on = 1;
 		save_prefs_to_flash();
+		companion_geo_ui_update();
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		if (!silent) {
+			buzzer_play(MELODY_GEO_ON);
+		}
+#endif
 		snprintf(reply, CLI_REPLY_SIZE, "OK - geo on (radius %u m)",
 			 companion_mesh.prefs.geo_radius_m);
 		return true;
@@ -2554,10 +2795,18 @@ static bool companion_geo_set_enabled(bool enabled, char *reply)
 	companion_mesh.prefs.geo_on = 0;
 	save_prefs_to_flash();
 	companion_gps_user_left();
+	companion_geo_ui_update();
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+	if (!silent) {
+		buzzer_play(MELODY_GEO_OFF);
+	}
+#endif
 	strcpy(reply, "OK - geo off");
 	return true;
 }
 
+#elif IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+extern "C" void companion_geo_toggle_from_ui(void) {}
 #endif
 
 extern "C" void companion_tracking_toggle_from_ui(void)
@@ -2618,6 +2867,11 @@ static void companion_home_start_save(bool geo_point)
 	}
 	gps_set_poll_interval_sec(0);
 	gps_enable(true);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+	if (geo_point) {
+		ui_set_geo_save(UI_GEO_SAVE_WAITING);
+	}
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
 	if (!geo_point) {
 		ui_pages_set_home_status(HOME_STATUS_WAITING);
@@ -2647,6 +2901,7 @@ static void companion_home_save_process(void)
 			companion_mesh.prefs.geo_lat_e7 = (int32_t)(pos.latitude_ndeg / 100);
 			companion_mesh.prefs.geo_lon_e7 = (int32_t)(pos.longitude_ndeg / 100);
 			companion_mesh.prefs.geo_saved = 1;
+			companion_geo_ui_update();
 			tracking_maps_url(url, sizeof(url),
 					  companion_mesh.prefs.geo_lat_e7 / 1e7,
 					  companion_mesh.prefs.geo_lon_e7 / 1e7);
@@ -2672,6 +2927,11 @@ static void companion_home_save_process(void)
 		companion_home.save_active = false;
 		companion_geo.flags &= (uint8_t)~GEO_FLAG_SAVE_IS_GEO;
 		companion_home_restore_gps();
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+		if (geo_point) {
+			ui_set_geo_save(UI_GEO_SAVE_SAVED);
+		}
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
 		if (!geo_point) {
 			ui_pages_set_home_status(HOME_STATUS_SAVED);
@@ -2691,6 +2951,11 @@ static void companion_home_save_process(void)
 		companion_home.save_active = false;
 		companion_geo.flags &= (uint8_t)~GEO_FLAG_SAVE_IS_GEO;
 		companion_home_restore_gps();
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+		if (geo_point) {
+			ui_set_geo_save(UI_GEO_SAVE_NOFIX);
+		}
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
 		if (!geo_point) {
 			ui_pages_set_home_status(HOME_STATUS_NOFIX);
@@ -2960,6 +3225,8 @@ static void companion_ota_unpark(void)
 }
 #endif /* CONFIG_ZEPHCORE_BLE_OTA */
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+/* The NAV page's save and GO!. */
 extern "C" void companion_home_save_from_ui(void)
 {
 #if ZEPHCORE_HAS_GPS
@@ -2976,17 +3243,35 @@ extern "C" void companion_nav_toggle_from_ui(void)
 {
 #if ZEPHCORE_HAS_GPS
 	char reply[CLI_REPLY_SIZE];
-	companion_nav_set_enabled(!companion_home.nav_active, reply);
+	bool start = !companion_home.nav_active;
+
+	reply[0] = '\0';
+	companion_nav_set_enabled(start, reply);
+	LOG_INF("%s (button)", reply);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
+	/* A refused GO! says why on the page instead of doing nothing. */
+	if (strncmp(reply, "ERROR", 5) == 0) {
+		ui_pages_set_home_status(strstr(reply, "not saved") ? HOME_STATUS_NOT_SAVED :
+					 strstr(reply, "GPS") ? HOME_STATUS_NO_GPS :
+					 HOME_STATUS_BUSY);
+	}
+#endif
 #endif
 }
+#endif
 
-extern "C" void companion_wp_cycle_from_ui(void)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+/* Walk the ten waypoints by steps (negative: back), round and round. */
+extern "C" void companion_wp_cycle_from_ui(int steps)
 {
 #if ZEPHCORE_HAS_GPS
-	companion_home.selected = (companion_home.selected + 1) % 10;
+	companion_home.selected = (uint8_t)(((companion_home.selected + steps) % 10 + 10) % 10);
 	ui_request_render();
+#else
+	ARG_UNUSED(steps);
 #endif
 }
+#endif
 
 extern "C" bool companion_home_get_point(double *lat, double *lon, bool *saved,
 					const char **name, int *index)
@@ -3222,6 +3507,7 @@ static void companion_geo_stat_rollover(uint32_t now)
  * thread, event-driven like the nav feedback. */
 static void companion_geo_fix_process(void)
 {
+	companion_geo_ui_update();
 	if (!(companion_geo.flags & GEO_FLAG_ENABLED) || companion_home.save_active) {
 		return;
 	}
@@ -3678,26 +3964,29 @@ static bool handle_vcontact_settings_cli(const char *line, char *reply)
 	return false;
 }
 
-static bool handle_autoshutdown_emergency_cli(const char *line, char *reply)
+/* `autoshutdown.alert [on|off]`: the alerts-group message before a
+ * low-battery power-off. Bare shows it and the group. */
+static bool handle_autoshutdown_alert_cli(const char *line, char *reply)
 {
-	if (strcmp(line, "get autoshutdown.emergency") == 0) {
-		snprintf(reply, CLI_REPLY_SIZE, "autoshutdown.emergency: %s",
-			 companion_mesh.prefs.auto_shutdown_emergency ? "on" : "off");
+	if (strcmp(line, "autoshutdown.alert") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "autoshutdown.alert: %s, group %s (%s)",
+			 companion_mesh.prefs.auto_shutdown_emergency ? "on" : "off",
+			 grp_alerts.name, *grp_alerts.priv ? "private" : "public");
 		return true;
 	}
-	if (strncmp(line, "set autoshutdown.emergency ", 27) != 0) return false;
-	const char *arg = line + 27;
+	if (strncmp(line, "autoshutdown.alert ", 19) != 0) return false;
+	const char *arg = line + 19;
 	while (*arg == ' ' || *arg == '\t') arg++;
-	if (strcmp(arg, "on") == 0 || strcmp(arg, "1") == 0) {
+	if (strcmp(arg, "on") == 0) {
 		companion_mesh.prefs.auto_shutdown_emergency = 1;
-	} else if (strcmp(arg, "off") == 0 || strcmp(arg, "0") == 0) {
+	} else if (strcmp(arg, "off") == 0) {
 		companion_mesh.prefs.auto_shutdown_emergency = 0;
 	} else {
-		strcpy(reply, "ERROR: use on|off|1|0");
+		strcpy(reply, "ERROR: use on|off");
 		return true;
 	}
 	k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
-	snprintf(reply, CLI_REPLY_SIZE, "OK - autoshutdown.emergency %s",
+	snprintf(reply, CLI_REPLY_SIZE, "OK - autoshutdown.alert %s",
 		 companion_mesh.prefs.auto_shutdown_emergency ? "on" : "off");
 	return true;
 }
@@ -3766,7 +4055,13 @@ static bool handle_sos_cli(const char *line, char *reply, bool silent)
 	if (strcmp(line, "sos") != 0) {
 		return false;
 	}
-	return companion_sos_request(reply, silent);
+	bool handled = companion_sos_request(reply, silent);
+	size_t n = strlen(reply);
+
+	/* Where it goes: `sos.group`. */
+	snprintf(reply + n, CLI_REPLY_SIZE - n, ", group %s (%s)", grp_sos.name,
+		 *grp_sos.priv ? "private" : "public");
+	return handled;
 }
 
 #if defined(ZEPHCORE_FALL_DETECTOR)
@@ -3891,6 +4186,353 @@ static bool handle_reply_cli(const char *line, char *reply)
 	return true;
 }
 #endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
+
+/* `line` minus "<cmd><suffix>": the rest (possibly ""), or NULL when it is
+ * not that command. A suffix ending in ' ' needs an argument after it. */
+static const char *group_cmd_arg(const char *line, const char *cmd, const char *suffix)
+{
+	size_t n = strlen(cmd), m = strlen(suffix);
+
+	if (strncmp(line, cmd, n) != 0 || strncmp(line + n, suffix, m) != 0) {
+		return nullptr;
+	}
+	line += n + m;
+	if (m > 0 && suffix[m - 1] == ' ') {
+		while (*line == ' ' || *line == '\t') {
+			line++;
+		}
+		return line;
+	}
+	return *line == '\0' ? line : nullptr;
+}
+
+/* `line` is exactly "get <cmd><what>". */
+static bool group_get_is(const char *line, const char *cmd, const char *what)
+{
+	size_t n = strlen(cmd);
+
+	return strncmp(line, "get ", 4) == 0 && strncmp(line + 4, cmd, n) == 0 &&
+	       strcmp(line + 4 + n, what) == 0;
+}
+
+/* `<cmd> join [<slip>|y]`, `get/set <cmd>.group`, `get/set <cmd>.group.key`,
+ * `get/set <cmd>.private` for group `g`. */
+static bool companion_group_cli(struct companion_group *g, const char *line, char *reply)
+{
+	const char *arg;
+	char group_name[GROUP_NAME_SIZE + 1] = {};
+
+	arg = group_cmd_arg(line, g->cmd, " join ");
+	if (arg == nullptr) {
+		arg = group_cmd_arg(line, g->cmd, " join");
+	}
+	if (arg != nullptr) {
+		char name[GROUP_NAME_SIZE];
+		uint8_t key[16];
+
+		if (strcmp(arg, "y") == 0) {
+			if (companion_join.group != g) {
+				strcpy(reply, "ERROR: no join pending");
+				return true;
+			}
+			if (!companion_group_bind(g, companion_join.name,
+						  companion_join.is_private
+							  ? companion_join.key : nullptr,
+						  companion_join.is_private)) {
+				snprintf(reply, CLI_REPLY_SIZE, "ERROR: unable to join %s group",
+					 g->cmd);
+				return true;
+			}
+			/* The slip goes to vContact after the restart: a notice
+			 * queued now could miss the reboot. */
+			companion_mesh.prefs.group_announce |= g->announce_bit;
+			save_prefs_to_flash();
+			snprintf(reply, CLI_REPLY_SIZE, "OK - %s joined %s, rebooting",
+				 g->cmd, companion_join.name);
+			companion_join.group = nullptr;
+			companion_cli.scheduleReboot(REBOOT_NORMAL);
+			return true;
+		}
+		if (arg[0] == '\0') {
+			/* No arguments: re-emit the invite for the group we
+			 * already have — same key, no rotation. */
+			const uint8_t *keyp = nullptr;
+			ChannelDetails channel;
+
+			if (!companion_group_slip(g, reply, CLI_REPLY_SIZE, &keyp) ||
+			    !companion_group_channel(g, channel)) {
+				snprintf(reply, CLI_REPLY_SIZE, "ERROR: %s group key is gone",
+					 g->cmd);
+				return true;
+			}
+			group_key_vcontact(g, channel.name, keyp);
+			return true;
+		}
+		int kind = join_token_decode(arg, name, sizeof(name), key);
+
+		if (kind == 0) {
+			if (companion_join.group == g) {
+				snprintf(reply, CLI_REPLY_SIZE, "To confirm use %s join y", g->cmd);
+			} else {
+				strcpy(reply, "ERROR: bad join token");
+			}
+			return true;
+		}
+		if (kind == 1) {
+			/* A private group keeps the bare name; a crafted "#name"
+			 * slip must not leave the "#" in. */
+			if (name[0] == '#') {
+				memmove(name, name + 1, strlen(name + 1) + 1);
+			}
+		} else if (name[0] != '#') {
+			/* A public group is its "#name" form — its key derives
+			 * from the name and carries no secret. */
+			size_t nl = strlen(name);
+
+			if (nl + 1 >= sizeof(name)) {
+				strcpy(reply, "ERROR: bad join token");
+				return true;
+			}
+			memmove(name + 1, name, nl + 1);
+			name[0] = '#';
+		}
+		if (name[0] == '\0' || (name[0] == '#' && name[1] == '\0')) {
+			strcpy(reply, "ERROR: bad join token");
+			return true;
+		}
+		companion_join.group = g;
+		companion_join.is_private = (kind == 1);
+		strncpy(companion_join.name, name, sizeof(companion_join.name) - 1);
+		companion_join.name[sizeof(companion_join.name) - 1] = '\0';
+		memcpy(companion_join.key, key, sizeof(companion_join.key));
+		if (kind == 1) {
+			char mask[16];
+
+			tracking_key_mask(mask, key);
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "Join \"%s\" (key %s)? To confirm use %s join y", name, mask,
+				 g->cmd);
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE,
+				 "Join \"%s\" (public)? To confirm use %s join y", name, g->cmd);
+		}
+		return true;
+	}
+	if (group_get_is(line, g->cmd, ".group")) {
+		snprintf(reply, CLI_REPLY_SIZE, "%s.group: %s (%s)", g->cmd, g->name,
+			 *g->priv ? "private" : "public");
+		return true;
+	}
+	if (strncmp(line, "set ", 4) == 0 &&
+	    (arg = group_cmd_arg(line + 4, g->cmd, ".group ")) != nullptr) {
+		size_t len = strlen(arg);
+
+		while (len > 0 && (arg[len - 1] == ' ' || arg[len - 1] == '\t')) {
+			len--;
+		}
+		if (len == 0 || len >= GROUP_NAME_SIZE) {
+			strcpy(reply, "ERROR: group name must be 1-31 bytes");
+			return true;
+		}
+		for (size_t i = 0; i < len; i++) {
+			if (arg[i] == '\r' || arg[i] == '\n') {
+				strcpy(reply, "ERROR: invalid group name");
+				return true;
+			}
+		}
+		/* Public form is "#name"; a private group keeps the bare name
+		 * and carries its own key. */
+		bool priv = *g->priv != 0;
+		size_t group_len = 0;
+
+		if (!priv && arg[0] != '#') {
+			group_name[group_len++] = '#';
+		}
+		if (priv && arg[0] == '#') {
+			arg++;
+			len--;
+		}
+		if (len == 0 || group_len + len >= GROUP_NAME_SIZE) {
+			strcpy(reply, "ERROR: group name must be 1-31 bytes");
+			return true;
+		}
+		memcpy(&group_name[group_len], arg, len);
+		group_name[group_len + len] = '\0';
+		uint8_t key[16];
+		ChannelDetails existing;
+		bool have_key = false;
+
+		if (priv) {
+			/* A group that already carries a custom key (one the app
+			 * made, say) keeps it — re-pointing must not rotate it. */
+			if (companion_find_channel(group_name, existing) >= 0) {
+				have_key = tracking_group_has_custom_key(existing);
+			}
+			if (have_key) {
+				memcpy(key, existing.channel.secret, sizeof(key));
+			} else if (strcmp(group_name, g->name) == 0 &&
+				   tracking_key_parse(g->key_hex, key)) {
+				have_key = true;
+			} else {
+				zephyr_rng.random(key, sizeof(key));
+			}
+		}
+		if (!companion_group_bind(g, group_name, priv ? key : nullptr, priv)) {
+			snprintf(reply, CLI_REPLY_SIZE, "ERROR: unable to create %s group", g->cmd);
+			return true;
+		}
+		if (priv) {
+			char hex[33];
+
+			tracking_key_hex(hex, key);
+			if (!have_key) {
+				group_key_vcontact(g, group_name, key);
+			}
+			snprintf(reply, CLI_REPLY_SIZE, "OK - %s.group %s (key %s)", g->cmd,
+				 group_name, hex);
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE, "OK - %s.group %s", g->cmd, group_name);
+		}
+		return true;
+	}
+	if (group_get_is(line, g->cmd, ".group.key")) {
+		ChannelDetails channel;
+		char hex[33];
+
+		if (!companion_group_channel(g, channel) ||
+		    !tracking_group_has_custom_key(channel)) {
+			snprintf(reply, CLI_REPLY_SIZE, "%s.group.key: group is public", g->cmd);
+			return true;
+		}
+		tracking_key_hex(hex, channel.channel.secret);
+		snprintf(reply, CLI_REPLY_SIZE, "%s.group.key: %s", g->cmd, hex);
+		return true;
+	}
+	if (strncmp(line, "set ", 4) == 0 &&
+	    (arg = group_cmd_arg(line + 4, g->cmd, ".group.key ")) != nullptr) {
+		char hex[64];
+		size_t len = strlen(arg);
+		uint8_t key[16];
+		const char *base = g->name;
+
+		while (len > 0 && (arg[len - 1] == ' ' || arg[len - 1] == '\r' ||
+				   arg[len - 1] == '\n' || arg[len - 1] == '\t')) {
+			len--;
+		}
+		if (len >= sizeof(hex)) {
+			len = sizeof(hex) - 1;
+		}
+		memcpy(hex, arg, len);
+		hex[len] = '\0';
+		if (!tracking_key_parse(hex, key)) {
+			strcpy(reply, "ERROR: key must be 32 hex chars");
+			return true;
+		}
+		if (base[0] == '#') {
+			base++;
+		}
+		strncpy(group_name, base, GROUP_NAME_SIZE - 1);
+		if (!companion_group_bind(g, group_name, key, true)) {
+			snprintf(reply, CLI_REPLY_SIZE, "ERROR: unable to set %s group key", g->cmd);
+			return true;
+		}
+		snprintf(reply, CLI_REPLY_SIZE, "OK - %s.group.key set (group %s)", g->cmd,
+			 group_name);
+		return true;
+	}
+	if (group_get_is(line, g->cmd, ".private")) {
+		snprintf(reply, CLI_REPLY_SIZE, "%s.private: %u", g->cmd, *g->priv);
+		return true;
+	}
+	if (strncmp(line, "set ", 4) == 0 &&
+	    (arg = group_cmd_arg(line + 4, g->cmd, ".private ")) != nullptr) {
+		const char *base = g->name;
+		bool on;
+
+		if (strcmp(arg, "1") == 0 || strcmp(arg, "on") == 0) {
+			on = true;
+		} else if (strcmp(arg, "0") == 0 || strcmp(arg, "off") == 0) {
+			on = false;
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE, "ERROR: %s.private must be 0 or 1", g->cmd);
+			return true;
+		}
+		if (base[0] == '#') {
+			base++;
+		}
+		strncpy(group_name, base, GROUP_NAME_SIZE - 1);
+		if (!on) {
+			char public_name[GROUP_NAME_SIZE + 1] = {};
+
+			public_name[0] = '#';
+			memcpy(&public_name[1], group_name, strlen(group_name) + 1);
+			if (strlen(public_name) >= GROUP_NAME_SIZE ||
+			    !companion_group_bind(g, public_name, nullptr, false)) {
+				snprintf(reply, CLI_REPLY_SIZE, "ERROR: unable to set %s group",
+					 g->cmd);
+				return true;
+			}
+			snprintf(reply, CLI_REPLY_SIZE, "OK - %s.private off (group %s)", g->cmd,
+				 g->name);
+			return true;
+		}
+		/* Private: keep a custom key the group already carries, mint
+		 * one otherwise — the caller gets it back for the invite. */
+		ChannelDetails channel;
+		uint8_t key[16];
+		bool have_key = companion_group_channel(g, channel) &&
+			tracking_group_has_custom_key(channel);
+		char hex[33];
+
+		if (have_key) {
+			memcpy(key, channel.channel.secret, sizeof(key));
+		} else if (tracking_key_parse(g->key_hex, key)) {
+			have_key = true;
+		} else {
+			zephyr_rng.random(key, sizeof(key));
+		}
+		if (!companion_group_bind(g, group_name, key, true)) {
+			snprintf(reply, CLI_REPLY_SIZE, "ERROR: unable to set %s group", g->cmd);
+			return true;
+		}
+		tracking_key_hex(hex, key);
+		if (!have_key) {
+			group_key_vcontact(g, group_name, key);
+		}
+		snprintf(reply, CLI_REPLY_SIZE, "OK - %s.private on (key %s)", g->cmd, hex);
+		return true;
+	}
+	return false;
+}
+
+/* After a `<cmd> join y` restart: hand each joined group's slip to vContact,
+ * for the user to pass on to the other members. Never to the group itself.
+ * Waits for the next housekeeping tick after the restart. */
+static void companion_group_announce_process(void)
+{
+	static struct companion_group *const groups[] = { &grp_tracking, &grp_sos, &grp_alerts };
+	uint8_t pending = companion_mesh.prefs.group_announce;
+
+	if (pending == 0) {
+		return;
+	}
+	for (struct companion_group *g : groups) {
+		ChannelDetails channel;
+		const uint8_t *keyp = nullptr;
+		char text[MAX_TEXT_LEN + 1];
+
+		if (!(pending & g->announce_bit)) {
+			continue;
+		}
+		if (companion_group_slip(g, text, sizeof(text), &keyp) &&
+		    companion_group_channel(g, channel)) {
+			group_key_vcontact(g, channel.name, keyp);
+			LOG_INF("%s: join slip of %s to vContact", g->cmd, channel.name);
+		}
+		companion_mesh.prefs.group_announce &= (uint8_t)~g->announce_bit;
+	}
+	save_prefs_to_flash();
+}
 
 #if ZEPHCORE_HAS_GPS
 static bool handle_tracking_cli(const char *line, char *reply, bool silent)
@@ -4132,110 +4774,15 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 			 minutes);
 		return true;
 	}
-	if (strncmp(line, "tracking join ", 14) == 0 ||
-	    strcmp(line, "tracking join") == 0) {
-		const char *tok = (strncmp(line, "tracking join ", 14) == 0)
-			? line + 14 : "";
-		char name[sizeof(companion_mesh.prefs.tracking_group_name)];
-		uint8_t key[16];
-
-		if (strcmp(tok, "y") == 0) {
-			if (!companion_join.pending) {
-				strcpy(reply, "ERROR: no join pending");
-				return true;
-			}
-			if (!companion_tracking_group_bind(
-				    companion_join.name,
-				    companion_join.is_private
-					    ? companion_join.key : nullptr,
-				    companion_join.is_private)) {
-				strcpy(reply, "ERROR: unable to join tracking group");
-				return true;
-			}
-			/* The app picks the new group up over BLE after a restart. */
-			snprintf(reply, CLI_REPLY_SIZE,
-				 "OK - tracking joined %s, rebooting",
-				 companion_join.name);
-			companion_join.pending = false;
-			companion_cli.scheduleReboot(REBOOT_NORMAL);
-			return true;
-		}
-		if (tok[0] == '\0') {
-			/* No arguments: re-emit the invite for the group we
-			 * already have — same key, no rotation. */
-			ChannelDetails channel;
-			char token[96];
-			const uint8_t *keyp = nullptr;
-
-			if (!companion_get_tracking_channel(channel)) {
-				strcpy(reply, "ERROR: tracking group key is gone");
-				return true;
-			}
-			if (tracking_group_has_custom_key(channel)) {
-				keyp = channel.channel.secret;
-			}
-			if (join_token_encode(channel.name, keyp,
-					      token, sizeof(token)) <= 0) {
-				strcpy(reply, "ERROR: unable to build join token");
-				return true;
-			}
-			snprintf(reply, CLI_REPLY_SIZE, "tracking join %s", token);
-			tracking_key_vcontact(channel.name, keyp);
-			return true;
-		}
-		int kind = join_token_decode(tok, name, sizeof(name), key);
-
-		if (kind == 0) {
-			strcpy(reply, companion_join.pending
-				? "To confirm use tracking join y"
-				: "ERROR: bad join token");
-			return true;
-		}
-		if (kind == 1) {
-			/* A private group keeps the bare name; a crafted "#name"
-			 * slip must not leave the "#" in. */
-			if (name[0] == '#') {
-				memmove(name, name + 1, strlen(name + 1) + 1);
-			}
-		} else if (name[0] != '#') {
-			/* A public group is its "#name" form — its key derives
-			 * from the name and carries no secret. */
-			size_t nl = strlen(name);
-
-			if (nl + 1 >= sizeof(name)) {
-				strcpy(reply, "ERROR: bad join token");
-				return true;
-			}
-			memmove(name + 1, name, nl + 1);
-			name[0] = '#';
-		}
-		if (name[0] == '\0' ||
-		    (name[0] == '#' && name[1] == '\0')) {
-			strcpy(reply, "ERROR: bad join token");
-			return true;
-		}
-		companion_join.pending = true;
-		companion_join.is_private = (kind == 1);
-		strncpy(companion_join.name, name, sizeof(companion_join.name) - 1);
-		companion_join.name[sizeof(companion_join.name) - 1] = '\0';
-		memcpy(companion_join.key, key, sizeof(companion_join.key));
-		if (kind == 1) {
-			char mask[16];
-			tracking_key_mask(mask, key);
-			snprintf(reply, CLI_REPLY_SIZE,
-				 "Join \"%s\" (key %s)? To confirm use tracking join y",
-				 name, mask);
-		} else {
-			snprintf(reply, CLI_REPLY_SIZE,
-				 "Join \"%s\" (public)? To confirm use tracking join y",
-				 name);
-		}
+	if (companion_group_cli(&grp_tracking, line, reply)) {
 		return true;
 	}
 	if (strcmp(line, "tracking") == 0) {
-		snprintf(reply, CLI_REPLY_SIZE, "tracking: %s (%u min)",
+		snprintf(reply, CLI_REPLY_SIZE, "tracking: %s (%u min), group %s (%s)",
 			 companion_tracking.enabled ? "on" : "off",
-			 companion_mesh.prefs.tracking_interval_minutes);
+			 companion_mesh.prefs.tracking_interval_minutes,
+			 companion_mesh.prefs.tracking_group_name,
+			 companion_mesh.prefs.tracking_private ? "private" : "public");
 		return true;
 	}
 	if (strcmp(line, "tracking on") == 0) {
@@ -4249,213 +4796,6 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 	if (strcmp(line, "get tracking.interval") == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "tracking.interval: %u min",
 			 companion_mesh.prefs.tracking_interval_minutes);
-		return true;
-	}
-	if (strcmp(line, "get tracking.group") == 0) {
-		snprintf(reply, CLI_REPLY_SIZE, "tracking.group: %s (%s)",
-			 companion_mesh.prefs.tracking_group_name,
-			 companion_mesh.prefs.tracking_private ? "private"
-							       : "public");
-		return true;
-	}
-	if (strncmp(line, "set tracking.group ", 19) == 0) {
-		const char *arg = line + 19;
-		while (*arg == ' ' || *arg == '\t') {
-			arg++;
-		}
-		size_t len = strlen(arg);
-		while (len > 0 && (arg[len - 1] == ' ' || arg[len - 1] == '\t')) {
-			len--;
-		}
-		if (len == 0 || len >= sizeof(companion_mesh.prefs.tracking_group_name)) {
-			strcpy(reply, "ERROR: group name must be 1-31 bytes");
-			return true;
-		}
-		for (size_t i = 0; i < len; i++) {
-			if (arg[i] == '\r' || arg[i] == '\n') {
-				strcpy(reply, "ERROR: invalid group name");
-				return true;
-			}
-		}
-		/* Public form is "#name"; a private group keeps the bare name
-		 * and carries its own key. */
-		char group_name[sizeof(companion_mesh.prefs.tracking_group_name)] = {};
-		bool priv = companion_mesh.prefs.tracking_private != 0;
-		size_t group_len = 0;
-
-		if (!priv && arg[0] != '#') {
-			group_name[group_len++] = '#';
-		}
-		if (priv && arg[0] == '#') {
-			arg++;
-			len--;
-		}
-		if (len == 0 || group_len + len >= sizeof(group_name)) {
-			strcpy(reply, "ERROR: group name must be 1-31 bytes");
-			return true;
-		}
-		memcpy(&group_name[group_len], arg, len);
-		group_name[group_len + len] = '\0';
-		uint8_t key[16];
-		ChannelDetails existing;
-		bool have_key = false;
-
-		if (priv) {
-			/* A group that already carries a custom key (one the app
-			 * made, say) keeps it — re-pointing must not rotate it. */
-			if (companion_find_channel(group_name, existing) >= 0) {
-				have_key = tracking_group_has_custom_key(existing);
-			}
-			if (have_key) {
-				memcpy(key, existing.channel.secret, sizeof(key));
-			} else if (strcmp(group_name,
-					  companion_mesh.prefs.tracking_group_name) == 0 &&
-				   tracking_key_parse(
-					   companion_mesh.prefs.tracking_group_key_hex,
-					   key)) {
-				have_key = true;
-			} else {
-				zephyr_rng.random(key, sizeof(key));
-			}
-		}
-		if (!companion_tracking_group_bind(group_name,
-						   priv ? key : nullptr, priv)) {
-			strcpy(reply, "ERROR: unable to create tracking group");
-			return true;
-		}
-		if (priv) {
-			char hex[33];
-			tracking_key_hex(hex, key);
-			if (!have_key) {
-				tracking_key_vcontact(group_name, key);
-			}
-			snprintf(reply, CLI_REPLY_SIZE,
-				 "OK - tracking.group %s (key %s)", group_name, hex);
-		} else {
-			snprintf(reply, CLI_REPLY_SIZE, "OK - tracking.group %s",
-				 group_name);
-		}
-		return true;
-	}
-	if (strcmp(line, "get tracking.group.key") == 0) {
-		ChannelDetails channel;
-
-		if (!companion_get_tracking_channel(channel) ||
-		    !tracking_group_has_custom_key(channel)) {
-			strcpy(reply, "tracking.group.key: group is public");
-			return true;
-		}
-		char hex[33];
-		tracking_key_hex(hex, channel.channel.secret);
-		snprintf(reply, CLI_REPLY_SIZE, "tracking.group.key: %s", hex);
-		return true;
-	}
-	if (strncmp(line, "set tracking.group.key ", 23) == 0) {
-		const char *arg = line + 23;
-		while (*arg == ' ' || *arg == '\t') {
-			arg++;
-		}
-		char hex[64];
-		size_t len = strlen(arg);
-
-		while (len > 0 && (arg[len - 1] == ' ' || arg[len - 1] == '\r' ||
-				   arg[len - 1] == '\n' || arg[len - 1] == '\t')) {
-			len--;
-		}
-		if (len >= sizeof(hex)) {
-			len = sizeof(hex) - 1;
-		}
-		memcpy(hex, arg, len);
-		hex[len] = '\0';
-		uint8_t key[16];
-
-		if (!tracking_key_parse(hex, key)) {
-			strcpy(reply, "ERROR: key must be 32 hex chars");
-			return true;
-		}
-		char group_name[sizeof(companion_mesh.prefs.tracking_group_name)] = {};
-		const char *base = companion_mesh.prefs.tracking_group_name;
-
-		if (base[0] == '#') {
-			base++;
-		}
-		strncpy(group_name, base, sizeof(group_name) - 1);
-		if (!companion_tracking_group_bind(group_name, key, true)) {
-			strcpy(reply, "ERROR: unable to set tracking group key");
-			return true;
-		}
-		snprintf(reply, CLI_REPLY_SIZE,
-			 "OK - tracking.group.key set (group %s)", group_name);
-		return true;
-	}
-	if (strcmp(line, "get tracking.private") == 0) {
-		snprintf(reply, CLI_REPLY_SIZE, "tracking.private: %u",
-			 companion_mesh.prefs.tracking_private);
-		return true;
-	}
-	if (strncmp(line, "set tracking.private ", 21) == 0) {
-		const char *arg = line + 21;
-		while (*arg == ' ' || *arg == '\t') {
-			arg++;
-		}
-		bool on;
-
-		if (strcmp(arg, "1") == 0 || strcmp(arg, "on") == 0) {
-			on = true;
-		} else if (strcmp(arg, "0") == 0 || strcmp(arg, "off") == 0) {
-			on = false;
-		} else {
-			strcpy(reply, "ERROR: tracking.private must be 0 or 1");
-			return true;
-		}
-		char group_name[sizeof(companion_mesh.prefs.tracking_group_name)] = {};
-		const char *base = companion_mesh.prefs.tracking_group_name;
-
-		if (base[0] == '#') {
-			base++;
-		}
-		strncpy(group_name, base, sizeof(group_name) - 1);
-		if (!on) {
-			char public_name[sizeof(group_name) + 1] = {};
-
-			public_name[0] = '#';
-			memcpy(&public_name[1], group_name, strlen(group_name) + 1);
-			if (!companion_tracking_group_bind(public_name, nullptr,
-							   false)) {
-				strcpy(reply, "ERROR: unable to set tracking group");
-				return true;
-			}
-			snprintf(reply, CLI_REPLY_SIZE,
-				 "OK - tracking.private off (group %s)",
-				 companion_mesh.prefs.tracking_group_name);
-			return true;
-		}
-		/* Private: keep a custom key the group already carries, mint
-		 * one otherwise — the caller gets it back for the invite. */
-		ChannelDetails channel;
-		uint8_t key[16];
-		bool have_key = companion_get_tracking_channel(channel) &&
-			tracking_group_has_custom_key(channel);
-
-		if (have_key) {
-			memcpy(key, channel.channel.secret, sizeof(key));
-		} else if (tracking_key_parse(companion_mesh.prefs.tracking_group_key_hex,
-					      key)) {
-			have_key = true;
-		} else {
-			zephyr_rng.random(key, sizeof(key));
-		}
-		if (!companion_tracking_group_bind(group_name, key, true)) {
-			strcpy(reply, "ERROR: unable to set tracking group");
-			return true;
-		}
-		char hex[33];
-		tracking_key_hex(hex, key);
-		if (!have_key) {
-			tracking_key_vcontact(group_name, key);
-		}
-		snprintf(reply, CLI_REPLY_SIZE,
-			 "OK - tracking.private on (key %s)", hex);
 		return true;
 	}
 	if (strncmp(line, "set tracking.interval ", 22) == 0) {
@@ -4547,7 +4887,23 @@ static bool geo_save_cli(char *reply, const char *name)
 	return true;
 }
 
-static bool handle_geo_cli(const char *line, char *reply)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+/* The GEO page's hold: set geo.center from the next fix. */
+extern "C" void companion_geo_save_from_ui(void)
+{
+	char reply[CLI_REPLY_SIZE];
+
+	geo_save_cli(reply, "geo.center");
+	LOG_INF("%s (button)", reply);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+	if (strncmp(reply, "ERROR", 5) == 0) {
+		ui_set_geo_save(UI_GEO_SAVE_BUSY);
+	}
+#endif
+}
+#endif
+
+static bool handle_geo_cli(const char *line, char *reply, bool silent)
 {
 	bool geo_on = (companion_geo.flags & GEO_FLAG_ENABLED) != 0;
 
@@ -4555,7 +4911,7 @@ static bool handle_geo_cli(const char *line, char *reply)
 	    strcmp(line, "geo off") == 0) {
 		if (strcmp(line, "geo") != 0) {
 			return companion_geo_set_enabled(strcmp(line, "geo on") == 0,
-							 reply);
+							 reply, silent);
 		}
 		char r[12];
 		const char *zone = "NOFIX";
@@ -4661,6 +5017,7 @@ static bool handle_geo_cli(const char *line, char *reply)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		buzzer_play(MELODY_HOME_SAVED);
 #endif
+		companion_geo_ui_update();
 		snprintf(reply, CLI_REPLY_SIZE, "OK - geo.center %.5f,%.5f",
 			 companion_mesh.prefs.geo_lat_e7 / 1e7,
 			 companion_mesh.prefs.geo_lon_e7 / 1e7);
@@ -4686,6 +5043,7 @@ static bool handle_geo_cli(const char *line, char *reply)
 		}
 		companion_mesh.prefs.geo_radius_m = (uint16_t)meters;
 		save_prefs_to_flash();
+		companion_geo_ui_update();
 		/* The FSM survives a zone change: the next fix resolves the
 		 * transition honestly instead of a reset swallowing it. */
 		snprintf(reply, CLI_REPLY_SIZE, "OK - geo.radius %u m", (unsigned)meters);
@@ -4694,6 +5052,8 @@ static bool handle_geo_cli(const char *line, char *reply)
 	return false;
 }
 
+#elif IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+extern "C" void companion_geo_save_from_ui(void) {}
 #endif
 
 /* Offgrid is deliberately a runtime switch: a reboot always starts a client
@@ -4868,22 +5228,18 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 	if (
 #if ZEPHCORE_HAS_GPS
 	    strcmp(line, "gps diag") == 0 ||
+	    strncmp(line, "gps diag ", 9) == 0 ||
 	    strcmp(line, "get gps diag") == 0 ||
-	    strcmp(line, "set gps diag") == 0 ||
-	    strncmp(line, "set gps diag ", 13) == 0 ||
 #endif
 	    strcmp(line, "get multi.acks") == 0 ||
 	    strcmp(line, "set multi.acks") == 0 ||
 	    strncmp(line, "set multi.acks ", 15) == 0 ||
-	    strncmp(line, "set leds ", 9) == 0 ||
 	    strncmp(line, "set buzzer ", 11) == 0) return;
 #if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
-	if (strcmp(line, "get display.rotate") == 0 ||
-	    strcmp(line, "set display.rotate") == 0 ||
-	    strncmp(line, "set display.rotate ", 19) == 0 ||
-	    strcmp(line, "get input.rotate") == 0 ||
-	    strcmp(line, "set input.rotate") == 0 ||
-	    strncmp(line, "set input.rotate ", 17) == 0) return;
+	if (strcmp(line, "display.rotate") == 0 ||
+	    strncmp(line, "display.rotate ", 15) == 0 ||
+	    strcmp(line, "input.rotate") == 0 ||
+	    strncmp(line, "input.rotate ", 13) == 0) return;
 #endif
 	const char *aliased = companion_cli_alias_command(line);
 	if (aliased != nullptr) line = aliased;
@@ -4904,6 +5260,10 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 	}
 	if (handle_uptime_cli(line, reply) || handle_tz_cli(line, reply) ||
 	    handle_send_heard_cli(line, reply)) return;
+	if (companion_group_cli(&grp_sos, line, reply) ||
+	    companion_group_cli(&grp_alerts, line, reply)) {
+		return;
+	}
 	if (handle_sos_cli(line, reply, silent_notifications)) {
 		companion_cli_notify(requested_line, reply);
 		return;
@@ -4914,13 +5274,14 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 	if (handle_offgrid_cli(line, reply) ||
 #if ZEPHCORE_HAS_GPS
 	    handle_tracking_cli(line, reply, silent_notifications) ||
-	    handle_geo_cli(line, reply) ||
+	    handle_geo_cli(line, reply, silent_notifications) ||
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	    handle_reply_cli(line, reply) ||
 #endif
 	    handle_findme_cli(line, reply) ||
-	    handle_autoshutdown_emergency_cli(line, reply)) return;
+	    handle_sun_cli(line, reply) ||
+	    handle_autoshutdown_alert_cli(line, reply)) return;
 #if IS_ENABLED(CONFIG_BT)
 	if (handle_pin_cli(line, reply)) return;
 #endif
@@ -4928,6 +5289,15 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 		return;
 	}
 	if (power_policy.handleCommand(line, reply, CLI_REPLY_SIZE)) {
+		/* Bare `autoshutdown` also shows the companion's message and its
+		 * group (`autoshutdown.alert`, `alerts.group`). */
+		if (strcmp(line, "autoshutdown") == 0 && strncmp(reply, "autoshutdown:", 13) == 0) {
+			size_t n = strlen(reply);
+
+			snprintf(reply + n, CLI_REPLY_SIZE - n, ", alert %s, group %s (%s)",
+				 companion_mesh.prefs.auto_shutdown_emergency ? "on" : "off",
+				 grp_alerts.name, *grp_alerts.priv ? "private" : "public");
+		}
 		return;
 	}
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
@@ -4997,6 +5367,11 @@ static void gps_event_callback(void)
 	k_event_post(&mesh_events, MESH_EVENT_GPS_ACTION);
 }
 
+static uint32_t rtc_now(void)
+{
+	return rtc_clock.getCurrentTime();
+}
+
 /* A validated fix (main thread, from gps_process_event()): set the clock and
  * the node position. */
 static void gps_fix_callback(double lat, double lon, int64_t utc_time)
@@ -5036,11 +5411,9 @@ static void gps_fix_callback(double lat, double lon, int64_t utc_time)
 		struct gps_position gpos;
 
 		gps_get_position(&gpos);
-		int32_t lat_mdeg = (int32_t)(lat * 1000.0);
-		int32_t lon_mdeg = (int32_t)(lon * 1000.0);
-
 		ui_set_gps_data(true, (uint8_t)gpos.satellites,
-				lat_mdeg, lon_mdeg, gpos.altitude_mm);
+				(int32_t)llround(lat * 1e7), (int32_t)llround(lon * 1e7),
+				gpos.altitude_mm);
 	}
 	k_event_post(&mesh_events, MESH_EVENT_GPS_FIX);
 #else
@@ -5082,20 +5455,7 @@ int main(void)
 #endif
 	LOG_INF("=== ZephCore starting ===");
 
-	/* Restart-reason notice for the v-contact (cause captured at POST_KERNEL by
-	 * helpers/boot_info.c), queued once the mesh is up. A power-integrity
-	 * breadcrumb; a debugger reset or a button wake is quiet. */
-	char boot_cause_msg[512];
-	boot_cause_msg[0] = '\0';
-	{
-		const uint32_t quiet = RESET_LOW_POWER_WAKE | RESET_DEBUG;
-
-		if ((zephcore_boot_reset_cause_labelled() & ~quiet) != 0) {
-			int n = snprintf(boot_cause_msg, sizeof(boot_cause_msg), "Перезагрузка:");
-			(void)zephcore_boot_reset_cause_str(boot_cause_msg + n,
-							    sizeof(boot_cause_msg) - n, true);
-		}
-	}
+	const char *boot_notice = nullptr;
 
 	if (!ZephyrDataStore::mount()) {
 		LOG_ERR("LittleFS mount failed");
@@ -5104,14 +5464,8 @@ int main(void)
 
 	/* A low-battery shutdown with no app connected left its reason in flash
 	 * (see companion_shutdown_hook); the hardware cause cannot tell. */
-	{
-		uint8_t sdr = zephcore_shutdown_reason();
-		if (sdr == ZC_SHUTDOWN_LOW_VOLTAGE) {
-			size_t l = strlen(boot_cause_msg);
-			snprintf(boot_cause_msg + l, sizeof(boot_cause_msg) - l,
-				 "%sПрошлое выключение: низкий заряд",
-				 l ? " | " : "");
-		}
+	if (zephcore_shutdown_reason() == ZC_SHUTDOWN_LOW_VOLTAGE) {
+		boot_notice = "Прошлое выключение: низкий заряд";
 	}
 
 	/* Before bt_enable(): a first boot may have to erase the BLE bond store. */
@@ -5132,7 +5486,9 @@ int main(void)
 
 	/* Charge/heartbeat work starts inside ui_init(). */
 	ui_set_battery_provider(get_battery_mv, []() { return zephyr_board.getBattPercent(); });
-	ui_set_power_source_provider([]() { return zephyr_board.isExternalPowered(); });
+	if (zephyr_board.hasUsbPowerDetect()) {
+		ui_set_power_source_provider([]() { return zephyr_board.isExternalPowered(); });
+	}
 
 	/* Buttons, buzzer, display; without a display UI, put any OLED to sleep. */
 	ui_init();
@@ -5148,6 +5504,7 @@ int main(void)
 		gps_set_enable_callback(gps_enable_callback);
 		gps_set_fix_callback(gps_fix_callback);
 		gps_set_event_callback(gps_event_callback);
+		gps_set_clock_source(rtc_now);
 	}
 
 	if (env_sensors_available()) {
@@ -5193,6 +5550,7 @@ int main(void)
 		zephcore_ble_set_passkey(companion_mesh.prefs.ble_pin);
 		LOG_INF("BLE passkey loaded from prefs: %06u", companion_mesh.prefs.ble_pin);
 	}
+	zephcore_ble_set_custom_name(companion_mesh.prefs.ble_name);
 #endif
 
 	/* The radio reads its preset through this from Radio::begin() on. */
@@ -5247,8 +5605,8 @@ int main(void)
 	companion_mesh.begin();
 
 	/* After begin(), which derives the v-contact key. */
-	if (boot_cause_msg[0] != '\0') {
-		companion_mesh.vcontactNotify(boot_cause_msg);
+	if (boot_notice != nullptr) {
+		companion_mesh.vcontactNotify(boot_notice);
 	}
 
 	/* Mounting orientation, as early as prefs allow (the splash may show
@@ -5260,6 +5618,32 @@ int main(void)
 	}
 	/* 0 is a real policy: the backlight never lights. */
 	mc_display_set_auto_off_ms(companion_mesh.prefs.bl_timeout_ms);
+	mc_display_set_auto_off_window_ms(backlightWindowMs(companion_mesh.prefs));
+	mc_display_set_backlight_pct(companion_mesh.prefs.bl_brightness);
+	mc_display_set_night_window(companion_mesh.prefs.night_start_min,
+				    companion_mesh.prefs.night_end_min);
+	mc_display_set_night(companion_mesh.prefs.night_mode != 0, companion_mesh.prefs.bl_night);
+	mc_display_set_charge_light(companion_mesh.prefs.charge_light);
+#endif
+#if UI_ALARM_CLOCK
+	for (int i = 0; i < ALARM_COUNT; i++) {
+		alarm_set((uint8_t)i, (companion_mesh.prefs.alarm_on & (1U << i)) != 0,
+			  companion_mesh.prefs.alarm_min[i], companion_mesh.prefs.alarm_days[i],
+			  companion_mesh.prefs.alarm_tune[i]);
+		alarm_set_name((uint8_t)i, companion_mesh.prefs.alarm_name[i]);
+	}
+	alarm_set_chime(companion_mesh.prefs.chime != 0);
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	ui_set_clock_face_timeout_s(companion_mesh.prefs.clock_timeout_s);
+	ui_set_clock_12h(companion_mesh.prefs.clock_12h != 0);
+	ui_set_date_iso(companion_mesh.prefs.date_iso != 0);
+#if UI_WRIST_WAKE
+	ui_set_motion_wake(companion_mesh.prefs.bl_wrist != 0, companion_mesh.prefs.bl_tap != 0);
+#endif
+#endif
+#if UI_STEP_COUNTER
+	steps_enable(companion_mesh.prefs.steps != 0);
 #endif
 
 	ui_set_node_name(companion_mesh.prefs.node_name);
@@ -5311,6 +5695,8 @@ int main(void)
 	ui_set_offgrid_mode(companion_mesh.isOffgridActive());
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
 	ui_pages_set_tracking(false, companion_mesh.prefs.tracking_interval_minutes);
+	ui_pages_set_tracking_group(companion_mesh.prefs.tracking_group_name,
+				    companion_mesh.prefs.tracking_private != 0);
 #endif
 	LOG_INF("offgrid mode: %s (from prefs)",
 		companion_mesh.isOffgridActive() ? "on" : "off");
@@ -5336,6 +5722,16 @@ int main(void)
 	 * state machine if enabled. */
 #if ZEPHCORE_HAS_GPS
 	if (gps_is_available()) {
+#ifdef CONFIG_ZEPHCORE_GPS_GUARD
+		/* No reference on a companion: its lat/lon follows the GPS. */
+		gps_guard_set_enabled(companion_mesh.prefs.gps_guard != 0);
+		if (companion_mesh.prefs.gps_fence >= 0) {
+			gps_guard_set_fence((uint32_t)companion_mesh.prefs.gps_fence);
+		}
+#endif
+		if (companion_mesh.prefs.gps_first_fix >= 0) {
+			gps_set_first_fix_timeout_sec((uint32_t)companion_mesh.prefs.gps_first_fix);
+		}
 		gps_set_poll_interval_sec(companion_mesh.prefs.gps_interval);
 		gps_set_standby_max_sec(companion_mesh.prefs.gps_standby_max);
 		gps_ensure_power_state(gps_boot_enabled);
@@ -5358,6 +5754,8 @@ int main(void)
 		LOG_INF("geo: restored from prefs (radius %u m)",
 			companion_mesh.prefs.geo_radius_m);
 	}
+	/* The GEO page shows the zone with geo off too. */
+	companion_geo_ui_update();
 #endif
 
 	/* Apply RX boost and duty cycle from prefs */
@@ -5403,6 +5801,12 @@ int main(void)
 	fall_detector_begin([]() {
 		k_event_post(&mesh_events, MESH_EVENT_FALL_DETECTED);
 	});
+	/* Nothing wants it (fall, steps): the chip sleeps. */
+	int accel_rc = accel_stream_park();
+
+	if (accel_rc != 0) {
+		LOG_WRN("accelerometer park failed: %d", accel_rc);
+	}
 #endif
 
 	ui_mesh_actions_init(&mesh_events, MESH_EVENT_UI_ACTION,

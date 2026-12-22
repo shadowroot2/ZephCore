@@ -1,32 +1,29 @@
 # XIAO nRF52840 + Wio-SX1262 + Seeed L76K GNSS
 
-Optional companion variant: `boards/nrf52840/xiao_nrf52840/gps_l76k.conf`.
-Its same-named overlay is paired automatically. The plain XIAO firmware stays
-GPS-free. The L76K uses the same CASIC/PCAS `luatos,air530z` GNSS driver as
-ThinkNode M6, at 9600 baud. Satellites-in-view reporting is enabled.
+Необязательный вариант компаньона: `boards/nrf52840/xiao_nrf52840/gps_l76k.conf`.
+Одноимённый overlay подключается автоматически. Обычная прошивка XIAO остаётся без GPS.
+L76K работает на том же драйвере GNSS CASIC/PCAS `luatos,air530z`, что и ThinkNode M6, на 9600 бод.
+Отчёт о видимых спутниках включён.
 
-Connections: 3V3, GND, XIAO D6/TX to GNSS RX, XIAO D7/RX to GNSS TX.
-The UART occupies D6/D7, so I2C and any I2C sensors on those pins are disabled
-in this variant.
+Подключение: 3V3, GND, XIAO D6/TX к RX GNSS, XIAO D7/RX к TX GNSS.
+UART занимает D6/D7, поэтому в этом варианте I2C и любые датчики I2C на этих пинах отключены.
 
-The GNSS add-on's RESET pin is connected to XIAO D10. Wio-SX1262 uses D10 as
-SPI MOSI. **Do not stack these two add-ons with RESET/D10 connected.** Use
-four-wire GPS wiring, or isolate the GPS add-on's RESET/D10 contact before
-stacking. The L76K reset input has an internal pull-up. GPS WAKEUP is on D0,
-shared with the XIAO user button; firmware leaves it as a pulled-up input.
-A button press can momentarily put GPS in standby.
+Пин RESET модуля GNSS подключён к XIAO D10. Wio-SX1262 использует D10 как SPI MOSI. **Не ставьте эти два
+модуля друг на друга с подключённым RESET/D10.** Подключайте GPS четырьмя проводами или изолируйте контакт
+RESET/D10 модуля GPS перед установкой. У входа сброса L76K есть внутренняя подтяжка. WAKEUP GPS на D0,
+общем с пользовательской кнопкой XIAO; прошивка оставляет его входом с подтяжкой. Нажатие кнопки может
+на мгновение перевести GPS в standby.
 
-The add-on has no independent power-enable line. The GNSS driver accepts that
-configuration, but cannot shut down this L76K: budget about 41 mA while the
-XIAO is powered, even with GPS polling off. `gps off` stops application GPS
-work, not receiver supply current. Low-power operation needs an external
-switchable 3V3 rail and a dedicated control GPIO.
+У модуля нет отдельной линии включения питания. Драйвер GNSS такую конфигурацию принимает, но выключить этот
+L76K не может: закладывайте около 41 мА, пока XIAO питается, даже с выключенным опросом GPS. `gps off`
+останавливает работу приложения с GPS, но не ток питания приёмника. Для экономии энергии нужна внешняя
+коммутируемая шина 3V3 и отдельный управляющий GPIO.
 
-Build target, after explicit build confirmation:
+Цель сборки, после явного подтверждения сборки:
 
 ```sh
 west build -b xiao_nrf52840 zephcore -d build_xiao_nrf52840_companion_gps_l76k --pristine -- -DEXTRA_CONF_FILE=boards/nrf52840/xiao_nrf52840/gps_l76k.conf
 ```
 
-Hardware validation remains required: GNSS NMEA/PCAS identification, fix,
-button behaviour, LoRa RX/TX, and current consumption.
+Проверка на железе ещё нужна: идентификация GNSS по NMEA/PCAS, фикс, поведение кнопки, приём и передача LoRa,
+потребление тока.

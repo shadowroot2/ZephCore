@@ -24,20 +24,12 @@ extern "C" {
 bool zephcore_boot_reset_cause(uint32_t *out);
 
 /*
- * Render as space-prefixed labels, e.g. " PIN SOFTWARE", or with hints set,
- * " PIN(reset button) SOFTWARE". Returns characters written, excluding the
- * NUL; 0 means nothing to render. Writes nothing when buf is NULL or cap is 0,
- * otherwise always NUL-terminates, truncating at the first label that does not
- * fit. 127 bytes hold every label without hints, 239 with.
+ * Render as space-prefixed labels, e.g. " PIN SOFTWARE". Returns characters
+ * written, excluding the NUL; 0 means nothing to render. Writes nothing when
+ * buf is NULL or cap is 0, otherwise always NUL-terminates, truncating at the
+ * first label that does not fit. 127 bytes hold every label.
  */
-int zephcore_boot_reset_cause_str(char *buf, size_t cap, bool hints);
-
-/*
- * The part of the cause the renderer would name. Use this rather than the raw
- * cause when deciding whether a cause is worth reporting, so an unlabelled bit
- * cannot trigger a report that then names unrelated labels.
- */
-uint32_t zephcore_boot_reset_cause_labelled(void);
+int zephcore_boot_reset_cause_str(char *buf, size_t cap);
 
 /* The fatal error that ended the previous run (helpers/fatal_reboot.c). pc
  * and lr are 0 on Xtensa. */

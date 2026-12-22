@@ -12,7 +12,7 @@
  * compiled when a UI is enabled, while a repeater with no display still has a
  * blinking lora-tx-led that users want to be able to shut off.
  *
- * Set from persisted prefs at boot, and live via "set leds on|off" (all roles)
+ * Set from persisted prefs at boot, and live via "leds [on|off]" (all roles)
  * or the UI LED toggle page (companions with buttons/joystick).
  */
 
@@ -21,6 +21,30 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+
+/* The board has an LED the firmware drives. Without one there is no LEDs page
+ * and no leds CLI. Host tests build no devicetree. */
+#if defined(__ZEPHYR__)
+#include <zephyr/devicetree.h>
+#define ZEPHCORE_HAS_LEDS (DT_NODE_EXISTS(DT_ALIAS(led0)) || \
+	DT_NODE_EXISTS(DT_ALIAS(led1)) || \
+	DT_NODE_EXISTS(DT_ALIAS(lora_tx_led)) || \
+	DT_NODE_EXISTS(DT_ALIAS(lora_tx_pwm_led)) || \
+	DT_NODE_EXISTS(DT_ALIAS(heartbeat_pwm_led)) || \
+	DT_NODE_EXISTS(DT_ALIAS(low_battery_led)) || \
+	DT_NODE_EXISTS(DT_ALIAS(ble_status_led)))
+#elif !defined(ZEPHCORE_HAS_LEDS)
+#define ZEPHCORE_HAS_LEDS 1
+#endif
+
+/* The board has a heartbeat LED, the one leds.hb sets. */
+#if defined(__ZEPHYR__)
+#define ZEPHCORE_HAS_HB_LED (DT_NODE_HAS_PROP(DT_ALIAS(led0), gpios) || \
+	DT_NODE_HAS_PROP(DT_ALIAS(led1), gpios) || \
+	DT_NODE_EXISTS(DT_ALIAS(heartbeat_pwm_led)))
+#elif !defined(ZEPHCORE_HAS_HB_LED)
+#define ZEPHCORE_HAS_HB_LED 1
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,7 +64,11 @@ void zephcore_leds_set_disabled(bool disabled);
 /* Shared PWM brightness (0-100) for PWM-capable heartbeat/TX LEDs. Persisted
  * as prefs.led_brightness; the default only applies to a node with no saved
  * value. Independent of the on/off gate above. */
+#ifdef CONFIG_ZEPHCORE_LED_DEFAULT_BRIGHTNESS
+#define ZEPHCORE_LED_DEFAULT_BRIGHTNESS_PCT CONFIG_ZEPHCORE_LED_DEFAULT_BRIGHTNESS
+#else
 #define ZEPHCORE_LED_DEFAULT_BRIGHTNESS_PCT 100
+#endif
 
 uint8_t zephcore_led_brightness_pct(void);
 void zephcore_led_set_brightness_pct(uint8_t pct);
@@ -79,7 +107,7 @@ void zephcore_leds_ui_sync(bool disabled);
 #define LEDS_HB_MAX     LEDS_HB_OFF
 
 /*
- * Per-LED modes, below the master gate ("set leds off" wins). Lock-free
+ * Per-LED modes, below the master gate ("leds off" wins). Lock-free
  * snapshots: the consumers run on other threads than the CLI that writes.
  */
 uint8_t zephcore_leds_radio_mode(void);
@@ -87,6 +115,12 @@ void zephcore_leds_set_radio_mode(uint8_t mode);
 
 uint8_t zephcore_leds_hb_mode(void);
 void zephcore_leds_set_hb_mode(uint8_t mode);
+
+/* Night mode ("nightmode on" and inside the night window): the radio
+ * activity flash stays dark and the buzzer silent. Set by the display layer,
+ * which owns the window; read from any thread. */
+bool zephcore_night_active(void);
+void zephcore_night_set(bool night);
 
 /*
  * Shared-pin arbitration: where `lora-tx-led` is `led0`, the radio holds the

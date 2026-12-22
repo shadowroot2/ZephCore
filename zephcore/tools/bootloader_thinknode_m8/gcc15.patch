@@ -1,0 +1,55 @@
+diff --git a/Makefile b/Makefile
+index f345826..b6c7989 100644
+--- a/Makefile
++++ b/Makefile
+@@ -337,7 +337,7 @@ CFLAGS += -DDFU_APP_DATA_RESERVED=$(DFU_APP_DATA_RESERVED)
+ 
+ # https://gcc.gnu.org/bugzilla/show_bug.cgi?id=105523
+ # Fixes for gcc version 12, 13 and 14.
+-ifneq (,$(filter 12.% 13.% 14.%,$(shell $(CC) -dumpversion 2>/dev/null)))
++ifneq (,$(filter 12.% 13.% 14.% 15.%,$(shell $(CC) -dumpversion 2>/dev/null)))
+ 	CFLAGS += --param=min-pagesize=0
+ endif
+ 
+diff --git a/src/usb/uf2/ghostfat.c b/src/usb/uf2/ghostfat.c
+index d748904..f44c9e2 100644
+--- a/src/usb/uf2/ghostfat.c
++++ b/src/usb/uf2/ghostfat.c
+@@ -40,9 +40,16 @@
+ //
+ //--------------------------------------------------------------------+
+ 
++// Add nonstring attribute if supported to avoid errors in GCC 15
++#if defined(__has_attribute) && __has_attribute(nonstring)
++  #define ATTR_NONSTRING __attribute__((nonstring))
++#else
++  #define ATTR_NONSTRING
++#endif
++
+ typedef struct {
+     uint8_t JumpInstruction[3];
+-    uint8_t OEMInfo[8];
++    uint8_t OEMInfo[8] ATTR_NONSTRING;
+     uint16_t SectorSize;
+     uint8_t SectorsPerCluster;
+     uint16_t ReservedSectors;
+@@ -59,8 +66,8 @@ typedef struct {
+     uint8_t Reserved;
+     uint8_t ExtendedBootSig;
+     uint32_t VolumeSerialNumber;
+-    uint8_t VolumeLabel[11];
+-    uint8_t FilesystemIdentifier[8];
++    uint8_t VolumeLabel[11] ATTR_NONSTRING;
++    uint8_t FilesystemIdentifier[8] ATTR_NONSTRING;
+ } __attribute__((packed)) FAT_BootBlock;
+ 
+ typedef struct {
+@@ -81,7 +88,7 @@ typedef struct {
+ STATIC_ASSERT(sizeof(DirEntry) == 32);
+ 
+ struct TextFile {
+-  char const name[11];
++  char const name[11] ATTR_NONSTRING;
+   char const *content;
+ };
+ 

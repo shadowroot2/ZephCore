@@ -21,6 +21,7 @@
 #include <helpers/RoutingPolicy.h>
 #include <helpers/TransportKeyStore.h>
 #include <helpers/RateLimiter.h>
+#include <helpers/ReplyEchoGuard.h>
 
 // ZEPHCORE: the version is injected by CMakeLists.txt; these fallbacks only
 // apply to builds that bypass it.
@@ -38,8 +39,11 @@
 #endif
 
 #ifndef MAX_UNSYNCED_POSTS
-  #define MAX_UNSYNCED_POSTS    32
+  #define MAX_UNSYNCED_POSTS    128
 #endif
+
+// ZEPHCORE: `room.posts` until one is set, as upstream's buffer.
+#define ROOM_POSTS_DEFAULT  (MAX_UNSYNCED_POSTS < 32 ? MAX_UNSYNCED_POSTS : 32)
 
 #ifndef SERVER_RESPONSE_DELAY
   #define SERVER_RESPONSE_DELAY   300
@@ -94,6 +98,8 @@ class RoomServerMesh : public mesh::Mesh, public CommonCLICallbacks {
   bool recv_pkt_unscoped_flood;
   TransportKey default_scope;
   RateLimiter login_fail_limiter;  // wrong-password attempts (MeshCore#2556)
+  ReplyEchoGuard _reply_echo;      // our last CLI replies, refused as commands
+  uint32_t _replay_floor = 0;      // lowest last_timestamp this boot (begin())
   bool region_load_active;
   unsigned long dirty_contacts_expiry;
   unsigned long next_push;
@@ -115,6 +121,11 @@ class RoomServerMesh : public mesh::Mesh, public CommonCLICallbacks {
   void storePost(const mesh::Identity& author, const char* postData);
   void pushPostToClient(ClientInfo* client, PostInfo& post);
   uint8_t getUnsyncedCount(ClientInfo* client);
+  // ZEPHCORE: `room.posts`, the posts kept (1..MAX_UNSYNCED_POSTS).
+  int postLimit() const {
+    if (_prefs.room_posts == 0) return ROOM_POSTS_DEFAULT;
+    return _prefs.room_posts > MAX_UNSYNCED_POSTS ? MAX_UNSYNCED_POSTS : _prefs.room_posts;
+  }
   bool processAck(const uint8_t *data);
   mesh::Packet* createSelfAdvert();
   int handleRequest(ClientInfo* sender, uint32_t sender_timestamp, uint8_t* payload, size_t payload_len);
@@ -128,13 +139,15 @@ protected:
   // ZEPHCORE: our Dispatcher asks for a duty-cycle percentage.
   uint8_t getDutyCyclePercent() const override {
     // Arduino formula: duty% = 100 / (af + 1). af=0 -> 100%, af=9 -> 10%.
-    return (uint8_t)(100.0f / (_prefs.airtime_factor + 1.0f) + 0.5f);
+    return zcDutyCyclePercent(_prefs.airtime_factor);
   }
+  uint32_t getLbtCeilingMs() const override { return (uint32_t)_prefs.cad_ceiling * 1000U; }  // ZEPHCORE
 
   void logRxRaw(float snr, float rssi, const uint8_t raw[], int len) override;
   void logRx(mesh::Packet* pkt, int len, float score) override;
   void logTx(mesh::Packet* pkt, int len) override;
   void logTxFail(mesh::Packet* pkt, int len) override;
+  void logTxAttempt(const mesh::Packet* pkt, const char* outcome, uint32_t retry_ms) override;
 
   const char* getLogDateTime() override;
   uint32_t getRetransmitDelay(const mesh::Packet* packet) override;
@@ -153,6 +166,9 @@ protected:
   }
   int formatCadStatus(char* buf, int cap) override {
     return _radio->formatCadStatus(buf, cap);
+  }
+  int formatLbtStats(char* buf, int cap) override {
+    return formatLbtStatus(buf, cap);
   }
   void applyCadPrefs() override {
     _radio->setCadParams(_prefs.cad_auto != 0, _prefs.cad_offset,
@@ -240,19 +256,14 @@ public:
   MeshTimeSync* getMeshTimeSync() override { return &_timesync; }
   void noteGPSTimeSync() { _timesync.noteGPSSync((uint32_t)(k_uptime_get() / 1000)); }
 
-  /* Auto-shutdown: queue the notice in the messages group; false when no
+  /* Auto-shutdown: queue the notice in the alerts group; false when no
    * packet could be had. txPending(): packets are still waiting or on the air. */
   bool sendShutdownNotice(uint16_t battery_mv);
   bool txPending() const { return _mgr->getOutboundTotal() > 0 || _radio->isTxActive(); }
   float getContentionEstimate() const override {
     return getContentionTracker().getContentionEstimate();
   }
-  float getFloodDelayFactor() const override {
-    return getContentionTracker().getFloodDelayFactor();
-  }
-  void setBackoffMultiplier(float m) override {
-    getContentionTracker().setBackoffMultiplier(m);
-  }
+  uint32_t getLbtWindowSlots() const override { return lbtWindowSlots(); }
   // Duty-cycle false-preamble re-arms (SX126x only; others return 0).
   uint32_t getDutyCycleTimeoutRestarts() const override;
   void resetDutyCycleTimeoutRestarts() override;

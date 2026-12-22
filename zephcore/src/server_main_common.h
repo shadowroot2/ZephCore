@@ -31,7 +31,15 @@ struct ServerRole {
 	void (*loop)(void);
 	void (*handle_command)(char *command, char *reply);
 	void (*note_gps_time_sync)(void);
-	bool (*send_shutdown_notice)(uint16_t battery_mv);  /* queued in the messages group */
+	/* Forwarder role: the second radio's mesh and prefs (lora1); null for a
+	 * single-radio role. */
+	mesh::Mesh *mesh_b;
+	CommonCLICallbacks *callbacks_b;
+	NodePrefs *prefs_b;
+	bool (*send_shutdown_notice)(uint16_t battery_mv);  /* queued in the alerts group */
+	/* `chargewait` began (true) or ended, with the state lines after the
+	 * change; queued in the alerts group. */
+	bool (*send_charge_wait_notice)(bool enter, uint16_t battery_mv, const char *states);
 	bool (*tx_pending)(void);
 #endif
 };
@@ -47,4 +55,7 @@ extern mesh::LoRaRadio lora_radio;
 extern mesh::ZephyrMillisecondClock ms_clock;
 extern mesh::ZephyrRNG zephyr_rng;
 extern SimpleMeshTables mesh_tables;
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+extern mesh::LoRaRadio lora_radio_b;
+#endif
 #endif

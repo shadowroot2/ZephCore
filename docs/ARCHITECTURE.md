@@ -59,7 +59,7 @@ zephcore/
 │   ├── Identity.cpp        # Ed25519 key management, ECDH shared secrets
 │   ├── Utils.cpp           # AES-ECB encrypt, HMAC-SHA256, MAC
 │   ├── ContentionTracker.cpp        # Adaptive contention window (EMA, backoff)
-│   ├── StaticPoolPacketManager.cpp  # Fixed-size packet pool (32 slots)
+│   ├── StaticPoolPacketManager.cpp  # Fixed-size packet pool (CONFIG_ZEPHCORE_PACKET_POOL_SIZE, 32 default)
 │   ├── main_companion.cpp  # Companion mode entry point + event loop
 │   ├── main_repeater.cpp   # Repeater entry point: its mesh object + ServerRole
 │   ├── main_room_server.cpp # Room server entry point: its mesh object + ServerRole
@@ -183,7 +183,7 @@ zephcore/
 │    └── Maintenance (noise floor, image cal)     │
 ├─────────────────────────────────────────────────┤
 │  LoRaRadio + kLoRaRadioOps (one per build)      │  Radio HAL
-│    ├── sx126x ──► Zephyr SX126x driver (0003)   │
+│    ├── sx126x ──► Zephyr SX126x (0003, 0021)    │
 │    ├── sx127x ──► loramac-node backend          │
 │    ├── lr1110 ──► our LR11xx driver + LBM SDK   │
 │    └── lr2021 ──► our LR20xx driver + SDK       │
@@ -198,10 +198,12 @@ zephcore/
 
 ### 4.1 Packet Lifecycle
 
-1. **Allocation**: `StaticPoolPacketManager::allocNew()` — fixed pool of 32 `Packet` objects (no heap)
+1. **Allocation**: `StaticPoolPacketManager::allocNew()` — fixed pool of `Packet` objects (no heap; 32, or 48 on the forwarder), shared by every manager; each manager (one per Dispatcher) owns its send queue
 2. **Creation**: `Mesh::createDatagram()`, `createAdvert()`, `createAck()`, etc.
 3. **Queuing**: `Dispatcher::sendPacket()` → `PacketManager::queueOutbound()` with priority + scheduled time
-4. **Transmission**: `Dispatcher::checkSend()` → CAD check → serialize → `radio->startSendRaw()`
+4. **Transmission**: `Dispatcher::checkSend()` → CAD check → serialize → `radio->startSendRaw()`. Due packets go
+   lowest priority number first, oldest first among equals; a packet refused by LBT or held at the final RX gate goes
+   back with `PacketManager::requeueOutbound()`, at the front, so it keeps its place among equal priorities
 5. **Release**: `PacketManager::free()` after TX complete or processing done
 
 ### 4.2 Packet Structure
@@ -246,6 +248,8 @@ Path_len byte:
 
 **Deduplication**: `SimpleMeshTables` maintains a circular buffer of 160 packet hashes (8 bytes each, SHA-256 truncated); ACKs are deduped through the same packet-hash path. `wasSeen()` is a pure query; call sites insert explicitly via `markSeen()` to prevent duplicate processing and retransmission.
 
+**Twin guard** (repeater and forwarder, `twin.guard`, default on; ADR 0014): the LoRa payload CRC lets some errors in the last two payload bytes through, and a changed payload is a new hash, so a damaged copy would be flooded again. `helpers/TwinGuard` keeps the last 16 forwarded flood payloads; `RepeaterMesh::allowPacketForward()` does not forward an encrypted-type flood (REQ, RESPONSE, TXT_MSG, GRP_TXT, GRP_DATA, ANON_REQ, PATH) that has the same type and length as one forwarded in the last 60 s, differs from it in 1-24 bits, and whose forwarded version was received at least twice on paths without this node (counted in `filterRecvFloodPacket()`, before the duplicate table). The twin is still marked seen and handled locally. About 3 KB of RAM, repeater and forwarder builds only; it lives in `RepeaterShared`, so a forwarder's two sides share one guard and one count. `get twin.guard` counts refusals; packet-logging builds print a `TWIN` line for each.
+
 ### 4.5 Dispatcher Scheduling
 
 The Dispatcher runs a tight loop:
@@ -258,17 +262,26 @@ loop():
      - Process immediately (no inbound queue / score-based RX delay: the
        adaptive contention window replaces upstream's rxdelay)
   4. checkSend(): Check outbound queue
-     - CAD: if channel busy (`isReceiving()` returns true or radio not ready),
-            retry every 100-200ms (jittered) up to 4s total. On 4s timeout,
+     - Busy: if `isReceiving()` is true or the radio is not ready, or the
+            driver's LBT refuses, wait for the reception to end
+            (`Radio::getRxEndSeq()` moves on every packet or RX error), then
+            a random backoff from that moment (`getLastRxEndMillis()`, the
+            stamp taken in the RX callback; `mesh/LbtBackoff.h`: whole slots
+            of one LBT CAD + turnaround, fixed window of 10 slots, 120 ms at
+            SF7/62.5; it does not widen with refusals). The
+            backoff drawn at the hold is the fallback when no reception
+            ends. Nothing transmits before the retry time. After 10 s (or 3
+            max-length packets) of `isReceiving()` with no reception ending,
             call `_radio->recoverRxState()` (cancel + restart, clears IRQ +
-            latch + grace timestamp) and re-wake the loop instead of falling
-            through to TX.
-     - Duty cycle: if exceeded, defer 5 seconds (admin packets exempt)
+            latch + grace timestamp) and try the transmit, which still has to
+            pass the final gate and the driver's LBT CAD: a CAD busy is never
+            transmitted over.
+     - Duty cycle: if the budget is short, wake when it has refilled (admin packets exempt)
      - Final `isReceiving()` check right before TX (closes timing gap)
      - Serialize and transmit
 ```
 
-**Duty Cycle**: Fixed 1-hour sliding window. Default 10%. Admin packets (REQ, RESPONSE, ANON_REQ, CONTROL) are exempt.
+**Duty Cycle**: a budget of transmit time that holds at most one hour's allowance and refills at the duty percentage (exactly, at any loop rate). Default 50% (`af 1`); `zcDutyCyclePercent()` turns the airtime factor (0-9, every setter and the loader) into a whole percent, never 0. A transmit needs half a maximum packet's airtime in the budget. Admin packets (REQ, RESPONSE, ANON_REQ, CONTROL) are exempt. A busy deferral holds every transmit until its retry time (`tx_hold`); the hold ends when that time is reached.
 
 ### 4.6 Maintenance Loop
 
@@ -279,56 +292,45 @@ Called every ~5 seconds from the main event loop:
 3. **AGC reset** (`agcIdleMaintenance()`): warm sleep + recalibration, **SX126x only** — gated on `hwNeedsAgcReset()`, which only that family declares. Semtech prescribe it for a jammed AGC on the SX126x; neither the LR11xx UM nor the LR2021 DS describes such a fault, and running it there cost packets (T1000-E, 2026-08-24: 7.4% miss rate in the 60 s after a fire vs 0.6% elsewhere). Triggered by long silence **and** corroborating evidence — a frozen noise-floor reading — never by silence alone, which is a normal condition rather than a fault.
 4. **Image-calibration drift** (`imageCalMaintenance()`): unrelated to the AGC despite the shared hook — LR11xx/LR2021 only, where the datasheets give a temperature threshold. Temperature is read from the **board** (`Board::getMCUTemperature()`), never from the radio; only the delta matters and the die sensor tracks the same ambient without costing the radio an SPI command. Polled hourly, deferred after TX so PA self-heating is not read as ambient drift, and confirmed by a second reading before recalibrating.
 
-### 4.7 Adaptive Contention Window
+### 4.7 Contention Window
 
-Replaces Arduino MeshCore's static `txdelay`/`rxdelay` with three complementary mechanisms.
+Replaces Arduino MeshCore's static `txdelay`/`rxdelay` (ADR 0007). Every forward and every retry after a busy CAD waits one draw from the same LBT slot window, counted from the end of a reception; the window grows with the measured contention.
 
-**EMA Delay Factor (proactive)**
+**Contention estimate**
 
-`ContentionTracker` measures observed duplicates per retransmitted packet using a **24-entry ring buffer** (sized for ~50-neighbor hilltop topologies with multiple concurrent in-flight floods). Each entry tracks a packet (identified by FNV-1a hash) and records how many dupes arrive within a 10-second observation window. When the window closes, the entry is finalized and an EMA is updated with alpha = 1/8. The resulting estimate feeds the delay factor formula:
+`ContentionTracker` measures observed duplicates per retransmitted packet using a **24-entry ring buffer** (sized for ~50-neighbor hilltop topologies with multiple concurrent in-flight floods). Each entry tracks a packet (FNV-1a hash) and counts the dupes heard within a 10-second window; when the window closes the count is folded into an EMA with alpha = 1/8. The EMA is trusted after 4 samples and decays 1/8 per 5 s after 5 minutes without traffic. A heard duplicate only counts: it does not move a pending TX (the per-dupe reactive backoff was retired in 1.18.3). The joystick UI also reads per-packet dupe counts ("heard a repeat?").
 
-```
-factor = 0.05 + 0.170 * sqrt(est)
-```
+**LBT slot window**
 
-Capped at 2.0. During warmup (fewer than 4 finalized entries), factor defaults to 0.5. Sparse nodes converge toward near-zero delay; dense nodes get proportionally higher delay.
+`lbtBackoffSlots(est)` (`include/mesh/LbtBackoff.h`): `2·est + 2` slots, clamped to 10..64, and 10 before warmup. A slot is about one CAD plus the RX→TX turnaround (`getLbtSlotMs()`, 12 ms at SF7/62.5 kHz). `Mesh::getCADFailRetryDelay()` draws a whole number of slots in the window (devdocs LLD 02 §18-§21).
 
-The flood retransmit jitter window is `5·airtime·factor` clamped by **two ceilings**:
-- Airtime-scaled: `6·airtime` — keeps SF7/narrow-BW configs from wasting time in oversized windows.
-- Absolute: `2000ms` — bounds per-hop latency in dense areas even when airtime is large.
+**Forwards**
 
-**Per-Dupe Reactive Backoff**
-
-When a duplicate of a pending outbound packet is heard, TX is rescheduled to `now + backoff_multiplier * airtime`. Each dupe triggers a full delay (not diminishing). Cumulative reactive extension is capped at `min(2000ms, 12·airtime)` per packet; after the cap, CAD handles remaining channel activity. `backoff_multiplier` is configurable via `set backoff.multiplier X` (range 0.0–2.0).
+Flood and direct forwards (repeater, room server, companion off-grid repeat) wait `Mesh::computeForwardDelay()`: one slot draw less the time since the reception ended (`Dispatcher::msSinceRxEnd()`), at least 1 ms. Then CAD: clear → transmit; busy → wait for that reception to end and draw again from its end (ADR 0006). A repeater's discover response is the exception: it waits upstream's `4 × rand(0, 2.5 airtimes)`, since every repeater in range answers the same request.
 
 **Initial-Flood Jitter (companion-only)**
 
-Companions don't retransmit floods, but they observe mesh contention and need to spread their *originated* transmissions to avoid colliding with repeaters still busy in TX/RX. `Mesh::passivelyTrackFloods()` (overridden to `true` on `CompanionMesh`) registers every first-hearing of a flood with the ContentionTracker, so the EMA warms up even without forwarding. `Mesh::getInitialFloodJitter(packet)` is added to the caller-supplied delay in both `sendFlood` overloads; on companion this is `rand(0, min(1000ms, 3·airtime, 5·airtime·factor))` — half the repeater's ceilings. Repeaters keep the default 0 (no double-jitter on forwards).
-
-**Direct Packets**
-
-Direct (source-routed) packets bypass adaptive scaling entirely. They use minimal fixed jitter: `20 + rand(0, airtime / 10)` ms.
+Companions spread their originated floods with `getInitialFloodJitter()`, a fixed `20..150 ms`. `Mesh::passivelyTrackFloods()` stays false on every role, so a companion's estimate only warms from what it forwards in off-grid repeat. Repeaters keep an initial jitter of 0.
 
 **CLI**
 
-- `get txdelay` — shows current adaptive state (EMA estimate, delay factor, backoff multiplier).
-- `set backoff.multiplier X` — controls per-dupe reactive delay (0.0–2.0).
+- `get txdelay` — `slots (est=<EMA> win=<slots>)`.
 - `txdelay`, `rxdelay`, `direct.txdelay` — accepted for prefs compatibility but ignored at runtime.
 
 **ContentionTracker Resource Usage**
 
-~260 bytes RAM (24-entry ring buffer × ~16B/entry + state). FNV-1a packet hash, 10-second observation window, EMA with alpha = 1/8.
+~310 bytes RAM (24-entry ring buffer × 12 B/entry + state). FNV-1a packet hash, 10-second observation window, EMA with alpha = 1/8.
 
 ### 4.8 Encryption
 
-- **Peer-to-peer**: ECDH shared secret (Curve25519) → AES-128-ECB encrypt → 2-byte HMAC-SHA256 MAC
+- **Peer-to-peer**: ECDH shared secret (Curve25519) → AES-128-ECB encrypt → 2-byte HMAC-SHA256 MAC. A PATH, REQ, RESPONSE or TXT_MSG addressed to this node that no peer with its source hash accepts counts against that hash; after 4 in a 5-minute window, datagrams with that source hash are not decrypted until the window ends (they are forwarded as if not ours). Every role (`MacFailThrottle`, `Mesh::onRecvPacket`); a forwarder's two sides spend one budget (`Mesh::macFails()`, side a's)
 - **Group channels**: SHA-256 of channel name → AES key
-- **Advertisements**: Ed25519 signature over (pubkey + timestamp + app_data)
+- **Advertisements**: Ed25519 signature over (pubkey + timestamp + app_data). `Identity::verify` refuses public keys of small order (order 1, 2, 4 or 8, the all-zero key among them): Monocypher's cofactored check would otherwise accept an all-zero signature under them for any message. Such keys also give an all-zero ECDH secret, so they are refused as peers: an ANON_REQ from one is dropped like a bad MAC, and the companion's add/update-contact and anon-request commands, `setperm` and the KISS key exchange reject them (`Identity::isSmallOrder`)
 - **ACKs**: SHA-256(shared_secret + packet_hash) truncated to 4 bytes
 
 ### 4.9 Mesh Time Sync (Clock Consensus)
 
-ZephCore-only divergence from Arduino MeshCore (like the Adaptive Contention Window). A node senses its own clock error from the Ed25519-signed timestamps in other nodes' adverts and — **opt-in, default off** (`set meshtimesync on`) — corrects it automatically. There is no trusted reference clock on a mesh, so this is a *consensus estimation* problem: the node assumes the majority of tenured advert senders within 3 flood hops is right. User-facing doc: `MESHTIMESYNC.md` at the repo root.
+ZephCore-only divergence from Arduino MeshCore (like the Adaptive Contention Window). A node senses its own clock error from the Ed25519-signed timestamps in other nodes' adverts and — **opt-in, default off** (`meshtimesync on`) — corrects it automatically. There is no trusted reference clock on a mesh, so this is a *consensus estimation* problem: the node assumes the majority of tenured advert senders within 3 flood hops is right. User-facing doc: `MESHTIMESYNC.md` at the repo root.
 
 **Module**: `helpers/MeshTimeSync.{h,cpp}` — role-agnostic estimator, owns no clock. Each role feeds it verified adverts (`onAdvertHeard`), calls `tick()` periodically (15-min pacing internal), and applies STEP verdicts under its own policy.
 
@@ -350,16 +352,16 @@ ZephCore-only divergence from Arduino MeshCore (like the Adaptive Contention Win
 **Per-role step policy** (policy lives in the role, not the estimator):
 | Role | Policy | Why |
 |---|---|---|
-| Repeater | bidirectional | clock not load-bearing: forwarding/dedup/remote-admin run on `millis()`/hashes; a backward step only mutes own adverts at peers for a window equal to the step |
+| Repeater | bidirectional | clock not load-bearing: forwarding/dedup/remote-admin run on `millis()`/hashes; a backward verdict is slewed by the clock (ADR 0013), so nothing is muted |
 | Observer | bidirectional | clock only stamps observations — exactly what this fixes |
 | Room server | forward-only | post timestamps feed client `sync_since` ordering |
 | Companion | forward-only | own clock stamps outgoing DMs; peers hold per-sender replay high-water marks |
 
-**Step application**: the shared policy (suppression/pedigree checks inside `evaluateNow`, forward-only skip, uint32-overflow guard, set clock, one `zephcore_rtc_save` per step — never per evaluation) lives in `MeshTimeSync::runTick()`; when it returns true, the role shifts its wall-clock-anchored bookkeeping by `lastStepDelta()` — repeater: neighbor `heard_timestamp`s, ACL `last_activity`, login/anon/discover rate-limiter resets; room server: ACL + login limiter.
+**Step application**: the shared policy (suppression/pedigree checks inside `evaluateNow`, forward-only skip, uint32-overflow guard, set clock, one `zephcore_rtc_save` per step — never per evaluation) lives in `MeshTimeSync::runTick()`; when it returns true, the role shifts its wall-clock-anchored bookkeeping by `lastStepDelta()` — repeater: neighbor `heard_timestamp`s and ACL `last_activity`, forward steps only (a backward one is slewed, the clock does not jump); room server: ACL + login limiter.
 
 All policy timers (6 h rate limit, 7-day suppression, tenure, sample age) anchor on **uptime, never wall clock** — otherwise the very steps they govern would distort them.
 
-**CLI**: `set meshtimesync {on|off}`, `get meshtimesync` → state + live dry-run (eligible count, votes for/against, skew/radius, would-be verdict) + per-sender evidence table (full table over local USB; remote admin replies are summary-truncated to fit the packet). Sensing always runs, so the dry-run works before enabling.
+**CLI**: `meshtimesync [on|off]`; bare `meshtimesync` → state + live dry-run (eligible count, votes for/against, skew/radius, would-be verdict) + per-sender evidence table (full table over local USB; remote admin replies are summary-truncated to fit the packet). Sensing always runs, so the dry-run works before enabling.
 
 **Accepted limits**: a coordinated same-offset majority around a node captures it (no consensus survives that — Bitcoin timejacking lesson; mitigations: default-off, manual override, caps); sub-quorum islands abstain forever (bootstrap still heals dead clocks with 3 senders).
 
@@ -374,24 +376,66 @@ mesh::Radio (abstract interface)
   └── LoRaRadio (final: state machine, ring buffer, noise floor, CAD, hygiene)
         uses kLoRaRadioOps, the family's const table of driver extension
         functions (LoRaRadioOps.h), one linked per build:
-          radio_ops_sx126x.cpp → Zephyr native SX126x driver + sx126x_ext.h
+          radio_ops_sx126x.cpp → Zephyr native SX126x driver on lora_radio.c
+                                 + lora_radio_zc.c + sx126x_zc.c + sx126x_ext.h
           radio_ops_sx127x.cpp → Zephyr loramac-node backend (all entries NULL)
-          radio_ops_lr1110.cpp → our lr11xx_lora.c driver + lr11xx_lora.h
-          radio_ops_lr2021.cpp → our lr20xx_lora.c driver + lr20xx_lora.h
+          radio_ops_lr1110.cpp → our lr11xx_lora.c driver on lora_radio.c
+                                 + lora_radio_zc.c + lr11xx_lora.h
+          radio_ops_lr2021.cpp → our lr20xx_lora.c driver on lora_radio.c
+                                 + lora_radio_zc.c + lr20xx_lora.h
 ```
 
 Compile-time selection via the `CONFIG_ZEPHCORE_RADIO_NATIVE` / `_LR1110` / `_LR2021` / `_SX127X` Kconfig options, resolved in `RadioIncludes.h`. The native SX126x path is the default and covers SX1261/62/68, LLCC68, and the STM32WL integrated sub-GHz radio.
+
+The three native radios run on upstream's shared operation handling, `drivers/lora/native/common/lora_radio.c` (ADR 0016): one
+mutex and one operation in flight (`LORA_RADIO_OP_*`), interrupt work dispatched by the operation, the radio woken
+when an operation claims it and put to rest when it ends. Patch `0021` adds the hooks ZephCore needs (its own
+interrupt work queue per radio, exported op primitives, a CAD op slot, microsecond duty-cycle periods, RX re-armed
+before the callback, failed receptions delivered). The ZephCore operations live beside it in
+`common/lora_radio_zc.c` (`patches/zephyr-new`, built by `0021`): a transmit or CAD takes the radio from a running
+reception and can hand it back (`rx_resume`); `recv_async` / `recv_duty_cycle_async` on a running reception only
+take the callback or re-arm in place; cancel ends any reception; the RX-busy gate and the CAD probe. Each radio
+supplies a `struct lora_radio_zc_ops` (interrupt bits, IRQ peek/clear, CAD start/stop/arm, timing) and two policy
+flags: `dc_no_poll` (no bus access in a duty cycle, LR11xx and LR20xx) and `busy_when_contended` (SX126x); a chip that
+can CAD and then transmit by itself adds `cad_tx_start` (LR20xx CAD_LBT, §5.5.1). The driver data
+starts with `struct lora_radio_data` then `struct lora_radio_zc` (`BUILD_ASSERT` in each driver). The SX126x
+(`0003` chip code, `sx126x_zc.c` for its ops and parked-RX watchdog) and since 2026-11-30 the LR11xx
+(`lr11xx_lora.c`) and the LR20xx (`lr20xx_lora.c`) run on it.
+
+The three native drivers share `zc_lora_timing.h`: the true LoRa bandwidths (`zc_lora_bw_hz()`), the LDRO rule (`zc_lora_ldro()`, symbol time over 16.38 ms; both ends of a link must agree on it), and the RX-busy bounds. Packet SNR reaches `LoRaRadio` in quarter dB from all three native drivers (`last_snr_x4` in the ops table); the SX127x backend reports whole dB. A radio bandwidth is accepted only when `zcRadioBwValid()` (`NodePrefs.h`) knows it as a LoRa bandwidth of the build's radio; every setter and prefs loader uses that one test.
 
 ### 5.2 LoRaRadio State Machine
 
 **TX Flow** (LBT — current default; `cad.mode == LORA_CAD_MODE_LBT` is set unconditionally in `buildModemConfig`):
 1. `startSendRaw()` → `isReceiving()` final gate → `_tx_active = 1` → **skip** `hwCancelReceive()` and leave `_in_recv_mode = 1` so the driver sees state == RX → `configureTx()` → async send.
-2. SX126x `send_async` entry CAS accepts both `REST_STATE → TX` and `RX → TX`, recording `was_rx`. LBT branch issues `set_standby(RC)` then SetCAD. On CAD-busy: in-driver `sx126x_restart_rx` puts the chip back in RX before `-EBUSY` returns. C++ failure path calls `startReceive()`, which the driver's `lora_recv_async` short-circuits when state is already RX.
+2. SX126x `send_async` (`sx126x_zc.c`) claims the radio from rest or from the running reception, which it remembers in `rx_resume`. The LBT branch stops the reception (standby), runs the CAD as `LORA_RADIO_OP_CAD` and waits for the verdict. On CAD-busy or a failed CAD the radio goes back to that reception (`lora_radio_rx_restart()`) before `-EBUSY` returns; from rest it goes back to sleep. C++ failure path calls `startReceive()`, which the driver's `recv_async` short-circuits when a reception is already running.
 3. On TX success: `_in_recv_mode = 0`, TX wait thread blocks on semaphore (5 s timeout).
 4. On DIO1 `TX_DONE` interrupt → signal raised → restart RX → update stats.
+5. Every attempt is counted for `get lbt.stats`: CAD clear (TX started), CAD busy, other driver error, or refused before
+   the driver (not ready, receiving, previous TX winding down). A busy verdict arms a one-max-packet window in which
+   the next reception (good or CRC error) counts as `rx`, evidence the channel really was busy. `getLbtSlotMs()` is the
+   dispatcher's backoff slot: one LBT CAD + 3 ms turnaround (4 symbols by default, 12 ms at SF7/62.5 kHz; the CAD
+   length is `lbtCadSymbolsFor()`, capped so 8 preamble symbols survive it, and `set lbt.cadsym 4|8|16` in LBT-logging
+   builds, LLD 03 §20). With `lbt_logging.conf`
+   every attempt and hold-back is also printed as one `LBT ...` line (`formatLastTxAttempt()` →
+   `Dispatcher::logTxAttempt()` → `packet_log_lbt()`), alongside the packet lines. On SX126x a busy line also carries
+   the RX status latched just before the CAD and the age of the last preamble that gave no header, and each such
+   preamble gets an `fpre` line (`sx126x_lbt_rx_evidence()`, which reads foreign-sync-word evidence; LLD 03 §19).
+   Lines with a packet carry `q=` (ms since it was first queued) and `d=` (the jitter it was queued with), the per-hop
+   delay; `Dispatcher::stampQueued()` keeps them in two `Packet` fields that exist only in LBT-logging builds.
+   Every line ends with the send queue's state: `qn=` packets queued (not the one on the line), `qa=` ms since the
+   oldest was first queued, `free=` unused pool slots, `pfail=` allocations since boot that found the pool empty
+   (`PacketManager::getAllocFails()`). Pool and queue both hold 32, so a full pool, not a full queue, is where
+   packets are lost.
+6. **`cad.ceiling`** (5-59 s, default 15): a packet whose first LBT refusal or final-gate deferral
+   (`Packet::_zc_lbt_since`) is that old is sent through `startSendRawNoLbt()`. `configure()` cancels RX and loads
+   a config with `LORA_CAD_MODE_NONE` (a CAD-mode change needs the chip at rest), the driver transmits without CAD,
+   and the next `configureRx()` restores LBT the same way. The receive gates in steps 1-2 still apply, the
+   duty-cycle budget is never bypassed, and the send does not end the LBT refusal streak. Counted as `ceil:` in
+   `get lbt.stats` (LLD 02 §27, LLD 03 §29, ADR 0006 amendment).
 
 **RX Flow**:
-1. `lora_recv_async()` with callback. SX126x `recv_async` clears `IRQ_ALL` and resets the RX-busy signals on every fresh entry.
+1. `lora_recv_async()` with callback. SX126x RX (re)starts (`rx_start` / `rx_duty_cycle_start` ops) clear `IRQ_ALL` and reset the RX-busy signals; after a packet the reception is re-armed before the callback runs.
 2. ISR writes to 8-slot SPSC ring buffer (drops NEW packet on overflow).
 3. Main thread drains via `recvRaw()`.
 
@@ -409,25 +453,26 @@ isReceiving()
 ```
 
 For SX126x, `hwIsReceiving()` → `sx126x_is_receiving()` reads in this order:
-1. **`data->rx_packet_active`** latch (no SPI). Set by the work handler on `HEADER_VALID`; cleared on every terminal event and RX (re)start. Covers the full payload phase. Bounded by a payload deadline: `header_seen_at_ms` is stamped when the latch is promoted, and once `sx126x_max_payload_ms()` (255-byte airtime at the current SF/BW, CR 4/8, LDRO on, +25% +100 ms) has elapsed the latch is released and the sticky PREAMBLE/SYNC/HEADER bits cleared. Continuous RX has no symbol timer, so without this a `HEADER_VALID` whose packet never completes would hold the TX gate closed until reboot; the DC parked-RX watchdog does not cover it (DC-only, and it treats the latch as a legitimate in-flight packet).
-2. **Mutex-busy conservative** — if the SPI mutex is contended and `state == RX`, return true (the work handler is likely mid-`RxDone`).
-3. **`HEADER_VALID` raw bit** — covers the microseconds between DIO1 firing and the work handler running.
-4. **`PREAMBLE_DETECTED` raw bit with SF-aware grace** — `PREAMBLE_DETECTED` is masked off DIO1 (fires on noise), but visible in the IRQ register. On first observation, `is_receiving` records `data->preamble_seen_at_ms`; subsequent calls return true until either `HEADER_VALID` promotes the latch (timestamp reset) or `(preamble_len + 8) × 2^SF / BW` ms elapses — at which point the bit is explicitly cleared and TX is allowed. Grace scales with SF: ~82 ms at SF8, ~786 ms at SF12.
+1. **`zc.rx_packet_active`** latch (no SPI). Set on `HEADER_VALID` when the interrupt work reads the status (`sx126x_zc_irq_note()`); cleared on every terminal event and RX (re)start. Covers the full payload phase. Bounded by a payload deadline: `header_seen_at_ms` is stamped when the latch is promoted, and once `sx126x_max_payload_ms()` (255-byte airtime at the current SF/BW, CR 4/8, LDRO on, +25% +100 ms) has elapsed the latch is released and the sticky PREAMBLE/SYNC/HEADER bits cleared. Continuous RX has no symbol timer, so without this a `HEADER_VALID` whose packet never completes would hold the TX gate closed until reboot; the DC parked-RX watchdog does not cover it (DC-only, and it treats the latch as a legitimate in-flight packet).
+2. **Mutex-busy conservative** — if the radio mutex is taken and the operation is a reception, return true (the interrupt work is likely mid-`RxDone`).
+3. **Duty-cycle sleep phase** — with `LORA_RADIO_OP_RX_DUTY_CYCLE` and BUSY high, return false without SPI: the chip is asleep, and a status read would wait for the next RX window. `checkSend()` then defers on `isRadioReady()` (`hold-ready`, one slot draw) instead of transmitting at the start of that window (ADR 0006 amendment 2026-11-30). After a preamble the chip stays in RX with BUSY low, so steps 4-5 still run.
+4. **`HEADER_VALID` raw bit** — covers the microseconds between DIO1 firing and the work handler running.
+5. **`PREAMBLE_DETECTED` raw bit with SF-aware grace** — `PREAMBLE_DETECTED` is masked off DIO1 (fires on noise), but visible in the IRQ register. On first observation, `is_receiving` records `zc.preamble_seen_at_ms`; subsequent calls return true until either `HEADER_VALID` promotes the latch (timestamp reset) or `(preamble_len + 8) × 2^SF / BW` ms elapses — at which point the bit is explicitly cleared and TX is allowed. Grace scales with SF: ~82 ms at SF8, ~786 ms at SF12.
 
 The poll path is otherwise non-destructive — IRQ bits are cleared only by the work-handler bulk clear (on any DIO1 event), explicit `clear_irq_status(IRQ_ALL)` at every RX (re)start, the grace-expiry one-bit clear for foreign preambles, and the payload-deadline clear in step 1.
 
 ### 5.2.2 CAD-Timeout Recovery
 
-`Dispatcher::checkSend()` tracks `cad_busy_start` while `isReceiving()` keeps the TX gate closed. If 4 s elapse (`getCADFailMaxDuration()`), the dispatcher calls `_radio->recoverRxState()` and returns. `LoRaRadio::recoverRxState()` does:
+`Dispatcher::checkSend()` tracks `cad_busy_start` while `isReceiving()` keeps the TX gate closed; every reception that ends resets it. If `getRxStuckDuration()` elapses (max(10 s, 3 x max-packet airtime); upstream uses `getCADFailMaxDuration()`, 4 s from the first hold), the dispatcher calls `_radio->recoverRxState()` and then tries the pending transmit. That attempt still passes the final `isReceiving()` gate and the driver's LBT CAD, so a fresh busy reading re-queues it; nothing is transmitted over a CAD busy, except a packet past `cad.ceiling` (§5.2). `LoRaRadio::recoverRxState()` does:
 
 ```cpp
-hwCancelReceive();              // RX → IDLE → STANDBY → SLEEP (REST_STATE)
+hwCancelReceive();              // ends the reception: standby, then sleep
 atomic_set(&_in_recv_mode, 0);  // resync C++ side
 _config_cached = false;         // force full lora_config on the way back
-startReceive();                 // CAS(REST → RX) clears latch + IRQ
+startReceive();                 // fresh entry clears latch + IRQ
 ```
 
-This walks the chip through REST so the driver's `lora_recv_async` entry CAS (`REST_STATE → RX`) actually succeeds — a bare `startReceive()` from `state == RX` would fail with `-EBUSY` and set `_in_recv_mode = 0` while the driver still thinks it's in RX. After recovery, the dispatcher fires `_tx_queued_cb(1, ...)` to re-wake the loop promptly.
+This walks the chip through rest so the next reception is a fresh entry. A bare `startReceive()` on a running reception only takes the new callback (the in-place path), which would leave the stuck IRQ bits and latch as they were.
 
 ### 5.2.3 Received Header Without Payload CRC
 
@@ -442,13 +487,25 @@ In explicit-header mode the chip checks the payload CRC only when the received h
 
 One register or command read per received LoRa frame. GFSK and a CRC-off configuration are unchanged. Evidence and limits: `devdocs/lld/03-radio-contract.md` §15.
 
+### 5.2.4 Heltec SX126x receive workaround
+
+With `CONFIG_ZEPHCORE_SX126X_HELTEC_REG_PATCH`, the driver sets register `0x08B5` bit 0 while awake under its
+configuration lock, before configuration ends in warm sleep. The register joins RX gain and TX modulation in
+the retention list and is reapplied after AGC recalibration. There is no post-RX adapter write. Configuration
+and initialization propagate SPI/retention errors; the void AGC path logs them and completes its normal cleanup.
+
 ### 5.3 Noise Floor EMA
 
 Algorithm in `triggerNoiseFloorCalibrate()`:
 - 8 RSSI samples per tick, take median (insertion-sort midpoint)
-- Threshold filter: reject samples ≥ floor + 14dB (after 8-tick warmup)
+- Confirmation: a seed, or a median ≥ 6 dB below the floor, is read again 10 ms later (the RSSI start-up dip after
+  an RX entry the sampler cannot see); `c` in `get cad.stats`
+- Below thermal noise for the bandwidth (`noise_floor_min_dbm()`, -126 dBm at 62.5 kHz): dropped, never clamped in;
+  `l` in `get cad.stats`
+- Warm-up (8 ticks after the seed): accepts everything, running mean (1/2 .. 1/8)
+- Threshold filter: reject samples ≥ floor + 14dB (after warm-up)
 - Periodic bypass: every 16th tick accepts unconditionally
-- EMA: `floor += round_nearest((sample - floor) / 8)`, clamped to [-120, -50] dBm
+- EMA: `floor += round_nearest((sample - floor) / 8)`, clamped to [thermal minimum, -50] dBm
 
 ### 5.3.1 Adaptive CAD (LBT detPeak calibration)
 
@@ -462,10 +519,12 @@ to the family's per-SF base detPeak, restarts RX, and classifies busy verdicts
 with a ground-truth filter. **Key property:** the probe is *skipped* when RSSI >
 floor+7 dB, so probes only ever sample the quiet/faint regime — the whole loop
 is a faint-rejection tuner and `busy%` is faint-regime, not total occupancy.
-Post-busy classification watches a ~12-symbol window for RX re-sync **or** an
-RSSI climb above floor+guard (the energy path recovers real packets whose
-preamble the probe's RX-restart ate — the fix for the FP over-count that used to
-drive the staircase to the ceiling) → `tp`, else `fp`. Counters decay 6-hourly,
+The probe runs as CAD_RX: on a busy verdict the chip goes straight into Rx on
+the signal (no preamble race), and the driver reports the first terminal event
+within one max-packet airtime: a packet or CRC error → `tp`; a timeout after a
+preamble, header or header error was seen → `u` (real, undecoded; not an FP,
+since 2026-11-09); a timeout with nothing seen → `fp`; no terminal event → the
+sample is withdrawn (`*_cad_rx_outcome()`, LLD 03 §18). Counters decay 6-hourly,
 reset on any RF param change.
 
 With `cad.auto on` the staircase is **knee-seeking**: probes sample op / op−1 /
@@ -474,7 +533,7 @@ op+1 (½/¼/¼); it steps **up** when the level above is ≥`CAD_KNEE_SLOPE_PERM
 (`≤CAD_PLATEAU_CLEAN_PERMILLE`), else holds — slope-based so convergence is
 independent of a site's FP floor. Highest-priority override: **airtime / faint
 cap** — step up when the operating busy rate exceeds `cad_busycap` (percent,
-`set cad.busycap`, default 25, 0=off); self-targeting since only busy nodes
+`set cad.busycap`, default 15, 0=off); self-targeting since only busy nodes
 reach it, and effectively a faint-tolerance dial (lower = reject faint harder).
 Each step needs ≥`CAD_STEP_MIN_PROBES` (120); offset clamped to **−8…+12**
 *narrowed by the driver's own detPeak clamp* (SX126x 12–48, LR11xx 40–100,
@@ -493,7 +552,8 @@ for SX126x (base from Semtech's LBM table, bandwidth-aware), tuned to catch fain
 it. Probe +
 offset plumbing is per-driver extension API (`*_cad_probe`,
 `*_cad_set_peak_offset`, `*_cad_base_peak`); LBT CAD runs 4 symbols (set in
-`buildModemConfig`), drivers scale their blocking-CAD timeout to
+`buildModemConfig`; the SX126x driver encodes the count as the chip's `cadSymbolNum` code, which until build
+20261110f it did not, so SX126x ran 16, LLD 03 §20), drivers scale their blocking-CAD timeout to
 `nSym·Tsym + margin`. CLI: `get cad.stats` (3-rung window, `*`=operating, `bc:`=cap),
 `set cad.auto/offset/probe.interval/busycap/reset`. SX127x: unsupported (no HW
 CAD). Full mental model + tuning: `ADAPTIVE_CAD.md`.
@@ -508,21 +568,24 @@ The custom `lr11xx_lora.c` driver handles several LR1110 firmware bugs:
 - **BUSY-high wedge**: a command racing the autonomous `SetRxDutyCycle` sleep phase can leave the chip BUSY-high with DIO1 low. No IRQ ever fires, so the event-driven driver never re-arms and the node goes permanently deaf. A wedge-recovery watchdog on its own work queue (`lr11xx_wedge`, `K_PRIO_COOP(7)`) checks every 3 s: after 12 s of DIO1 silence it polls the BUSY GPIO continuously for 250 ms, and a dwell with no low edge means a genuine wedge → hardware reset + RX restart. False-positive free by construction — a healthy chip, continuous or duty-cycled, always drops BUSY low within one cycle. Reads the GPIO only (no SPI), so it cannot itself disturb the chip or race the autonomous DC state machine.
 - **Duty-cycle ownership (BUSY is not a mode flag)**: UM §7.2.6 ends the RxDutyCycle loop on exactly three events — a packet (chip returns to the configured fallback, `STDBY_RC`), a host `SetStandby`, or **an NSS falling edge waking the chip from the sleep phase**, for which the manual adds "the user should send the `SetStandby(...)` command". Every host command is an NSS edge, so a command landing in the sleep phase silently ends the cycle: no IRQ, no flag, and every re-arm site hangs off RX_DONE or an error, which cannot fire on a receiver that is no longer listening. The node goes deaf until something independently calls `startReceive()` — which is precisely what the periodic housekeeping tick removed in `fe6e585` (2026-07-28, three days after the 1.16.7 tag) had been doing, and why the duty cycle "worked" in 1.16.7. Measured on a T1000-E 2026-08-24: **10 packets against an SX1262's 94** over 85 minutes with the cycle armed; parity with it off.
 
-  The guard this replaces was a BUSY read before each command, and it cannot be made correct here. BUSY is high in the sleep phase (command fatal) **and** through ordinary Rx (command harmless), so the pin does not distinguish them — 406 of 407 sampler bursts refused with the cycle armed, 76 of 76 with it off — and it is check-then-act regardless, since the chip can enter sleep between the read and the NSS assert. The driver takes ownership instead: `lr11xx_dc_suspend()` / `lr11xx_dc_resume()` bracket any work that must touch the chip, ending the cycle with the `SetStandby` the manual asks for and re-arming explicitly. `is_receiving()` is deliberately *not* bracketed — it runs on the TX gate, where standing the cycle down would end the reception being asked about — and answers from the DIO1-stamped latch with no bus access. Restored parity to 10/10, the sampler to zero refusals, and adaptive CAD from 2 probes in 9 h to ~20 per 5 min. Identical treatment in the LR2021 driver, whose DS §6.3.8 states the same three rules word for word (**untested on hardware** — no X1 available).
+  The guard this replaces was a BUSY read before each command, and it cannot be made correct here. BUSY is high in the sleep phase (command fatal) **and** through ordinary Rx (command harmless), so the pin does not distinguish them — 406 of 407 sampler bursts refused with the cycle armed, 76 of 76 with it off — and it is check-then-act regardless, since the chip can enter sleep between the read and the NSS assert. The driver takes ownership instead: every command that must reach the chip in a duty cycle ends the cycle first with the `SetStandby` the manual asks for and re-arms it explicitly: the RSSI bracket (`lr11xx_rssi_begin()` / `_end()`), RX boost, and the claim of the radio by a transmit, CAD or recalibration (`lora_radio`, LLD 04 §21). `is_receiving()` is deliberately *not* bracketed — it runs on the TX gate, where standing the cycle down would end the reception being asked about — and answers from the DIO1-stamped latch with no bus access. Restored parity to 10/10, the sampler to zero refusals, and adaptive CAD from 2 probes in 9 h to ~20 per 5 min. Identical treatment in the LR2021 driver, whose DS §6.3.8 states the same three rules word for word (**untested on hardware** — no X1 available).
 
-  Two consequences worth keeping straight: the per-packet re-arm skips the standby after RX_DONE (`restart_rx(data, in_standby=true)`) because the chip has already performed it to spec, and the Rx-boost re-apply was dropped from the duty-cycle paths — §7.2.6 saves and restores the device configuration across each wake, so it was a redundant write inherited by analogy from the SX126x, which genuinely does need one (DS §9.6 retention list).
+  Two consequences worth keeping straight: the per-packet re-arm skips the standby after RX_DONE (the driver's `in_standby` flag) because the chip has already performed it to spec, and the Rx-boost re-apply was dropped from the duty-cycle paths — §7.2.6 saves and restores the device configuration across each wake, so it was a redundant write inherited by analogy from the SX126x, which genuinely does need one (DS §9.6 retention list).
 
 - **Stale SPI reply read as data**: a read is two NSS windows (command, then answer) with a BUSY wait between them. `wait_on_busy()` returns immediately on a BUSY that reads low and cannot distinguish "command finished" from "BUSY has not risen yet", so the answer window can clock out the chip's default status / IRQ stream instead of the payload — silently, since the caller parses IRQ bits as a plausible short integer. `lr11xx_hal_read()` therefore checks the stat1 command-status byte it used to discard and re-issues the command (3 attempts) unless it reports `CMD_DATA`. Same guard in the LR2021 HAL; upstream MeshCore hit this as [PR #3261](https://github.com/meshcore-dev/MeshCore/pull/3261).
+- **Boot-time HF_XOSC_START_ERR**: after a POR the chip calibrates before it knows a TCXO is fitted, so a TCXO board latches the bit before the driver sends anything. `lr11xx_hw_init()` logs and clears it before SetTcxoMode, so the error read after Calibrate reports only real failures. It used to warn `System errors at init: 0x0020` on every T1000-E boot (LLD 04 §20).
+- **DIOs driven in sleep**: init and the hardware-reset path send DriveDiosInSleepMode(true), so the IRQ line cannot float during the duty cycle's sleep phase and fake a DIO1 edge (whose handler would put an NSS edge into a live cycle). It needs LR1110 firmware 0x0306 or later; on older firmware the driver logs a warning and relies on the board's `GPIO_PULL_DOWN` on `irq-gpios`, which every LR1110 board has (LLD 04 §19).
 - **RX duty cycle**: wired via `SetRxDutyCycle` MODE_RX, sized by the shared adapter math (same as SX126x). The earlier "broken, 23-40% loss" verdict was a window-sizing bug (over-sleep + no header budget), not a chip defect — default-off, HW-verify before production use.
 
 ### 5.5 SX127x and LR2021 Paths
 
 - **SX127x** (`CONFIG_ZEPHCORE_RADIO_SX127X`): uses Zephyr's loramac-node LoRa backend instead of the native driver (`CONFIG_LORA_MODULE_BACKEND_LORAMAC_NODE`). Patch `0004-lora-sx127x-62k5-bandwidth` adds the 62.5 kHz bandwidth MeshCore defaults to. No RX duty cycle and no RX gain boost on this path. Reference board: TTGO LoRa32 (SX1276).
 - **LR2021** (`CONFIG_ZEPHCORE_RADIO_LR2021`): custom driver in `patches/zephyr-new/drivers/lora/lr20xx/` (copied into the Zephyr tree at configure time, like LR11xx). **Validated on the SenseCAP MeshTracker X1** — RX, TX, LBT and RX duty cycle all confirmed on hardware after a full driver audit (2026-08-12). `promicro_lr2021` builds but is untested; its module was destroyed by overvoltage during bring-up. Notable properties that differ from the SX126x/LR11xx paths:
-  - **Firmware Patch RAM.** DS §22.3 calls the PRAM "highly recommended"; without it the chip runs unpatched. `lr20xx_load_pram()` writes the 560-word image from `0x801000`, activates it with opcode `0x012D`, and verifies the magic word at `0x800FF8` — so the `PRAM loaded:` log line is proof the chip took it, not merely that the writes were accepted. Volatile: reloaded from both reset paths, survives every sleep this driver issues (all with retention).
+  - **Firmware Patch RAM.** DS §22.3 calls the PRAM "highly recommended"; without it the chip runs unpatched. `lr20xx_load_pram()` has the SDK (driver v2.1.0) write the 563-word image (patch version 0x16) from `0x801000` and activate it with opcode `0x012D`, then checks the magic word at `0x800FF8` and that the chip reports the image's version — so the `PRAM loaded:` log line is proof the chip took this patch, not merely that the writes were accepted. Volatile: reloaded from both reset paths, survives every sleep this driver issues (all with retention).
   - **Hardware CAD→TX (`CadExitMode = 0x10`).** The chip runs the LBT CAD and, on a clear channel, transmits itself with no host round-trip. Payload and packet params are staged *before* `SetLoraCAD` and DIO1 stays enabled across it. Bounded by `cad_timeout`, which is 24 bits of 32 MHz periods = **524 ms max Tx timeout** — transmits whose airtime exceeds that take the classic CAD→host→`SetTx` route rather than being truncated (at SF7/BW62.5 the crossover is ~96 bytes).
   - **Front-end calibration is a point calibration, not a band.** `CalibFE` takes up to three individual frequencies (4 MHz steps, bit 15 = LF/HF), unlike the SX126x/LR11xx `CalibrateImage` freq1/freq2 band with datasheet-prescribed edges. It is issued only at config, after a hardware reset, and on the temperature-drift recalibration — never on the Tx/Rx path (DS §6.4.2 keeps the values on chip across retention sleep). (It used to also ride the AGC-reset path; that path no longer exists on this family, and the caller it had explicitly skipped CalibFE anyway, so nothing was lost when it went.) Both 4 MHz neighbours of the operating frequency are calibrated, nearest first, because the SDK rounds the argument up where the chip's own default truncates down.
   - **Side detectors** (multi-SF receive) are LR2021-only; see `lr20xx_configure_side_detectors()`. Mutually exclusive with CAD, whose SF ordering constraint is the inverse.
+  - **Regulator and crystal options from devicetree**, re-sent after every reset by `lr20xx_apply_supply_cfg()`. `regulator-dcdc` switches to the SIMO DC-DC (SetRegMode 0x02), only when the PRAM loaded, since the patch carries the DC-DC workarounds; it is set on the two Seeed EVK boards, whose Wio-LR2021 module fits the LXA/LXB inductor. Every other board stays on the LDO. `xtal-temp-comp` (default `"relative"`) has the chip correct crystal self-heating drift during Tx, and is skipped whenever a TCXO is in use (the chip refuses it). That covers the W12 and both EVKs; the NTC input is never enabled (LLD 05 §20).
   - **Per-packet frequency error** is decoded and accumulated (`get freqerr`) — diagnostic only, nothing acts on it.
   - **Reads are status-checked.** The two-window read (command, BUSY wait, answer) can clock its second window before BUSY rises, in which case the chip streams status / IRQ instead of the payload — `GetRxPacketLength` then returns `irq[31:16]`, exactly 4 with `RX_DONE` set, and a real frame is read out of the FIFO at the wrong length. `lr20xx_spi_read_frame()` accepts an answer only when the stat1 header reports `CMD_DATA`, re-issuing the command otherwise (3 attempts). Safe to retry because the Rx FIFO pop is not on this path (`lr20xx_hal_direct_read_fifo()`, single window, structurally immune).
 
@@ -532,10 +595,13 @@ Why the driver is shaped the way it is. Kept here rather than in comments; the
 code carries only units, datasheet references, and the constraints that would
 break something if violated.
 
-**PA power.** `pa_lf_table[]` is Semtech's `LR20XX_PA_LF_CFG_TABLE`
-(`examples/radio_hal/lr20xx_pa_pwr_cfg.h`, Clear BSD), indexed −10…+22 dBm, and
-`lr20xx_get_pa_cfg_for_power()` mirrors `lr20xx_get_tx_cfg()` from
-`ral_lr20xx_bsp.c`. `half_power`, `pa_duty_cycle` and `pa_lf_slices` are a
+**PA power.** `pa_lf_table[]` is Semtech's `smtc_shield_lr2021_common_pa_lf_pwr_cfg`
+(usp v1.3.0 `examples/radio_hal/pa_tables_lr20xx_common.c`, Clear BSD), its whole-dBm
+entries from −10 to +22 dBm, and `lr20xx_get_pa_cfg_for_power()` mirrors
+`lr20xx_get_tx_cfg()` from `ral_lr20xx_bsp.c`. The table it replaced (the older
+`LR20XX_PA_LF_CFG_TABLE`) was not monotonic between 12 and 16 dBm on the bench.
+`pa_hf_table[]` is the HF table from the same file (−17…+12 dBm), untested on
+hardware (LLD 05 §21). `half_power`, `pa_duty_cycle` and `pa_lf_slices` are a
 **matched triple per target power** — not independent knobs, which is why the
 board-level `pa-hp-sel`/`pa-duty-cycle` devicetree properties were removed. The
 register is half-dBm (DS Table 7-20, the SDK's `power_half_dbm` parameter name,
@@ -544,13 +610,15 @@ an opaque calibration value and transmitted +22 dBm requests at 17.5 dBm. Values
 are chip-level for Semtech's reference design: Semtech applies a per-board
 matching-network correction separately via
 `radio_utilities_get_tx_power_offset()`, which ZephCore does not yet have, so
-absolute radiated power is uncalibrated.
+absolute radiated power is uncalibrated. RadioLib's "optimised" LR2021 table
+(#1768) is deliberately not used. It was measured at 434 MHz, and against its own
+sweep data it delivers about 16.4 dBm for a +22 dBm request (LLD 05 §20).
 
 **Front-end calibration.** DS §6.4.2 stores calibration on chip, and it survives
 every sleep this driver issues (all with retention), so it does **not** belong on
 the Tx/Rx path — Semtech's `ral_lr20xx_init()` calibrates once at init and never
 during operation. It runs only at `lora_config()`, after `lr20xx_hardware_reset()`
-(a chip reset discards it) and in `reset_agc()`. `CalibFE` takes up to three
+(a chip reset discards it) and in `lr20xx_recalibrate()`. `CalibFE` takes up to three
 **point** frequencies in 4 MHz steps, unlike the SX126x/LR11xx `CalibrateImage`
 band pair with datasheet-prescribed edges, so the operating frequency can be used
 directly. The argument is quantised and the SDK rounds **up** where the chip's
@@ -558,7 +626,7 @@ own no-argument default truncates **down**, so both 4 MHz neighbours are
 calibrated, nearest first — sidestepping an undocumented reuse rule. (The
 "±20 MHz" tolerance comes from a BSP comment, not the datasheet.)
 
-**LBT and CAD_LBT.** `lr20xx_do_cad()` uses **LoRa CAD** (`SetLoraCadParams` /
+**LBT and CAD_LBT.** `lr20xx_cad_arm()` uses **LoRa CAD** (`SetLoraCadParams` /
 `SetLoraCAD`) with the per-SF `det_peak` of DS Table 6-19 — not the generic
 RSSI-threshold CAD, which cannot see a LoRa signal below the noise floor. The two
 commands have **different exit-mode encodings**; always use
@@ -567,12 +635,18 @@ CAD→Tx itself, removing ~3.9 ms of host round-trip (measured). Its `cad_timeou
 doubles as the Tx timeout and is 24 bits of 32 MHz periods = **524 ms maximum**,
 so transmits whose airtime exceeds that take the classic host path instead — at
 SF7/BW62.5 the crossover is roughly a 96-byte payload. Without that guard the
-timeout wraps and truncates the packet on air.
+timeout wraps and truncates the packet on air. The driver offers it to the shared
+layer as `cad_tx_start` (`lr20xx_cad_tx_start()` answers `-ENOTSUP` above the
+ceiling); a clear verdict makes the operation the transmit in the interrupt work.
+The packet is written to the TX FIFO *before* the CAD, so a busy verdict leaves it
+there; both send paths therefore clear the FIFO before every write. Without that,
+each busy verdict added one packet of lag to every later transmit until a reset
+(fixed 2026-11-17, LLD 05 §19).
 
 **RX duty cycle.** An NSS falling edge terminates the cycle (DS §6.3.8), so
-incidental pollers must not issue SPI into a sleep window, and TX stands the
-cycle down deliberately via `lr20xx_dc_takeover()`. `restart_rx()` issues
-`SetStandby` before re-arming, because a header or CRC error does **not**
+incidental pollers must not issue SPI into a sleep window, and every claim of
+the radio (transmit, CAD, RSSI, RX boost) stands the cycle down with `SetStandby`
+first. `lr20xx_rx_duty_cycle_start()` issues `SetStandby` before re-arming, because a header or CRC error does **not**
 terminate the loop (§6.3.8 ends it on packet *reception*) and re-arming a live
 cycle is refused — a refusal that latches CMD_ERROR, holds DIO1 high and used to
 drive the safety path into a five-strike hardware reset.
@@ -585,7 +659,7 @@ oversizes its sleep window and drops window-edge preambles regardless of signal
 strength.
 
 **Firmware Patch RAM.** Loaded from both reset paths and verified by the magic
-word at `0x800FF8`, so the `PRAM loaded:` line is proof the chip took the patch
+word at `0x800FF8` and the patch version, so the `PRAM loaded:` line is proof the chip took the patch
 rather than that the writes were accepted. Lost on reset, preserved by retention
 sleep.
 
@@ -641,20 +715,27 @@ contact named `v<node_name>` that exists only toward the connected app.
 Incoming messages receive a redirect to the app's Command Line; commands do
 not run in this chat. The firmware uses it to emit unsolicited notices:
 CLI and button state changes (GPS, buzzer mode, LEDs), button-initiated
-power-off, a one-shot low-battery alert and a restart-reason message
-(every cause `zephcore_boot_reset_cause_str()` can label — offline-queue only,
-so routine power-on "noise" costs nothing over the air). Two causes are silent
-when they are the only ones raised: a debugger reset, and a low-power wake
-(button or GPIO wake from System OFF), which would otherwise announce itself
-after every power cycle. A VBUS wake from System OFF on nRF52840 reports `POR`
-and is not silent. All of them still appear in the boot log.
+power-off, a one-shot low-battery alert, `Прошлое выключение: низкий заряд` at the boot after a low-battery
+shutdown, on a companion with the step counter the day's steps, and sunrise and sunset (`sunset [on|off]`, prefs
+`sun_notice`, on by default). The sun notices need the clock set (not before `FIRMWARE_BUILD_EPOCH`) and a
+position (`node_lat`/`node_lon` not both 0); the main thread's 5 s housekeeping tick runs `sun_notice_tick()`
+(`helpers/sun_notice.h`, host-tested) over `sun_times()`, which reports an event only when one tick to the next
+(at most 10 min apart, forward) crosses it, so a boot, a clock sync or a jump never reports one already past.
+Polar day and night report nothing. A reboot announces nothing: its hardware cause is in the boot log and in
+`get pwrmgt.bootreason`.
 With an app connected, button-initiated power-off queues `Powering off: button`
 on the mesh thread and leaves eight seconds for the app to fetch it before
-System OFF. Without a connected app, shutdown proceeds immediately; the
+System OFF. The RP2040 has no System OFF in Zephyr: `adapters/board/rp2040_poweroff.c` implements
+`z_sys_poweroff()` (Kconfig `ZEPHCORE_RP2040_POWEROFF` selects `HAS_POWEROFF`) by moving clk_ref/clk_sys to
+the crystal, stopping the other clocks, both PLLs and the ROSC, and putting the crystal DORMANT with no GPIO
+wake armed: power-on is RUN or a supply cycle, at hundreds of µA rather than System OFF's ~1 µA. Without a
+connected app, shutdown proceeds immediately; the
 offline queue does not survive System OFF. Power-on after System OFF is the
 `sw0` button by default — the T1000-E lives by its single button. A board
 whose RESET button alone should power it on opts out with
-`zephcore,no-wake-after-poweroff` on its `sw0` node (the T-Echo does).
+`zephcore,no-wake-after-poweroff` on its `sw0` node (the T-Echo and the ThinkNode M1 do). Any key with that
+property also has its GPIO SENSE and latched detect cleared before System OFF, so a SENSE armed by its driver
+(`sense-edge-mask`, the T-Echo touch pad) cannot wake the board either.
 
 **Identity**: seed = `SHA256("zc-vcontact" || self_prv_key || counter)`,
 pubkey = that seed's Ed25519 public point — stable per node, unique per device.
@@ -727,8 +808,7 @@ repeater's `StatsFormatHelper` JSON, so `stats-core`/`stats-radio`/
 `stats-packets` return real data over USB and the v-contact.
 
 **Notices ride the offline queue** — emitted while nothing is connected, they
-are delivered on the first app connect/sync. RAM-backed: lost on reboot (the
-restart-reason message partially compensates) and bounded by
+are delivered on the first app connect/sync. RAM-backed: lost on reboot and bounded by
 `CONFIG_ZEPHCORE_OFFLINE_QUEUE_SIZE`.
 
 **Settings** (companion `v.*` CLI namespace, prefs offsets 152–154 plus
@@ -741,12 +821,39 @@ restart-reason message partially compensates) and bounded by
   once per discharge cycle; re-arms on external power, recovery above
   threshold + 150 mV, or threshold change.
 
+**Alerts group** (server roles, `app/BatteryAlert.cpp`): the low-battery alert, the
+daily `bat.stats` report and the power notices go to `alerts.group`, public
+(`#name`, key = SHA-256 of the name) or private (bare name and a 16-byte key,
+`battery_prefs` record v5). `alerts join` takes a ZJ1 slip (`helpers/JoinToken.h`,
+the format of `tracking join`; `helpers/AlertGroup.h` turns it into the stored
+form) and switches the group at once; after any change the node posts
+`alerts join <slip>` to the new group. Every group command runs remotely too.
+
+**Wait for charge** (`chargewait [on|off]`, `get|set chargewait.threshold`; repeater and
+repeater bridge where auto-shutdown is built): `PowerPolicy` reuses the
+auto-shutdown sampling (30 s, three readings in a row, no start on external
+power) and calls the server loop's hook; `helpers/ChargeWaitPolicy.h` holds the
+prefs transition. Start: forwarding off, GPS off, LEDs off, buzzer off,
+`meshtimesync` on; the previous values go to `prefs.json` (`zc.cw_saved`,
+`zc.cw_buzz`; the buzzer mode is not otherwise a server pref), so a reboot
+mid-wait keeps waiting and re-mutes the buzzer at boot. End: the threshold's
+battery-curve charge + 5 points, then the stored values come back. Entry and
+exit each post a notice to `alerts.group` (`BatteryAlert::noticeMessage()`,
+the auto-shutdown text with another headline); the exit one adds the wait's
+length from `chargewait_since` (RTC seconds at entry). A notice that would
+exceed one 160-byte message shortens the node name, at a UTF-8 boundary. Mid-wait
+the CLI refuses the commands that change the five settings
+(`chargeWaitParksCommand()`, ahead of the role on USB and remote), and the
+server loop drops the GPS button/switch actions; the button UI asks
+`mesh_charge_wait_active()` before an LED or GPS toggle.
+
 **Low-battery policy** (`app/PowerPolicy.cpp`, companion and the server roles,
 UI or headless): the v-contact alert above (companion only) and auto-shutdown
-(`get|set autoshutdown <mV>`, 0 = off; companion default
-`CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS`, **3200 mV on nRF52**, 0 elsewhere
+(`autoshutdown [on|off]` at `autoshutdown.threshold`, kept in
+`auto_shutdown_threshold_mv`; `auto_shutdown_mv` is the live cutoff, 0 = off; companion default
+`CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS`, **3200 mV on nRF52** (3300 with the LiPo profile), 0 elsewhere
 because ESP32 cannot tell USB power from battery; the server roles start with 0
-and, when it fires, post a notice in `messages.group` and power off once it is
+and, when it fires, post a notice in `alerts.group` and power off once it is
 on the air). Both sample every 30 s on the
 housekeeping tick, act on the third low reading in a row, skip on external power,
 and treat anything under 2000 mV as "no battery" (a board without a cell reads
@@ -754,7 +861,11 @@ and treat anything under 2000 mV as "no battery" (a board without a cell reads
 grace (8 s) for it to be fetched; a server has nobody to tell and stores the
 reason (`Low Voltage`) for the next boot instead. The UI only draws the warning
 (`ui_show_low_battery()`). A stored 3300 mV (the old default) is migrated to
-3200 once (`zc.aoff_set`). The policy is wired into the shared server loop
+3200 once (`zc.aoff_set`). The lowest cutoff and wait-for-charge threshold is the board's
+`CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MIN_MILLIVOLTS` (2800; 3200 with the LiPo profile, which is also the
+server-role default there); the prefs sanitizer raises a cutoff saved below it to it and leaves auto-shutdown on.
+The LiPo profile, `CONFIG_ZEPHCORE_BATTERY_LIPO` in a board.conf (ThinkNode M1, M3, M8, T1000-E, LilyGo T-Echo), sets the cutoff to
+3300 on nRF52 and the floor to 3200. The policy is wired into the shared server loop
 (`server_main_common.cpp`), so the threshold is a server CLI command too, and
 `zc.auto_off_mv` / `zc.aoff_set` are common prefs keys rather than
 companion-only ones.
@@ -762,22 +873,50 @@ companion-only ones.
 ### 6.3 RepeaterMesh
 
 Autonomous operation features:
-- **Authentication**: Password-based login with timestamp replay protection (120s window)
+- **Authentication**: Password-based login; replay protection by each client's newest accepted timestamp (`ClientInfo::last_timestamp`, RAM only: logins and CLI must be newer; requests have their own mark, `last_req_timestamp`, which every login resets to its timestamp; a blank-password re-login of a known client moves only that one). At boot every client starts at the node's clock less 10 s (`REPLAY_BOOT_SLACK`), so frames recorded before a reboot do not run again, as long as the clock survives the reboot (RTC chip, or a warm reboot). A CLI text or room post is taken only if it is printable text (UTF-8, tab, LF, CR) followed by nothing but zero padding, or, for a plain text, by its attempt number and the `0x5A` padding hint of zcpfs builds (`StrHelper::isTextThenPadding`); anything else is dropped before the timestamp check. A text that is one of the node's own last 16 CLI replies is dropped too (`ReplyEchoGuard`). A login's password follows the same rule, a blank-password login at or below the client's mark gets no reply, and a login only ever raises a client's role (repeater and room server). A room keep-alive is 9 bytes then zero padding. A path return is taken only with extra type RESPONSE, ACK or the 0xFF filler (`Mesh::onRecvPacket`, every role). Chat nodes apply the same rule to every received text (`BaseChatMesh::onPeerDataRecv`)
 - **Permission levels**: GUEST(0), READ_ONLY(1), READ_WRITE(2), ADMIN(3)
 - **Region filtering**: `RegionMap` with transport key matching per flood packet. Un-scoped floods (`mesh::isUnscopedFlood()`: plain floods, and transport floods with code 0 as upstream 1.18.0) go to the wildcard `*`, whose deny-flood flag and `flood.max.unscoped` apply to both, as upstream since `bd882a2a` (LLD 02 sections 16-17)
-- **Rate limiting**: 4 requests per 120s (discovery), 4 per 180s (anonymous), 4 failed logins per 180s
+- **Rate limiting**: 4 requests per 120s (discovery), 4 per 180s (anonymous), 4 failed logins per 180s: after the fourth no password is checked, the right one included, until the window ends (`RateLimiter::blocked()`). An empty stored admin password matches no login
 - **Node discovery**: answers discovery requests only while forwarding is on. With `advert.interval` and `flood.advert.interval` both `0` the node is hidden and does not answer, as upstream (`isHiddenNode()`); the request still counts against the discovery rate limit
-- **Neighbor tracking**: RSSI/SNR/name/timestamp table (`CONFIG_ZEPHCORE_MAX_NEIGHBOURS`, default 50 slots)
+- **Neighbor tracking**: RSSI/SNR/name/timestamp table (`CONFIG_ZEPHCORE_MAX_NEIGHBOURS`, default 50 slots), with the radio each entry was heard on (always side a outside the forwarder)
+- **Node state**: ACL, regions, transport keys, `FwdFilter`, time sync and neighbours live in a `RepeaterShared` that the role passes in, with the packet manager; the forwarder's two sides share one
 - **Temporary radio params**: `tempradio` command applies freq/bw/sf/cr via `LoRaRadio::setRadioOverride()` (does not mutate `_prefs`); auto-revert timer calls `clearRadioOverride()` to fall back to saved prefs
 - **WiFi+MQTT uplink** (ESP32, `CONFIG_ZEPHCORE_REPEATER_UPLINK`): `RepeaterUplink.cpp` reports packets observer-style while still repeating; configured via `set uplink.*` CLI
+- **No Bluetooth; BLE update by the bootloader**: `boards/common/repeater.conf` sets `CONFIG_BT=n`, so the image carries no BLE host, controller or DFU service, and nothing in it drives the nRF52 RADIO (it stays in its reset state, off). `start ota` on nRF52 writes GPREGRET 0xA8 and resets; the Adafruit bootloader runs BLE DFU with its own stack and takes `<board>-<role>-OTA-<commit>.zip`. The radio is on only while the bootloader is.
+
+### 6.3.1 ForwarderMesh
+
+Two radios, one node (ADR 0015). `app/ForwarderMesh.cpp` builds two `ForwarderSide`s, each a `RepeaterMesh` on its
+own `LoRaRadio` (`lora0` = side a, `lora1` = side b) with its own `StaticPoolPacketManager` send queue, sharing one
+`RepeaterShared` (ACL, regions, transport keys, `FwdFilter`, twin guard, failed-login limiter, time sync, neighbours) and side a's failed-datagram budget and one `SimpleMeshTables`.
+`main_forwarder.cpp` hands `server_main_common.cpp` a `ServerRole` with `mesh_b`/`prefs_b` set, so the server loop
+runs both sides' `loop()` and maintenance, with one TX-drain wake per side.
+
+- **Forward only**: `queueRetransmit()` and `routeDirectRecvAcks()` hand the packet to the other side, which draws
+  the delay from its own LBT window and tracks the retransmit in its own `ContentionTracker`. Nothing is
+  retransmitted on the arrival radio.
+- **Crossing check**: `RepeaterMesh::allowPacketForward()`, which asks the role's `roleAllowsForward()` after its
+  checks and before it records anything (request limit, twin guard), so a packet the forwarder refuses leaves no
+  trace. The forwarder's answer is the direct-next-hop neighbour check (`forwarder::isDirectCollision()`), then
+  `ForwarderRules` (`helpers/ForwarderRules.cpp`). Both decisions and the hold bound are host tested.
+- **Cross-radio hold**: `holdTxForOtherRadio()` defers a side's TX while the other radio reports a packet in
+  progress (`LoRaRadio::isReceivingPacket()`), for at most one maximum-length packet's airtime (`forwarder::holdForOtherRadio()`).
+- **Prefs**: side b in `prefs_b.json`; `forwarder::copySharedPrefs()` keeps the shared fields equal on every save, and again at boot from side a, whose file is written first.
+- **CLI**: `forwarder::routeCliLine()` sends a line to a side by its `.a`/`.b`/`.peer` suffix before
+  `RepeaterMesh::handleCommand()` runs it; `fwd ...` is handled by the node.
+
+Build with `boards/common/forwarder.conf` plus a conf that adds `lora1` (rak4631: `rak13300.conf`). User view:
+`docs/FORWARDER.md`.
 
 ### 6.4 RoomServerMesh
 
-Headless store-and-forward shared message room (BBS). Clients log in with the admin or guest password and post messages; the server pushes each new post to every other logged-in client (per-client sync cursor + ACK). Reuses the repeater's ACL, region filtering, and USB CLI, and its composition root: `main_room_server.cpp` hands `server_main_common.cpp` a `ServerRole`, so the room runs the repeater's deadline-driven loop, where the post push engine is one more deadline (`RoomServerMesh::msUntilNextPush()`). Build with `boards/common/room_server.conf`.
+Headless store-and-forward shared message room (BBS). Clients log in with the admin or guest password and post messages; the server pushes each new post to every other logged-in client (per-client sync cursor + ACK). Reuses the repeater's ACL, region filtering, and USB CLI, and its composition root: `main_room_server.cpp` hands `server_main_common.cpp` a `ServerRole`, so the room runs the repeater's deadline-driven loop, where the post push engine is one more deadline (`RoomServerMesh::msUntilNextPush()`). The post ring is `CONFIG_ZEPHCORE_MAX_UNSYNCED_POSTS` slots (128, RAM only); `room.posts` keeps the newest 1..that many (32 until set) (`helpers/RoomPosts.h` compacts the ring when it shrinks). Build with `boards/common/room_server.conf`.
 
 ### 6.5 ObserverMesh
 
-Listen-only node (ESP32 only): receives LoRa packets and publishes them to an MQTT broker over WiFi STA (`adapters/mqtt/`, `adapters/wifi/`). Never transmits. Configured at runtime via serial CLI (credentials in `observer_creds.cpp`); build with `boards/common/observer.conf`.
+Listen-only node (ESP32 only): receives LoRa packets and publishes them to an MQTT broker over WiFi STA (`adapters/mqtt/`, `adapters/wifi/`). Never transmits. Configured at runtime via serial CLI (credentials in `observer_creds.cpp`); build with `boards/common/observer.conf`. Its event loop runs the Dispatcher's deadline-driven radio maintenance (noise floor, AGC watchdog, image recalibration; no CAD probing) on a one-shot timer, as the servers do.
+
+The observer and the repeater uplink publish the same status JSON (`helpers/MeshcoreJson.h`): `stats` carries `battery_mv`, `uptime_secs`, `debug_flags`, `queue_len`, `noise_floor`, `tx_air_secs`, `rx_air_secs`, `recv_errors`, `packets_recv` and `packets_sent`; `repeat` is top-level. CoreScope derives airtime percentages and the receive-error rate from the deltas of these counters.
 
 ### 6.5.1 KISS modem
 
@@ -796,7 +935,10 @@ deadline. Differences from upstream:
   airtime of a 255-byte packet from the start of CSMA), then reports TX failed; upstream reports it at once.
 - A transmit times out only once the radio has concluded it, as in `Dispatcher::loop()`.
 - `SetRadio` outside the `ZC_RADIO_*` ranges (NodePrefs.h) is refused with `HW_ERR_INVALID_PARAM`.
-- No periodic AGC reset: the radio's own deaf-aware maintenance replaces it, as in every role.
+- No periodic AGC reset: the radio's own deaf-aware maintenance replaces it, as in every role. Protocol v2's AGC
+  interval commands answer `Unsupported` and GetCapabilities leaves bit 0 clear.
+- Protocol v2 FEM control is RX gain only, where the board wires `lna-bypass-gpios` (answered by `KissBoard` in
+  `main_kiss_modem.cpp`, as upstream's board CLI would); boosted RX gain on SX126x, LR11xx and LR2021, not SX127x.
 Radio settings live in RAM only (upstream: the same); the identity is `/lfs/repeater/_main.id`, shared with the
 server roles. No UI: at boot the LEDs are driven off and a display is blanked (`mc_display_off()`, or
 `oled_sleep()` without the display UI), as a server leaves them after its auto-off. Host tests: `UNIT-KISS-*`
@@ -808,11 +950,11 @@ and xiao_esp32c3. Build with `boards/common/kiss_modem.conf`.
 System: `ver`, `board`, `reboot`, `start dfu`, `start ota`, `erase`
 Config: `set name/freq/radio/tx/flood.max/password/...`, corresponding getters
 System (power): `poweroff`/`shutdown`, `get pwrmgt.support/source/bootreason/bootmv`
-GPS: `gps`, `gps on/off/sync/setloc/advert`, `get gps`, `set gps duty <sec>`
+GPS: `gps`, `gps on/off/sync/setloc/advert`, `gps fix/once/period/fix_stats/diag` (upstream's 1.18 GPS CLI, helpers/gps_cli_text.cpp), `gps guard [on|off|accept]`, `gps fence`, `gps ref` (`CONFIG_ZEPHCORE_GPS_GUARD` builds), `get gps`, `set gps duty <sec>`, `get|set advert.loc`
 Sensors: `sensor get/set/list` (upstream's `SensorManager` settings: `gps`)
-Companion extras: `get|set autoshutdown`, `get|set v.contact`, `get|set v.batteryalert`, `help`
+Companion extras: `autoshutdown [on|off]`, `get|set autoshutdown.threshold`, `get|set v.contact`, `get|set v.batteryalert`, `help`
 Stats: `stats-core/stats-radio/stats-packets`, `clear stats`
-Time: `clock`, `clock sync`, `time <epoch>`, `set meshtimesync on/off`
+Time: `clock`, `clock sync`, `time <epoch>`, `meshtimesync [on|off]`
 
 Repeater USB `help`/`?` bypasses the bounded command reply buffer and prints the
 complete role catalogue. Remote mesh admin uses categorical help: `help` lists
@@ -903,7 +1045,7 @@ Loading also range-checks `freq`/`sf`/`bw` and falls back to the compile-time de
 - The SoC light-sleep lock is held only while ACQUIRING (`gps_hold_sleep_lock()`, tracked 1:1), never through standby
 - Boot probe (upstream's GPS detection): the first acquire window since boot must parse a GGA or RMC sentence
   (`zephcore_gnss_rx_count()`) within 10 s, or the module is powered off and `gps_is_available()` is false until the
-  next boot (`gps`: `Can't find GPS`); `prefs.gps_enabled` is kept. For boards whose optional GPS header is empty
+  next boot (`gps`: `Error, gps provider not found`); `prefs.gps_enabled` is kept. For boards whose optional GPS header is empty
   (LLD 10 §21)
 - Boot: servers apply `prefs.gps_enabled` like upstream's `applyGpsPrefs()` (`zc.gps_set` in prefs.json marks it a real choice; older files are upgraded to on once, because older firmware ran the GPS regardless). The observer parks its GPS (`gps_park()`)
 
@@ -914,13 +1056,25 @@ Loading also range-checks `freq`/`sf`/`bw` and falls back to the compile-time de
 - **Duty cycling** (`gps_wake_interval_ms > 0`): after acquiring 5 good fixes the GPS powers down; the state machine wakes it again after the configured standby interval. The fix callback fires and then the GPS sleeps.
 - **Always-on** (`gps_wake_interval_ms == 0`): the GPS never powers down. `consecutive_good_fixes` is reset after each promotion so the 5-fix gate cycles continuously, streaming fresh positions. Flash writes and fix callbacks are rate-limited to once per `gps_acquire_timeout_ms` to avoid hammering storage.
 
-`gps_set_poll_interval_sec(0)` switches to always-on live; persisted via `prefs.gps_interval` (set by `set gps duty 0`).
+`gps_set_poll_interval_sec(0)` switches to always-on live; persisted via `prefs.gps_interval` (set by `set gps duty 0` or `gps period 0`; prefs.json key `gps.int`).
+
+**One-shot (`gps once`, `gps_start_once()`)**
+
+From off, the GPS is powered on for one bounded acquire window (the cold-start one) and powered off again after a validated fix or the timeout, in either mode; `gps_enabled` is true meanwhile, prefs are not written. `gps on` during the window keeps it on (and drops the timeout when always-on); `gps off` ends it. In standby it wakes the GPS, while acquiring it extends the window, both as `gps_request_fresh_fix()`.
+
+**Fix statistics (`gps fix_stats`, `gps_get_fix_stats()`)**
+
+Per acquire window: the time from its start to its first good fix (4+ satellites), last and longest, and the run of windows with a good fix or ending without one. A window cut short by `gps off` counts as neither. RAM only.
+
+**GPS guard (`CONFIG_ZEPHCORE_GPS_GUARD`, off by default, upstream's `GPS_GUARD`)**
+
+`helpers/gps_guard.{h,cpp}` (`GpsGuard`, host-tested) checks every real fix in `gnss_data_cb` under `gps_mutex`: fewer than 4 satellites, HDOP above 4.0, outside the Kconfig region box, outside `gps fence` metres of the reference position (servers: the configured `lat`/`lon`; companions: none) or a jump faster than 250 km/h from the last trusted fix rejects it and restarts the five-fix count; five consecutive fixes within 100 m make it trusted. Only a trusted fix becomes `current_pos` and completes validation, so an untrusted one sets neither the position nor the clock. In `gps_process_event()` the GPS time is checked against the RTC (`gps_set_clock_source()`) before `gps_fix_cb` gets it: a current trusted fix, not before the build day minus one, at most 10 min from a plausible clock, after the first accepted sync only 5 s + 100 ppm of the time since. A rejected time is passed as 0 (position only) and clears `gps_has_time_sync()`, so the app or the mesh may set the clock. The same offset for an hour raises an alert (`gps guard`, a log warning); `gps guard accept` takes the GPS time. Any non-GPS clock set (`time_sync_report()`) drops the drift anchor. prefs.json `gps.guard` / `gps.fence`, upstream's keys, written only by guard builds.
 
 **Timeout split**
 
 Two separate timeouts apply to acquisition:
 
-- `CONFIG_ZEPHCORE_GPS_FIRST_FIX_TIMEOUT_SEC` (default 300s): the cold-start window, used for every acquisition that follows a full power-off: the first one after `gps_enable()` (boot, `gps on`; `gps off` is a full power-off on every board) and every wake from a standby longer than `prefs.gps_standby_max`. Longer to allow almanac download and poor reception.
+- `CONFIG_ZEPHCORE_GPS_FIRST_FIX_TIMEOUT_SEC` (default 300s): the cold-start window, used for every acquisition that follows a full power-off: the first one after `gps_enable()` (boot, `gps on`; `gps off` is a full power-off on every board) and every wake from a standby longer than `prefs.gps_standby_max`. Longer to allow almanac download and poor reception. `gps firstfix` (`prefs.gps_first_fix`, prefs.json `gps.ffix`) overrides it at runtime, `gps_set_first_fix_timeout_sec()`: 0 = no limit (the window ends at a fix; a `gps once` window keeps the Kconfig bound), at most 86400 s. Repeaters take it for the first window after enable only.
 - `CONFIG_ZEPHCORE_GPS_FIX_TIMEOUT_SEC` (default 120s): the normal per-wake timeout for all other acquisitions (warm start).
 
 Like the standby depth, the choice follows from the duty interval alone, never from the board.
@@ -1011,7 +1165,7 @@ the low-battery policy, both keeping their 8 s grace so the notice reaches the a
 **Geofence (`geo`, companion)**
 
 One saved point (`prefs.geo_lat_e7/geo_lon_e7`, via `geo save`, a bare `set geo.center` or `set geo.center <lat>,<lon>`) and one radius in meters
-(`prefs.geo_radius_m`, default 3000, range 50..50000) guard the node itself (ADR 0011). `geo on` pins
+(`prefs.geo_radius_m`, default 300, range 50..50000) guard the node itself (ADR 0017). `geo on` pins
 the GPS at 500 s when it is the only user (see the ownership rules above) and is refused only while a
 point save is running. The toggle persists (`prefs.geo_on`): a stored `on` re-pins the duty at boot and
 the first fix reports the zone state once (`geofence_boot_arm`). `geo save` (also a bare `set geo.center`) is the `wp save` pipeline
@@ -1047,18 +1201,19 @@ not grow.
 ### 7.5 Board (`adapters/board/`)
 
 - Battery ADC with optional regulator-gated voltage divider, 8-sample average (boards with `zephyr,user` ADC node; MG24 has no battery divider, ADC disabled). A board with a fuel gauge (AXP2101) reads voltage and charge from it instead; one with an nPM1300 charger (XIAO nRF54LM20A) reads the voltage from the PMIC's own ADC through the sensor API and takes the percentage from the discharge curve
+- Board hardware with no Zephyr driver is set up by an optional `boards/<platform>/<board>/board_init.c` (compiled in when present, registers itself with `SYS_INIT`). The T-Impulse Plus uses it for its SGM41562 charger on I2C1: charging on, watchdog off at boot, re-asserted every 20 s and reapplied if the chip reset (LLD 10 §22)
 - UF2 bootloader entry via GPREGRET magic (0x57 = UF2, 0xA8 = BLE DFU)
 - TX LED bracketing for LoRa transmissions (gated by the LED master switch below)
 - Bootloader version detection via flash memory scan
 - Battery reading cached 10 s for every caller (UI, telemetry, stats, alerts), under a mutex
-- `powerOff()` (CLI `poweroff`/`shutdown`, UI power-off, low-battery shutdown all end in `zephcore_power_off()`, `board/zephyr_poweroff.c`): UI hook (heartbeat, display), GPS/sensor/buzzer rails off, LoRa held in reset, sw0 SENSE armed (nRF), power latch released, System OFF
+- `powerOff()` (CLI `poweroff`/`shutdown`, UI power-off, low-battery shutdown all end in `zephcore_power_off()`, `board/zephyr_poweroff.c`): UI hook (heartbeat, display), GPS/sensor/buzzer rails off, LoRa held in reset, sw0 SENSE armed (nRF) and SENSE cleared on no-wake keys, then the board's `zephcore,poweroff-gpios` driven inactive (a soft-power latch, or a GPIO-enabled rail the latch would keep on: RAK4631 P1.05 + WB_IO2, RAK3401 1W FEM enable + WB_IO2), System OFF. With `CONFIG_ZEPHCORE_POWER_ON_HOLD_MS` (ThinkNode M8: 1000, its sw0 is button E and its `wake-key2` the encoder push) a wake by sw0 (`RESET_LOW_POWER_WAKE`) boots only if sw0 and `wake-key2` (where the board has it) are held together that long, with 0.5 s to bring both down; otherwise (three 10 ms samples apart in a row), `power_on_hold_check()` (POST_KERNEL 41, before the display, radio and sensor drivers) runs the hardware half of the power-off again (`power_off_hw()`: LoRa reset, wake key armed, power latch, System OFF). A USB plug-in is `RESET_POR` and boots as before
 - Upstream's pwrmgt getters: reset cause from `boot_info`, the last fatal error from `fatal_reboot.c`'s `__noinit` record (reason, pc, lr, thread; resolve pc with `addr2line` on the same build), shutdown reason from the `/lfs/shutdn` marker, battery voltage at boot
 
-**Telemetry** (`REQ_TYPE_GET_TELEMETRY_DATA`, every role, upstream's shape): battery on channel 1, then `sensors.querySensors()` (`adapters/sensors/ZephyrSensorManager.cpp`): GPS position on channel 1 while the GPS is on and has a fix, each environment sensor and power-monitor channel found at boot on its own channel from 2 up (probe order), board-local analog sensors (T1000-E) on channel 1; then the MCU temperature on channel 1 (the SoC's die sensor: the `die-temp0` alias, which is `coretemp` on ESP32-S3/C3/C6, else the Nordic nodelabel `temp`; omitted where there is none: classic ESP32, STM32WL, MG24). Servers give guests battery + MCU temperature only and honour the requester's inverse permission mask, as upstream. Encoded by `helpers/compat/CayenneLPP.h`: upstream's library API and wire format, but values round to the nearest step where the library truncates.
+**Telemetry** (`REQ_TYPE_GET_TELEMETRY_DATA`, every role, upstream's shape): battery on channel 1, then `sensors.querySensors()` (`adapters/sensors/ZephyrSensorManager.cpp`): GPS position on channel 1 while the GPS is on and has a fix, each environment sensor and power-monitor channel found at boot on its own channel from 2 up (probe order), board-local analog sensors (T1000-E) on channel 1; then the MCU temperature on channel 1 (the SoC's die sensor: the `die-temp0` alias, which is `coretemp` on ESP32-S3/C3/C6, else the Nordic nodelabel `temp`; omitted where there is none: classic ESP32, STM32WL, MG24). Power monitors are suspended after probe and resumed only around each read. Of the INA drivers only the INA219 has PM, and its suspend is power-down (`patches/zephyr/0020`); a monitor that fails to wake is left out of that reply. Servers give guests battery + MCU temperature only and honour the requester's inverse permission mask, as upstream. Encoded by `helpers/compat/CayenneLPP.h`: upstream's library API and wire format, but values round to the nearest step where the library truncates.
 
-**Clock** (`adapters/clock/ZephyrRTCClock`): `setCurrentTime()` also writes the hardware RTC when the board has one (coalesced on the system work queue; a time outside 2000-2099 is not written), as upstream's `AutoDiscoverRTCClock` writes its chip; `seedCurrentTime()` is the boot restore, not written back. A chip is adopted at boot only once it is identified (`adapters/clock/ZephyrRTCDiscover.c`), because other parts can answer at the same address: a device is passed over when two reads each show a bit set that the chip's data sheet fixes at zero, or a time field out of range, and a time is restored only from a read in which every field is valid. An RV-3028 cleanly identified in 12-hour mode has its `twelve-hour-bit` cleared first, so the chip converts its own hours. No time is taken from a cleanly identified RV-3028 whose `twelve-hour-bit` register cannot be read or reads FFh, or whose clear or re-read fails. The time is written in each chip's own encoding (the RX8130CE takes a one-hot weekday, `weekday-one-hot` in its descriptor), and an RV-3028 whose descriptor carries `rv3028-eeprom-config` (the RAK12002 on a RAK4631) has that configuration, its backup switchover, stored in the chip's EEPROM. Without a hardware RTC, the last time read is kept in no-init memory (RTC slow memory on ESP32) and restored after a reset that keeps RAM (reboot, crash, watchdog), as upstream's `ESP32RTCClock`; a power cycle starts from 1970 again.
+**Clock** (`adapters/clock/ZephyrRTCClock`): `setCurrentTime()` also writes the hardware RTC when the board has one (coalesced on the system work queue; a time outside 2000-2099 is not written), as upstream's `AutoDiscoverRTCClock` writes its chip; `seedCurrentTime()` is the boot restore, not written back. A chip is adopted at boot only once it is identified (`adapters/clock/ZephyrRTCDiscover.c`), because other parts can answer at the same address: a device is passed over when two reads each show a bit set that the chip's data sheet fixes at zero, or a time field out of range, and a time is restored only from a read in which every field is valid. An RV-3028 cleanly identified in 12-hour mode has its `twelve-hour-bit` cleared first, so the chip converts its own hours. No time is taken from a cleanly identified RV-3028 whose `twelve-hour-bit` register cannot be read or reads FFh, or whose clear or re-read fails. The time is written in each chip's own encoding (the RX8130CE takes a one-hot weekday, `weekday-one-hot` in its descriptor), and an RV-3028 whose descriptor carries `rv3028-eeprom-config` (the RAK12002 on a RAK4631) has that configuration, its backup switchover, stored in the chip's EEPROM. Without a hardware RTC, the last time read is kept in no-init memory (RTC slow memory on ESP32) and restored after a reset that keeps RAM (reboot, crash, watchdog), as upstream's `ESP32RTCClock`; a power cycle starts from 1970 again. `setCurrentTime()` steps to a time at or after the current second and slews to an earlier one (`helpers/ClockSlew.h`, ADR 0013): the clock runs at 11/12 until the lead is gone, never back; a new set during a slew starts from the time shown. The chip is written on a step and once a slew has finished; the no-init backup holds the time shown. `resetCurrentTime()` steps back (`clkreboot` only). The wall clock is the epoch offset plus kernel uptime, so it is as accurate as the system clock: the 32 kHz crystal on nRF52 (+15 to +19 ppm measured on a Wio Tracker L1) and the 40 MHz crystal on ESP32 awake (+24 ppm on a XIAO ESP32-S3), but in ESP32 light sleep the internal RC slow clock, which ran +170 to +490 ppm fast (LLD 13 §17).
 
-**LED master switch** (`helpers/led_gate.{c,h}`, `set leds on|off`, all roles): one process-wide
+**LED master switch** (`helpers/led_gate.{c,h}`, `leds [on|off]`, all roles): one process-wide
 flag every LED driver consults — heartbeat and unread-message LEDs in `helpers/ui/ui_common.c`, the
 `lora-tx-led` in `ZephyrBoard::onBeforeTransmit()`, and the message/shutdown flashes. It lives
 outside the UI layer because `ui_common.c` is only compiled when a UI is enabled, while a headless
@@ -1066,12 +1221,111 @@ repeater still blinks on every transmit. `ui_common.c` overrides the weak `zephc
 hook so a CLI change also stops a lit heartbeat and refreshes the UI's LEDs page. Persisted in
 `NodePrefs.leds_disabled` (companion offset 93; repeater offset 120, magic-encoded — see §13).
 Does not cover the display backlight, which has its own UI brightness setting (`display_brightness`).
+A board with none of the LED aliases the drivers read (`ZEPHCORE_HAS_LEDS` in `helpers/led_gate.h`: `led0`,
+`led1`, `lora-tx-led`, `lora-tx-pwm-led`, `heartbeat-pwm-led`, `low-battery-led`, `ble-status-led`) has no
+LEDs page and no `leds` commands; they are not in its USB, app or remote help either.
+
+**Frontlight as the activity light**: a board with no LED can alias `lora-tx-pwm-led` to its
+`disp_backlight_pwm` (ThinkNode M8). `ZephyrBoard` then hands the TX/RX activity to `ui_radio_flash()` in
+`display.c`, which owns that PWM: the frontlight lights for each transmit (per `leds` and `leds.radio`, at
+the backlight brightness) even with the backlight switched off (`bl off`), never at night (`nightmode`,
+`zephcore_night_active()`); it only yields while the backlight or a lit charge light holds the PWM. The board then has the `leds` commands, and the LEDs switch (on a
+watch, `UI_WATCH`, it is CLOCK → Оповещения → Вспышка instead of the LEDS page; the row cycles
+`leds.radio` off → tx → rx → all). The row is there only where `lora-tx-pwm-led` is `disp_backlight_pwm`
+(`UI_CLK_HAS_FLASH`); a watch with an LED of its own (M1, M5) shows the activity there. The watch's settings rows that have a CLI command post
+`mesh_setting_step()` (a bit in `pending_settings`, since `pending_ui_actions` is full), and the mesh thread runs
+that command through `CompanionMesh::handleCommand`, so the menu and the CLI share one validation and save path.
 
 **LED brightness** (`set leds.brightness 0-100`): a board that aliases `heartbeat-pwm-led` /
 `lora-tx-pwm-led` drives that LED through PWM (`zephcore_led_pwm_write()`), and the PWM alias wins over
 `led0` / `lora-tx-led`. `CONFIG_ZEPHCORE_LED_PWM` follows the aliases: it selects `CONFIG_PWM` and stops
 the server and observer mains from configuring `led0` as a GPIO, because that pin belongs to the PWM
-driver. Persisted in `prefs.json` as `zc.leds_brightness`; it is not part of the legacy binary files.
+driver. Persisted in `prefs.json` as `zc.leds_brightness`; it is not part of the legacy binary files. A new node
+starts at `CONFIG_ZEPHCORE_LED_DEFAULT_BRIGHTNESS` (100; `sensecap_solar` 10).
+
+### 7.5a Accelerometer (`adapters/sensors/AccelStream`, `FallDetector`)
+
+`AccelStream` owns the accelerometer (SC7A20 or the T1000-E's QMA6100P): its power rail, initialisation and
+read-error recovery. Users (`ACCEL_USER_FALL`, `_WRIST`, `_STEPS`) call `accel_stream_start(user, fn)`; the first
+one powers the chip, the last `accel_stream_stop()` powers it down. Samples, in mg and stamped with the uptime they
+were taken at, reach every user in order on the stream's own workqueue (`accel_wq`: an e-paper refresh holds the system
+workqueue longer than the FIFO lasts); a `NULL` sample means the chip was re-initialised
+after five failed reads. The SC7A20 runs at 50 Hz into its 32-deep FIFO in stream mode, emptied every 240 ms (the
+board's INT lines are not wired: the M8 probe found neither on a free nRF pin); the QMA6100P is read one sample per
+20 ms. `FallDetector` is one such user and keeps only its state machine. The SC7A20 has no power switch of its
+own on the M8 (it shares the I2C_EN rail with the RTC), so stopping powers it down by `CTRL_REG1 = 0`; at boot,
+after the users have started, `accel_stream_park()` does the same for a chip no user started that answers its
+ID, since a warm reboot can leave the rail up and the chip sampling.
+
+On a watch (`UI_WRIST_WAKE`, `UI_TAP_WAKE` in `ui_task.h`) `ui_set_motion_wake()` adds two more, started only
+while the clock face is up (`motion_wake_apply()` on the face's show and leave):
+
+- **Wrist raise** (`helpers/wrist_raise.h`): the face (-Z) turns from vertical to within 45 degrees of
+  horizontal inside 0.8 s and holds 0.2 s; once per raise.
+- **Double tap** (`helpers/tap_detect.h`): `accel_stream_tap_start()` switches the SC7A20 to 400 Hz, empties
+  the FIFO every 60 ms, feeds every sample to the detector and hands every 8th to the users, so they still see
+  50 Hz. A knock is a jump of 1.5 g between two samples, the second of a pair needs 0.75 g 80..450 ms later;
+  the pair needs 0.4 s without a jump of 0.75 g before it, 0.35 s without a knock after it and the face up at
+  its first knock. The chip's own click detector is not used: on the M8 it never reported a tap.
+
+Both detectors are pure and pinned by host tests. Either one submits a work item on the system workqueue that
+lights the display as a key press does, only while the clock face is up and the display is off.
+
+A companion with an accelerometer counts steps (`UI_STEP_COUNTER` in `ui_task.h`: ThinkNode M8, M3, T1000-E;
+`helpers/ui/steps.c`, prefs `steps`, off by default; a watch also shows them, `UI_STEPS`): the third user, started
+by `steps_enable()` on the main thread and running whether the face is up or not, so the chip stays on at 50 Hz
+while it is enabled (on the T1000-E, without a FIFO, a read every 20 ms). The detector (`helpers/step_counter.h`, host-tested) takes the magnitude
+through two one-pole low-passes (about 2.5 Hz together) and follows its envelope, highs and lows each drawn back
+to the signal over about 1.3 s. The threshold floats in the envelope's middle, as in Analog Devices' pedometer
+((max + min) / 2): a step is a rise of an eighth of the envelope above the middle and a fall as far below it,
+while the envelope spans at least 100 mg (a walk from about 90 mg either way; noise and 5-10 Hz shaking up to 1 g
+count nothing). Unlike a fixed threshold it follows a weak walk and a pocket, where a step has a second, smaller
+peak. Steps
+0.25 s or less apart are one step, a gap over 2 s ends a walk; a walk counts once 8 steps came in a row, each
+interval within a third of the one before, then every step. The count is an atomic in RAM, lost on a reboot;
+`steps_tick()` on the main thread's housekeeping tick (5 s) zeroes it when the local day (`tz.offset`) changes and
+hands back the day that ended, if the counter was on and the clock moved one day on.
+`companion_steps_process()` then sends `👣 Шаги за DD.MM.YYYY: N` (the date in `date.format`) to the v-contact at
+once and to the tracking group, whether tracking runs or not, at a random point up to 5 min after midnight (as a
+repeater's `bat.stats`), retrying every 10 s while the queue refuses it; a report not yet sent gives way to the
+next day's.
+The face draws it at the left of the AM/PM row; the STEPS page (`UI_PAGE_STEPS`, before STOPWATCH) shows it large, `99 000` with the
+noun under it (`helpers/steps_text.h`, host-tested), and
+toggles the counter, redrawn every second while counting.
+
+### 7.5b Alarm clocks (`helpers/ui/alarm.c`, `helpers/alarm_rules.h`)
+
+`UI_ALARM_CLOCK` (`ui_task.h`: a companion with `CONFIG_ZEPHCORE_UI_BUZZER` that is a watch, `UI_ALARMS`, or has no
+display and a `zephcore,rtc-i2c` chip — ThinkNode M3, Muzi Works R1 Neo, MeshTracker X1; the screens below are
+the watch's only): five alarms in `NodePrefs` (`alarm_on`
+bit mask, `alarm_min`, `alarm_days` with a bit per weekday, Monday first, 0 = once, `alarm_tune`, `alarm_name`
+of up to `ALARM_NAME_SIZE` - 1 UTF-8 bytes, "" for "Будильник N"), set by the `alarm` CLI and the CLOCK page's Будильники
+section, a level per alarm whose first row is the name (`mesh_alarm_step()` → the CLI on the mesh thread), handed to
+`alarm.c` with `alarm_set()` and `alarm_set_name()`. The UI cuts a name to the panel's width. The mesh thread's clock push calls `alarm_tick()`: an alarm rings when its minute
+on one of its days falls between the previous local time and this one (`alarm_due()`, host-tested; a gap over
+`ALARM_CATCH_UP_S` is a clock jump and rings nothing); the caller switches a once alarm off and saves. Ringing
+runs on the system workqueue: `buzzer_play_force()` (past the mute and night mode) again whenever the tune ends,
+on a watch the display kept lit, its backlight blinking twice each second (`mc_display_backlight_blink(2, true)`, at night
+too, at the night brightness), a vibration motor buzzing each second past the notification mode (`haptic_alert()`;
+a no-op without a `ti,drv2605` node), and `render_alarm()` owning the panel, for `ALARM_RING_S`. While it rings the UI takes
+the user's keys (`alarm_input()`; the GPS switch and charger inputs pass): the light key (`INPUT_KEY_L`) stops it,
+any other press snoozes it `ALARM_SNOOZE_S`, and one held `ALARM_HOLD_MS` stops it too (a board without the light
+key). The action code the longpress / multi-tap filters later make of a raw key press taken for the alarm is
+swallowed (`alarm_action_pending`), so a tap does not also arm an SOS or send an advert. `render_alarm()` draws the time and the date where the clock face has them (`face_rows()`, `face_draw_time()`),
+the bell in the messages' row and the name in the uptime's, at twice the font where it fits.
+The same tick sounds the hourly chime (`hourbeep` in the CLI, `chime` in prefs.json, `alarm_set_chime()`): when no alarm fired and none rings and the
+tick passes the top of a local hour (`chime_due()`, host-tested, the same `ALARM_CATCH_UP_S` bound),
+`buzzer_play(MELODY_CHIME)`, which keeps the mute and night mode. The **STOPWATCH** and **TIMER** pages
+(`UI_PAGE_STOPWATCH`, `UI_PAGE_TIMER`, after GPS) drive a stopwatch (`stopwatch.c`, every watch, `UI_WATCH`) and a
+countdown timer (`alarm.c`, `UI_ALARMS`), both in RAM (uptime-based under a spinlock, not saved), on the UI thread.
+STOPWATCH: ENTER starts or pauses it, the light key resets it; one action button enters the page first (`sw_focus`,
+"Держи - открыть"), then a tap starts or pauses, the hold resets and a double tap leaves; each full minute
+it runs, `sw_minute_work` flashes the backlight (`mc_display_backlight_blink(1, false)`) and, with a buzzer, beeps
+once (`buzzer_play(MELODY_PIK)`), both keeping the mute and night mode. TIMER: `tmr_level` 0 the page, 1 its rows (`enum ui_tmr_item`), ENTER runs the highlighted one, the
+encoder walks them, the light key goes back. Lengths step through `TIMER_MINUTES` (`timer_minutes_next()`); readings
+are `timer_format()` (both host-tested). A timer that runs out (`timer_work` on the system workqueue) rings as
+`ALARM_TIMER` (index `ALARM_COUNT`, three short beeps and a pause, `TIMER_TUNE`, named «Таймер»), and a snooze stops it. While one runs and the
+page is up, `ui_pages_refresh_ms()` has the render work draw it again at the next second.
 
 ### 7.6 WiFi / MQTT / TCP Transports
 
@@ -1084,6 +1338,9 @@ driver. Persisted in `prefs.json` as `zc.leds_brightness`; it is not part of the
   each beacon it listens to, and `helpers/pm_esp32_wake.c` refuses a sleep while the MAC's beacon timer is active.
   On light-sleep companion builds the WiFi companion runs with power save too and reports a session at once, so
   the station blocks sleep only while the link is not ready.
+  The station issues the first connect request and retries a failed attempt every 10 s; a link lost after that is
+  reconnected by the ESP32 driver (`CONFIG_ESP32_WIFI_STA_RECONNECT`, on by default since the 2026-11-23 Zephyr pin),
+  which reports the loss as `NET_EVENT_WIFI_DISCONNECT_RESULT` and the recovery as a new connect result.
 - **`adapters/mqtt/ZephyrMQTTPublisher.c`**: MQTT publisher for observed/uplinked packets. It reports its session to
   the station: up at CONNACK, down when the session ends for any reason. Keepalive: PINGREQ once a quarter of
   the 60 s keepalive is left, so a broker that enforces the keepalive without grace does not close an idle
@@ -1107,7 +1364,7 @@ frame (a reply to one app also reaches the other).
 - **`adapters/ble/ZephyrBLE.cpp`** (+ `ble_gatt_layout.cpp`, `ble_dfu.cpp`): BLE NUS. Blocks ESP32 light sleep from
   connect until the link is encrypted (pairing does not survive sleep); an encrypted link and advertising do not
   block it.
-- **`adapters/usb/ZephyrCompanionUSB.cpp`**: USB CDC-ACM, or a plain UART with a `zephcore,companion-uart` chosen node, with the text CLI. Companion builds automatically select the UART backend when that chosen node exists and no native USB OTG companion is declared. This is the Heltec V3 USB-C/CP2102 path; console and shell are removed from the UART by `serial_companion.conf` so they cannot steal its IRQ callbacks.
+- **`adapters/usb/ZephyrCompanionUSB.cpp`**: USB CDC-ACM, or a plain UART with a `zephcore,companion-uart` chosen node, with the text CLI (a line holds up to 255 characters, as on every other role's USB CLI, so `set prv.key` with its 128 hex digits fits). Companion builds automatically select the UART backend when that chosen node exists and no native USB OTG companion is declared. This is the Heltec V3 USB-C/CP2102 path; console and shell are removed from the UART by `serial_companion.conf` so they cannot steal its IRQ callbacks.
 - **`adapters/transport/TcpCompanionTransport.c`**: TCP (port 5000, MeshCore `SerialWifiInterface` framing) on native Linux and on WiFi companions (`app/CompanionWifi.cpp`, `capabilities: wifi: true`)
 - **`adapters/transport/frame_txq.c`**: the TX queue BLE and TCP share (congestion, overflow slot, lossless replies)
 
@@ -1125,12 +1382,12 @@ Two UI frontends share the same plumbing (`helpers/ui/`: display, buzzer, multi-
 - **Joystick UI** (`helpers/ui-joystick/`): 5-way joystick / keypad menu UI, companion only (Wio Tracker L1, Wio L1 1W, GAT562-30S, ThinkNode M9). Keys go through a queue to `JoystickUITask::loop()` **on the main thread**, so its direct `CompanionMesh` calls (through `getMesh()`) are safe. `screens/repeater_admin.cpp` is the remote admin screen.
 
 Both splash implementations preserve the ShadoW overlay: ZephCore logo,
-`MeshCore on Zephyr`, `FIRMWARE_DISPLAY_VERSION` (`v<major>.<minor>.<patch>`) on its own line immediately before
+`MeshCore on Zephyr`, `FIRMWARE_DISPLAY_VERSION` (`v<major>.<minor>.<patch>`, plus ` OTA` when the image has BLE or WiFi OTA) on its own line immediately before
 the build date, and bottom-anchored
 `Tuned by ShadoW`. The button and joystick paths are separate and must both be
 checked during an upstream rebase.
 
-Battery percentage on both UIs is the board's own (`ZephyrBoard::getBattPercent()`: discharge curve, or the fuel gauge). Low-battery policy is not UI: see `app/PowerPolicy.cpp` (the UI only draws `ui_show_low_battery()`). The heartbeat suppresses its three-pulse low-battery warning while the board reports external power; charging nodes keep the normal one-pulse heartbeat. The XIAO nRF52840 charge indicator remains independent on its green LED.
+Battery percentage on both UIs is the board's own (`ZephyrBoard::getBattPercent()`: discharge curve, or the fuel gauge). Low-battery policy is not UI: see `app/PowerPolicy.cpp` (the UI only draws `ui_show_low_battery()`). The heartbeat suppresses its three-pulse low-battery warning while the board reports external power; charging nodes keep the normal one-pulse heartbeat. A board with a `low-battery-led` alias (ThinkNode M3, XIAO nRF52840, ThinkNode M6; T-ECHO has its own scheme) shows the charge level on it in red series while on external power and a full cell as a solid heartbeat LED; the alias may name the heartbeat LED itself (M6), and then both share one pin and one write; the charge indication ignores `leds off` (the heartbeat cycle keeps running unlit under it on these boards); USB presence comes from `charge-usb-detect` when the board has it, otherwise from the board's power-source provider.
 
 ```
 Hardware buttons → Zephyr input subsystem → Longpress filter → Multi-tap filter
@@ -1138,26 +1395,142 @@ Hardware buttons → Zephyr input subsystem → Longpress filter → Multi-tap f
         → render_work (50ms OLED / 200ms EPD debounce) → CFB framebuffer → display
 ```
 
+A button board without a display (`CONFIG_ZEPHCORE_UI_DISPLAY` off: T1000-E, ThinkNode M3, the headless
+repeaters) compiles `ui_task.c` for its gestures and LEDs only: no render, splash, NAV-refresh or double-press
+timers, and the `ui_*` setters that only feed pages (radio, clock, GPS data, heard list, node name, bridge,
+offgrid) have empty bodies. `struct ui_state` keeps for it only what the buttons read (`msg_count`,
+`app_connected`, `gps_switch_*`, `buzzer_mode`, `leds_disabled`); the rest is under `CONFIG_ZEPHCORE_UI_DISPLAY`,
+as are the GEO, waypoint and USB-presence pushes of the companion, the housekeeping tick's page data,
+`ui_push_radio_state()`, and the mesh-thread actions only a screen raises (NAV save and GO!, BLE and offgrid
+toggles, BLE OTA, the joystick UI's brightness, rotation, screen-off, wake-on-message, path-hash and GPS-duty
+saves). `ZEPHCORE_UI_BACKLIGHT_DEFAULT_PCT` depends on the display.
+
 Color TFT panels (T114, T096, Wireless Tracker) are wrapped as 1bpp displays for CFB via the `zephcore,mono-tft` shim (`display_mono_tft.c`).
+
+E-paper (SSD16xx): the auto-off keeps the image and puts the controller in deep sleep (`ssd16xx_deep_sleep()`, patch 0009); a frame drawn while off wakes it and it sleeps again after. Upstream's `GxEPDDisplay::turnOff()` hibernate (#3793).
+
+Companion groups. The companion posts on its own to three groups, each a `struct companion_group` in
+`main_companion.cpp` over its prefs (name, private flag, key hex): tracking (`tracking.*`, default `#tracks`),
+SOS (`sos.*`, default `#sos`: SOS, fall alarm, their cancel and waiting notices) and alerts (`alerts.*`, default
+`#zephcore`: the auto-shutdown message). `companion_group_cli()` serves `get/set <cmd>.group|.group.key|.private`
+and `<cmd> join [<slip>|y]` for all three; `<cmd> join y` binds the group, sets its `GROUP_ANNOUNCE_*` bit in
+`prefs.group_announce` and reboots, and `companion_group_announce_process()` on the housekeeping tick hands
+the group's slip to vContact once the node is back (never to the group), then clears the bit.
 
 ### 8.2 Pages (Button UI)
 
 **Repeater and room server** (`ZEPHCORE_UI_SERVER`, `helpers/ui/ui_task.h`): Status, Radio, Backlight
-(boards with a frontlight supply), LEDs, Shutdown, and DFU on nRF52 and ESP32-S3 (a double press runs
-`start dfu`); a bridge adds Bridge and Bridge info after Radio. Everything a companion owns is not
+(boards with a frontlight supply), LEDs (boards with an LED), OTA on nRF52 (see below), DFU on nRF52 and ESP32-S3, and Shutdown last (a double press runs
+`start dfu`; where the board can tell USB from battery, `ui_external_power_known()`, the page without USB shows
+`Подключи USB-кабель` under `DFU MODE` and takes no press (`ui_pages_dfu_needs_usb()`), repainted when the housekeeping tick's
+`ui_set_external_power()` sees the power change; the joystick UI refuses the confirm with an alert; the
+external-power provider is registered only where `hasUsbPowerDetect()`); OTA (`UI_UPDATE_OTA`) runs `start ota` on a double press,
+no USB needed; a bridge adds Bridge and Bridge info after Radio. Everything a companion owns is not
 compiled in: the messages, feed and quick-reply code (and the `ui_state` they need), the SOS, tracking,
 NAV, off-grid, Bluetooth, WiFi and buzzer-mode pages and their key actions, the SOS hold gesture and the
 Doom easter egg. The button UI of these roles still reaches the mesh only through posted requests: 5 taps
-send a flood advert, the GPS tap and switch run `gps on|off`, the DFU page runs `start dfu`; all are
+send a flood advert, the GPS tap and switch run `gps on|off`, the DFU page runs `start dfu`, the OTA page `start ota`; all are
 applied on the main thread (`MESH_EVENT_UI_ACTION` in `server_main_common.cpp`).
 
-**Companion** (up to 17 pages): Messages, Public, Recent, Radio, Traffic,
-Bluetooth, WiFi (WiFi companion builds only), Advert, GPS, Tracking, SOS,
-Buzzer (if buzzer present), Backlight (e-paper frontlight boards),
-LEDs, Sensors, Offgrid, DFU (nRF52: reboot to the
+**Companion** (up to 18 pages): Messages, Public, Recent, Radio, Traffic,
+Bluetooth, WiFi (WiFi companion builds only), Advert, GPS, Tracking, NAV, GEO (GPS boards; right after NAV: the
+geofence toggle, radius, centre and the zone the last fresh fix puts the node in, pushed by
+`companion_geo_ui_update()` on every fix and change — a distance alone repaints only that page; a press toggles
+geo, a hold — the NAV page's hold — saves the centre through the point-save pipeline as `set geo.center`,
+`ui_set_geo_save()` showing its progress; both UIs take `ui_set_geofence()`/`ui_set_geo_save()` from
+`ui_task.h` — the joystick UI keeps a snapshot for its Tools -> Geofence screen, a build without a display compiles the calls out), SOS,
+Buzzer (if buzzer present; a watch, `UI_WATCH`, has it as CLOCK -> Alerts), Backlight (e-paper
+frontlight boards; CLOCK on a watch),
+LEDs (boards with an LED), Sensors, Offgrid, DFU (nRF52: reboot to the
 BLE DFU bootloader; ESP32 BLE OTA builds: open the BLE OTA window; absent
-elsewhere), Shutdown. Manual shutdown renders `Power OFF` before entering the
+elsewhere), Shutdown. On a watch (`UI_WATCH`, the clock face below) there is no Messages page: the face shows what it did, and
+the first page is Public (the splash hands off there). Manual shutdown renders `ВЫКЛЮЧЕНО` (centred by `mc_display_text_cols()`, UTF-8 characters) before entering the
 shared power-off path; e-paper retains the final frame.
+
+With `CONFIG_ZEPHCORE_UI_CLOCK_FACE` (set for the companion of a board with `CONFIG_ZEPHCORE_WATCH`: ThinkNode M1, M5, M8, LilyGo T-Echo;
+repeaters and room servers have no face) a **clock face** covers the page after `clock.timeout`
+seconds without a press (`clock_timeout_s`, 5..300 from the CLI; 0, `off`, the default, means no face; applied at boot): local `HH:MM`
+in the 6x8 font magnified to the panel (`mc_display_text_scaled()`) — with `clock.format 12`, `H:MM`
+(`ui_format_12h()`) and `AM`/`PM` on the row above, flush with the digits' right; above it, under the top row, an envelope with the
+count of messages waiting for the app (companion, only while there are any; its row is kept), under it the
+sunrise at the left edge and sunset at the right (an arrow up and down off a horizon, `face_sun_draw()`, half a row gap
+above the uptime's row) on today's local date at the node's
+`node_lat`/`node_lon` (`ui_set_face_position()`, pushed by the companion housekeeping; `sun_times()` in
+`helpers/sun_times.h`, the NOAA sunrise equation, host-tested against the almanac within 3 min), in the face's time
+format, or `Полярный день` / `Полярная ночь`, with the uptime then on the bottom row, else the uptime in its place
+(server roles, a node at 0,0), then the date `DD.MM.YYYY` (or `YYYY-MM-DD`, `date.format`) midway between that row
+and the bottom row in the 6x8 font at 3x. The top row has on the left a battery icon,
+terminal to the right, its inside filled to the charge from the left (`face_battery_draw()`, 30x13, 25 px at
+100 %), followed by the percentage, and in the right corner an icon for each thing that is on: BLE (the rune
+between dots while a BLE client is connected), tracking, geofence (`ui_set_geofence()`), navigation and the
+GPS (the pin filled while there is a fix) with the satellites in view, no number at 0 (drawn as last pushed,
+never a repaint of its own: it moves with the minute or any other redraw); no top bar or page dots. A new message count repaints the face silently with the display off, as it does the Messages page.
+It is not a page: navigation is unchanged. On the face a press with the display off only lights it and a press
+while it is lit takes the face down (both consumed like a wake); every other press restarts the wait. It does not
+come up while navigation is active, nor over the NAV, STOPWATCH and TIMER pages (`clock_face_work_handler()`
+re-arms the wait). While it is up, `ui_set_clock()` schedules a render when the minute turns
+over, so it lags the minute by up to one clock push (companion housekeeping, 5 s). E-paper renders with the display off, so the face stays current after the auto-off
+with the backlight off; other panels render only while on.
+
+A rotary encoder (`gpio-qdec` node, `UI_HAS_WHEEL`, `INPUT_REL_WHEEL`: ThinkNode M8) steps once per detent and
+flips the pages, the Public page included. There a short ENTER enters the list (`feed_focus`, the first row,
+Public, highlighted; the hint reads "Нажми для выбора" / "Открыть / E - назад"); then the encoder, reversed (the
+turn that pages forward walks up), walks the conversation list, the open conversation's pages
+(`ui_chat_page_before()` towards the newest) and the quick-reply picker, and ENTER goes one level down as the
+hold does elsewhere (`feed_enter()`: conversation, quick replies, the reply sent). The light key steps back up
+(`feed_back()`: picker, conversation, out of the list) while the display is lit. A turn wakes the display and
+takes the clock face down as a press does. One action button (`ENTER_FROM_HOLD`: LilyGo T-Echo) enters the list
+the same way (`UI_FEED_FOCUS`), as it does the CLOCK menu: the hold enters it and then takes the highlighted row,
+a tap steps the conversations, the open conversation's pages or the picker rows, and a double tap goes one level
+up (`feed_back()`; on the picker it steps back up). Outside the list a tap and a double tap flip the pages.
+
+On an encoder board (`UI_HAS_WHEEL`, as the Public page; ThinkNode M8) the NAV page is entered too: outside it the
+encoder flips pages and a press or hold enters it (`nav_focus`; the page reads "Нажми для выбора"); inside, the
+encoder walks the ten points round both ways (`mesh_wp_step()`, the detents adding up in `pending_wp_steps`), a
+press confirms a pending save or runs GO!/STOP, the hold saves as before, and the light key leaves. A board
+without an encoder keeps its NAV keys, except one action button (`ENTER_FROM_HOLD`: LilyGo T-Echo), which enters
+it too (`UI_FEED_FOCUS`; "Держи - открыть"): the hold enters, then a tap walks the points, a double tap leaves,
+a hold runs GO!/STOP and a 5 s hold saves. Entering pages — Public, NAV, and CLOCK's rows — hangs on `UI_HAS_WHEEL`;
+which pages a watch has instead hangs on `UI_WATCH`.
+
+An **update key** is a board's long-press code `INPUT_KEY_U` (ThinkNode M1: the page button held 1 s, a
+`zephyr,input-longpress` node beside its multi-tap): on external power it reboots into the UF2 bootloader as
+`start dfu` does, on battery it does nothing; the page flip of the release is not reached on USB.
+A **light key** (`INPUT_KEY_L`, ThinkNode M8 button E) only lights the display and backlight for the auto-off
+interval (`mc_display_on()`), the clock face included, which stays up. Held 1 s (the M3 and T1000-E long press)
+on external power (`ui_external_power_present()`) it reboots into the UF2 bootloader as `start dfu` does
+(`light_hold_handler()`, `CONFIG_ZEPHCORE_CLI_DFU`). That bootloader stays up with no timeout once the host mounts
+its drive; on the M8 it is left by ejecting the drive, one RESET press, or unplugging USB and plugging it back in
+with E held (eject and replug come from `tools/bootloader_thinknode_m8/dfu-exit.patch`;
+Adafruit/OTAFIX 0.9.2 ignores an eject).
+
+On a watch (`UI_WATCH`: a companion with `CONFIG_ZEPHCORE_UI_CLOCK_FACE`; the ThinkNode M1, M5, M8, LilyGo T-Echo) a **CLOCK** page takes
+the Backlight page's place, the clock face the Messages page's and CLOCK -> Alerts the Buzzer page's. It nests as the Public page does: ENTER goes from
+the page into its sections (`clk_level` 1: Watchface, Backlight, Format, and Alerts on a board with a buzzer), into a
+section's settings (level 2, `clk_sec`),
+and then steps the highlighted setting; the encoder walks the rows, the light key goes back up (onto the section it
+left). Without an encoder (`!UI_HAS_WHEEL`) the CLOCK, TIMER and STOPWATCH pages measure ENTER as the feed does
+(`enter_measured_page()`): on an entered level a short press steps the rows after `FEED_DOUBLE_MS`, a second inside
+it goes a level up (`menu_tap()`), a hold of `HOME_HOLD_MS` is the ENTER above; on STOPWATCH the short press
+starts/pauses and the hold resets (`UI_MENU_TAPS`). With one action button (`ENTER_FROM_HOLD`) the hold is ENTER, a
+tap (KEY_1) steps an entered level and a double tap (`one_button_double_tap()`) goes a level up. On a watch the
+MESSAGES page is listed but shown only while `clock.timeout` is off (`page_shown()`). Watchface holds Timeout, the clock face delay (`clock.timeout`, `stepClockFaceTimeout()`: off, 5, 10, 15, 20, 30,
+45, 60, 120, 300 s, `mesh_clock_face_timeout_step()`). Alerts is the Buzzer page moved here (that page leaves the watch's menu): Buzzer, On (audible) or Off, a press toggling
+the two whatever motor the board has (`action_buzzer_set()`, the page's own path: confirmation melody, saved).
+Format holds Time (`clock.format`, `clock_12h`: 24h <-> 12h, `mesh_clock_format_toggle()`) and Date
+(`date.format`, `date_iso`: dd.mm.YYYY <-> YYYY-mm-dd, `mesh_date_format_toggle()`, `ui_format_local_date()`). Backlight holds Brightness
+(`stepBacklightLevel()`: 10 ... 100 % -> Off -> 10, Off being `bl off`), Timeout (`bl.timeout`, `stepBacklightWindow()`:
+the lit window 3, 5, 10, 15, 20, 30, 60 s, kept in `bl_window_ms` while the backlight is off) and Charge (`bl.charge`).
+The steps run on the mesh thread (`mesh_bl_timeout_toggle()`, `mesh_bl_window_step()`, `mesh_charge_light_step()`)
+and are saved; the page reads its values back from the display layer (`mc_display_get_backlight_pct()`,
+`mc_display_get_auto_off_window_ms()`, `mc_display_get_charge_light()`). The same settings are in a watch's `help clock` CLI group, after `sunset [on|off]` that every companion lists there
+(`UI_WATCH` in `ui_task.h` gates them, in `CommonCLI` too, so the server roles have none; `steps` is in `help extra`):
+`clock.format`
+(`12|24`), `date.format` (`dd.mm.yyyy|yyyy-mm-dd`; the group lists no ranges in the app and remote help, which
+would not fit 158 bytes with them), and
+`clock.timeout` (the clock face delay, 5-300 s), while `bl [on|off]`, `bl.timeout`, `bl.night_start`/`bl.night_end`
+stay on every board with a controllable backlight and `bl.brightness` on every PWM one — the CLOCK page's Brightness has no CLI twin of its own: it is
+`bl.brightness`.
 
 The **Backlight** page and the `bl [on|off]` command are one switch
 (`setBacklightEnabled()` in `helpers/NodePrefs.h`): off moves `bl_timeout_ms` into
@@ -1166,6 +1539,33 @@ none was kept). `0` means the backlight never lights, message blinks included.
 Every role applies the stored `bl.timeout` at boot, right after the prefs load.
 On joystick and keyboard UIs the screen-off setting sets the lit window only while the backlight is on: it never
 re-lights a backlight that `bl off` switched off.
+
+A backlight is a regulator (`disp_pwr_enable`) or a PWM channel (`disp_backlight_pwm`, a `pwm-leds` child,
+ThinkNode M8); `MC_DISPLAY_HAS_BACKLIGHT` covers both. A PWM one lights at `bl.brightness` (`bl_brightness`,
+1..100 %, default 100), and its Backlight page steps off -> 10 -> 20 ... 100 % -> off (`stepBacklightLevel()`),
+on the companion's mesh thread and on the server roles' main thread (`UI_ACTION_BL_STEP`). A backlight without
+PWM steps its page off -> 3 -> 5 -> 10 -> 15 -> 20 -> 30 -> 60 s -> off (`stepBacklightTimeout()`), the presets of
+the CLOCK page's Timeout (`bl_window_next_s()`, `helpers/backlight_steps.h`); its hint names the next one. The PWM needs an
+instance of its own: channels of one instance share the period, which the buzzer changes.
+`bl.night_start` .. `bl.night_end` (`night_start_min`, `night_end_min`, local minutes) is the night of
+night mode (`nightmode`, `night_mode`): with it on, in the night `display.c` lights a PWM backlight at `bl.night`
+(`bl_night`, 1..100 %, default 10) instead of `bl.brightness`, keeps the message blink and the charge light dark,
+and raises `zephcore_night_active()` (`led_gate.c`, every role), which keeps `ZephyrBoard`'s TX/RX flash dark and
+makes `buzzer_is_quiet()` true (vibration stays; `buzzer_play_force()` still sounds). It wraps midnight when
+the end is earlier, start equal to end is no night, and a clock that is not set is day. The window is
+checked against each clock push (`mc_display_backlight_clock()`, next to `ui_set_clock()` on both role loops),
+so it switches up to one push late. With `CONFIG_ZEPHCORE_UI_CHARGE_BREATH` (ThinkNode M8, which has no charge LED),
+while on external power (`ui_external_power_present()`, polled next to the clock push, full charge included) a
+PWM backlight **breathes** (on by default where there is a PWM backlight and no LED — none of `ZEPHCORE_HAS_LEDS`'s
+aliases —, every role; `bl.charge` in the `light` help) with the display off (`mc_display_backlight_breathe()`): 0 -> `bl.brightness`
+-> 0 along a squared smoothstep in 40 ms steps, 2.4 s each way, held 1 s at the top and 1 s dark at the bottom. `bl.charge` (`charge_light` in prefs,
+`chg_light` in `prefs.json`, `mc_display_set_charge_light()`) picks breathing (`fade`, the default), lit at
+`bl.brightness` (`on`) or dark (`off`); the CLOCK page's Charge and the light key with the display off on external
+power (`mc_display_charge_light_active()`) step it on the mesh thread (`mesh_charge_light_step()`) and save it. Not
+while the backlight is switched off or outside
+the window; the display coming on takes it over (`breath_lock`), the auto-off hands it back, and
+`mc_display_off()` (power-off) ends it dark. In the remote help the backlight lines are `help light`, reached from the
+last line of `ui` on the server roles (their group list is full) and listed among the groups on the companion.
 
 The **Messages** page is the status it has always been — message count,
 link state, offgrid and uptime. The **Public** page holds the conversation
@@ -1180,7 +1580,7 @@ chats — each block alphabetical — and only nodes that can answer
 into the list otherwise. Each row is `Name (unread)` with the count
 dropped at zero and a marker naming what is private: `[G]` a group,
 `[R]` a room — a direct chat is just its name. The selected
-row is a solid band. The bottom row reads `Long press ENTER`.
+row is a solid band. The bottom row reads `Держи - открыть`.
 A channel or contact the app deletes (`CMD_SET_CHANNEL` with another or an empty name, `CMD_REMOVE_CONTACT`)
 leaves the list at once with its messages (`ui_forget_chat`, `ui_chat_remove` in `UiFeed.h`); an open conversation
 closes when the list shrinks. The list lives in RAM and is seeded at boot from the channels and the chat/room contacts.
@@ -1287,12 +1687,17 @@ DFU, Shutdown.
 
 ### 8.3 Multi-Tap Input
 
-Single button; tap-count → key-code mapping comes from the board's devicetree `tap-codes` (up to 5). Typical mapping:
+Single button; tap-count → key-code mapping comes from the board's devicetree `tap-codes` (up to 6). A board
+without a screen:
 - 1 tap → Page next
 - 2 taps → LED heartbeat toggle
 - 3 taps → Notification mode (sound+vibrate → vibrate → silent → sound → …; boards with no motor fall back to a plain on/off toggle)
 - 4 taps → GPS toggle
 - 5 taps → Flood advert (immediate, no delay)
+
+A board with a screen has only `<KEY_1 KEY_LEFT>`: 1 tap → page next, 2 taps → page previous / back. The LEDs,
+the sound, GPS, tracking and advert are its pages' (LEDS, BUZZER, GPS, TRACKING, ADVERT) or its menu's; a hardware
+GPS switch (`INPUT_KEY_G`, ThinkNode M1/M5) is not a tap.
 
 The headless SOS/advert gesture is a capability selected by
 `CONFIG_ZEPHCORE_HEADLESS_SOS_ADVERT_GESTURE`, currently enabled on T1000-E and
@@ -1317,7 +1722,7 @@ On the first page the action key of the two-button boards runs the SOS pair: a s
 without a tone, and the hold inside it starts the SOS (a bare hold arms one too). A running manual SOS owns the
 short press as its cancel; the button takes the pending flag as it queues the cancel, so the next press arms the
 pair again instead of counting as a second cancel, and the action batch runs a cancel before a request queued
-behind it.
+behind it. A board with the clock face has no first (Messages) page, so no SOS pair: its SOS is the SOS page.
 
 ### 8.4 Buzzer and vibration
 
@@ -1376,16 +1781,17 @@ Applied automatically at CMake configure time; a failed patch aborts the configu
 | Patch | Risk | Purpose |
 |-------|------|---------|
 | 0001-lora-lr11xx-lr20xx-build | LOW | Registers the LR11xx and LR20xx drivers in the Zephyr LoRa build |
-| 0003-lora-sx126x-native | **HIGH** | DIO1 work queue, duty cycle, CAD, RX-busy gating, band RSSI/AGC calibration, PA/OCP tuning, extension API |
+| 0003-lora-sx126x-native | **HIGH** | SX126x chip code on the shared operation handling: `lora_radio_ops` (DIO1 work queue, duty cycle, RX re-entry), CAD tables (symbol count encoded as `cadSymbolNum`), band RSSI/AGC calibration, PA/OCP tuning, errata, FEM, chip-level extension API; the ZephCore operations are in `patches/zephyr-new/.../sx126x_zc.c` |
 | 0004-lora-sx127x-62k5-bandwidth | LOW | Adds 62.5 kHz bandwidth to the loramac-node backend |
 | 0005-gnss-config-and-version-query | MEDIUM | Air530Z nav-rate config + `$PCAS06` version query; NMEA generic dump |
 | 0006-blobs-py | LOW | Fix `west blobs fetch` KeyError |
 | 0007-spi-gpio-native-linux | LOW | Wires native-Linux SPI/GPIO drivers into the Zephyr build |
 | 0008-flash-sim-per-node-file | LOW | Flash simulator defaults to per-node settings file (native Linux) |
-| 0009-display-ssd16xx-fill-ram-white | LOW | E-paper full-refresh-to-white anti-ghosting helper |
+| 0009-display-ssd16xx-fill-ram-white | LOW | E-paper helpers: `ssd16xx_fill_ram_white()` (full-refresh-to-white anti-ghosting) and `ssd16xx_deep_sleep()` (deep sleep mode 1 when the screen goes off; the next display call wakes it with a hardware reset and reloads the profile, RAM kept) |
 | 0010-uarte-pm-suspend-bounded-rxto-wait | MEDIUM | Bounds the nRF UARTE STOPRX/RXTO spin on PM suspend; unbounded upstream, wedges the mesh thread |
-| 0017-wifi-esp32-rx-never-block | MEDIUM | ESP32 Wi-Fi RX callback drops a frame instead of waiting 100 ms for a net buffer; the wait livelocked RX under load |
 | 0019-usb-cdc-acm-poll-out-flush | MEDIUM | USB CDC ACM: a full TX buffer is handed to the stack from `poll_out()` and `fifo_fill()`, and only the current buffer counts as free space while the bus is suspended. Without it console bursts are cut at 64 bytes and a companion can hang on its first reply after boot |
+| 0020-sensor-ina219-suspend-power-down | LOW | INA219 PM suspend writes power-down mode (6 uA typ) instead of ADC-off (0.7 mA typ) |
+| 0021-lora-radio-hooks | **HIGH** | Hooks in upstream's shared LoRa operation handling (`lora_radio.c`) for the SX126x, LR11xx and LR20xx, and the build of `lora_radio_zc.c`: interrupt work queue per radio, exported op primitives, CAD op slot, microsecond duty-cycle periods, RX re-armed before the callback, failed receptions delivered (ADR 0016) |
 
 **One patch per file.** No upstream file is touched by more than one patch, so
 apply order is irrelevant and no patch can be anchored inside another's added
@@ -1395,7 +1801,7 @@ in that patch's preamble. `0002` is a deliberate numbering gap. Add a new
 sx126x fix by regenerating `0003`, never by stacking an `0016` on it — see
 `WEST_UPDATE.md`.
 
-New drivers in `patches/zephyr-new/` (LR11xx, LR20xx, native-Linux SPI/GPIO, DTS bindings) are copied — not patched — into the Zephyr tree at configure time.
+New drivers in `patches/zephyr-new/` (LR11xx, LR20xx, the ZephCore operation layer `common/lora_radio_zc.c` and the SX126x part `sx126x_zc.c`, native-Linux SPI/GPIO, DTS bindings) are copied — not patched — into the Zephyr tree at configure time.
 
 ### 9.5 Flash Partition Layouts
 
@@ -1421,16 +1827,17 @@ Build strings: `docs/supported_boards.md`. Flash methods: `docs/BUILDING.md`. Ad
 | Board | SoC | Radio | GPS | Display | Notable extras |
 |-------|-----|-------|-----|---------|----------------|
 | RAK4631 / WisMesh Pocket | nRF52840 | SX1262 | u-blox MAX-7Q (opt) | WisBlock OLED (opt) | I2C sensors |
-| RAK3401 1W | nRF52840 | SX1262+SKY66122 (30dBm) | u-blox MAX-7Q (opt) | - | I2C sensors |
+| RAK3401 1W | nRF52840 | SX1262+SKY66122 (30dBm) | u-blox MAX-7Q (opt) | - | I2C sensors; on a RAK4631 core, its onboard SX1262 is put to cold sleep at boot (`board_init.c`) |
 | RAK WisMesh Tag | nRF52840 | SX1262 | AT6558R | - | Accelerometer, buzzer, multitap |
 | T1000-E | nRF52840 | **LR1110** | AG3335 | - | Buzzer, button, multitap |
 | SenseCAP MeshTracker X1 | nRF52840 | **LR2021** | AG3335M (L1+L5) | - | SPA06 barometer, DRV2605L vibration, YSN8900 RTC, QSPI 8MB, RGB LEDs, buzzer |
-| ThinkNode M1 | nRF52840 | SX1262 | Air530Z | EPD 200x200 (SSD1681) | Buzzer, 2 buttons, QSPI 2MB, RGB LEDs |
-| ThinkNode M3 | nRF52840 | **LR1110** | Yes | - | Buzzer, 2 buttons, RGB LEDs |
+| ThinkNode M1 | nRF52840 | SX1262 | Air530Z | EPD 200x200 (SSD1681) | Clock face, buzzer, 2 buttons, I2C RTC, QSPI 2MB, RGB LEDs |
+| ThinkNode M3 | nRF52840 | **LR1110** | Yes | - | Buzzer, 2 buttons, RGB LEDs, AHT10 (`aosong,aht10`) |
 | ThinkNode M3-MAMA | nRF52840 | **LR1110** | Yes | - | M3 profile; 1 tap Tracking, 1 tap + hold SOS, 2 taps Advert |
 | ThinkNode M6 | nRF52840 | SX1262 | L76K | - | QSPI, RGB LEDs |
+| ThinkNode M8 | nRF52840 | SX1262 | AG3352Q | EPD 200x200 (SSD1681) | Watch: clock face, frontlight, buzzer, encoder + button, SC7A20 (fall), PCF8563 RTC, QSPI 2MB; source-only |
 | Wio Tracker L1 | nRF52840 | SX1262 | L76K | OLED 128x64 (SH1106) | 5-way joystick UI, buzzer, QSPI 2MB |
-| LilyGo T-Echo | nRF52840 | SX1262 (TCXO 1.8V) | L76K | EPD 1.54" (SSD1681) | BME280, QSPI, touch-button backlight |
+| LilyGo T-Echo | nRF52840 | SX1262 (TCXO 1.8V) | L76K | EPD 1.54" (SSD1681) | Clock face, BME280, PCF8563 RTC, QSPI, touch-button backlight |
 | Heltec T114 | nRF52840 | SX1262 | - | TFT 240x135 (ST7789V) | Screenless build via `no_display.conf` |
 | Heltec Mesh Node T096 | nRF52840 | SX1262+KCT8103L PA | UC6580 | TFT 160x80 (ST7735S) | Button, LED, battery ADC |
 | Ikoka Nano 30dBm | nRF52840 | SX1262+PA (30dBm) | - | - | RGB LEDs |
@@ -1523,7 +1930,7 @@ The full set (~50 opcodes, `0x01`–`0x42`) is defined at the top of `app/Compan
 | 0x01 | CMD_APP_START | app version + name (session start) |
 | 0x02 | CMD_SEND_TXT_MSG | txt_type + attempt + timestamp + pubkey_prefix + text |
 | 0x04 | CMD_GET_CONTACTS | [optional 4B `since` lastmod filter] |
-| 0x05 / 0x06 | CMD_GET/SET_DEVICE_TIME | (none) / 4B epoch (forward-only) |
+| 0x05 / 0x06 | CMD_GET/SET_DEVICE_TIME | (none) / 4B epoch (later: step; earlier: slewed, ADR 0013; before the build day: ERR) |
 | 0x07 | CMD_SEND_SELF_ADVERT | [optional type byte: flood/zero-hop] |
 | 0x08 | CMD_SET_ADVERT_NAME | name string |
 | 0x0A | CMD_SYNC_NEXT_MESSAGE | (none) — offline queue peek/confirm |
@@ -1587,8 +1994,8 @@ parse falls back to the legacy file, then to defaults.
 
 **Legacy binary files.** Firmware before `prefs.json` wrote field-by-field binary files: companion
 `/lfs/new_prefs` (272 bytes) and servers `/lfs/repeater/prefs` (311 bytes; `leds_disabled` at 120
-is magic-encoded `0xA0`/`0xA1`). `helpers/PrefsCodec.cpp` reads (and, for tests, writes) both,
-pinned by host tests. On the first boot without `prefs.json` the legacy file is decoded and
+is magic-encoded `0xA0`/`0xA1`). `helpers/PrefsCodec.cpp` decodes both (no encoders),
+pinned by host tests against offset tables in `tests/support/prefs_layout.h`. On the first boot without `prefs.json` the legacy file is decoded and
 `prefs.json` written; the legacy file is **kept**, so a downgrade still boots with the settings as
 they were at the upgrade. Byte maps: `memory/prefs-format.md`.
 
@@ -1630,7 +2037,7 @@ Phone sends CMD_SEND_TXT_MSG via BLE NUS
 Dispatcher::checkRecv() → Mesh::onRecvPacket()
   → flood packet, not for us
     → routeRecvPacket() → allowPacketForward()
-      → RepeaterMesh checks: disable_fwd? flood_max? region filter?
+      → RepeaterMesh checks: disable_fwd? flood_max? region filter? loop? list filter? twin guard? request limit?
         → if allowed: append self hash to path, ACTION_RETRANSMIT_DELAYED
           → re-queued outbound with priority = hop count
 ```
@@ -1642,12 +2049,14 @@ main event loop (every 5s) → Dispatcher::maintenanceLoop()
   → radio->triggerNoiseFloorCalibrate(threshold)
     → guards: in RX? TX active? duty cycle? mid-receive?
     → read 8 RSSI samples, take median
+    → seed, or median ≥ 6 dB below floor: sleep 10 ms, read 8 again, use that median
+    → below thermal minimum for the BW: drop, retry soon
     → first sample: seed directly
-    → warmup (<8 ticks): accept unconditionally
+    → warmup (<8 ticks): accept unconditionally, running mean
     → periodic bypass (every 16th): accept unconditionally
     → otherwise: reject if sample ≥ floor + 14dB
     → EMA: floor += round((sample - floor) / 8)
-    → clamp [-120, -50] dBm
+    → clamp [thermal minimum, -50] dBm
 ```
 
 ---
@@ -1682,7 +2091,7 @@ deliberately diagnostic-only and recover nothing.
 
 | Watchdog | Location | Period | Trigger → action |
 |----------|----------|--------|------------------|
-| SX126x parked-RX | `patches/zephyr/0003-lora-sx126x-native.patch` (`sx126x_dc_watchdog_handler`) | `2×(preamble+8)` symbols, floor 250 ms | Duty-cycle only. Two consecutive samples showing the chip parked in full RX after a false preamble detect → re-arm the DC cycle. Two-strike so a sighting can never fall inside one real packet's preamble→header gap and abort a live reception. Counted by `get dc.restarts`. |
+| SX126x parked-RX | `patches/zephyr-new/drivers/lora/native/sx126x/sx126x_zc.c` (`zc_dc_watchdog_handler`) | `2×(preamble+8)` symbols, floor 250 ms | Duty-cycle only. Two consecutive samples showing the chip parked in full RX after a false preamble detect → re-arm the DC cycle. Two-strike so a sighting can never fall inside one real packet's preamble→header gap and abort a live reception. Counted by `get dc.restarts`. |
 | LR11xx wedge-recovery | `lr11xx_lora.c` (`lr11xx_wedge_watchdog_handler`, own `lr11xx_wedge` queue) | 3 s | DIO1 silent >12 s **and** BUSY continuously high for a 250 ms confirm poll → hardware reset + RX restart. See [5.4](#54-lr1110-driver-errata-workarounds). |
 | Radio stall | `Dispatcher::maintenanceLoop()` | `RADIO_STALL_THRESHOLD_MS` (8 s) | Radio neither in RX nor mid-TX for the whole window → latch `ERR_EVENT_STARTRX_TIMEOUT`. **Diagnostic only.** The bit is surfaced everywhere: repeater/room-server `stats`, binary telemetry, MQTT uplink, and the companion's BLE device-status response. |
 | Contact-dump stall | `main_companion.cpp` housekeeping | housekeeping tick | Dump active and the iterator cursor unmoved across a whole tick → re-post `MESH_EVENT_CONTACT_ITER`. The dump is pumped solely by the BLE/USB tx-idle callback, so one lost kick would strand it silently. |
@@ -1697,9 +2106,9 @@ Timeouts and deadlines that are watchdogs in everything but name:
 
 | Mechanism | Location | Bounds |
 |-----------|----------|--------|
-| RX-latch payload deadline | all three custom radio paths: SX126x `patch 0003` ("Bound the lifetime of the RX-busy latch"), `lr11xx_lora.c`, `lr20xx_lora.c` (`header_seen_at_ms` + `*_max_payload_ms()`) | A `HEADER_VALID` whose packet never completes would pin the TX gate closed and silently mute the node — continuous RX has no symbol timer. Released at 255-byte airtime +25% +100 ms. See [5.2.1](#521-rx-busy-gate-tx-during-rx-prevention). |
+| RX-latch payload deadline | all three custom radio paths: `lora_radio_zc.c` (`lora_radio_zc_is_receiving()`, `*_max_payload_ms()` from each driver) | A `HEADER_VALID` whose packet never completes would pin the TX gate closed and silently mute the node — continuous RX has no symbol timer. Released at 255-byte airtime +25% +100 ms. See [5.2.1](#521-rx-busy-gate-tx-during-rx-prevention). |
 | Stuck-DIO1 counter | `lr11xx_lora.c` and `lr20xx_lora.c` | 5 empty DIO1 cycles → hardware reset. Counting rather than timing; on the LR11xx it complements the wedge watchdog rather than replacing it. |
-| CAD timeout | `Dispatcher::checkSend()` | 4 s (~20 retry attempts) → `ERR_EVENT_CAD_TIMEOUT` + `recoverRxState()`, rather than falling through to TX. See [5.2.2](#522-cad-timeout-recovery). |
+| CAD timeout | `Dispatcher::checkSend()` | 10 s (or 3 max-length packets) of `isReceiving()` busy with no reception ending → `ERR_EVENT_CAD_TIMEOUT` + `recoverRxState()`, then the transmit is tried through the final gate and the driver's LBT CAD (never over a CAD busy). See [5.2.2](#522-cad-timeout-recovery). |
 | Chip-side TX timeout | SX126x `SetTx` deadline (`patch 0003`, "Scale the chip-side Tx timeout from airtime instead of a fixed 10 s"; airtime +25% +500 ms, floored at 10 s, clamped 262143 ms); LR2021 `TIMEOUT` IRQ handler | The chip stops the transmission when this fires, so a fixed value is a truncation, not a safeguard — at SF12/BW62.5 the old flat 10 s cut every packet from 76 bytes up. |
 | Serial partial-frame resync | `ZephyrCompanionUSB.cpp` (`USB_FRAME_TIMEOUT_MS`) | 2 s. Parser-level only — deliberately **not** a session or idle timeout; an idle-but-connected companion sits in `RX_IDLE` indefinitely. |
 | TCP send timeout | `TcpCompanionTransport.c` (`TX_SEND_TIMEOUT_SEC`, `SO_SNDTIMEO`) | 2 s per send. Native Linux and WiFi companions. A peer that can't accept a frame in the window is wedged → close it, rather than hang the whole queue. Needs `CONFIG_NET_CONTEXT_SNDTIMEO`, which `ZEPHCORE_TRANSPORT_TCP` selects; before 1.18.1 it was off, the option silently failed and sends waited up to 10 s per attempt (`NET_SOCKET_MAX_SEND_WAIT`). |
@@ -1718,10 +2127,16 @@ server screens receive the same minute offset. RTC and packet epochs stay UTC.
 ### DFU screen and satellite luminosity
 
 The update page is offered only on screen-equipped nRF companions with DFU
-capability (`Enter DFU Mode`). ESP32 companions have no update screen in either
+capability (`DFU MODE`). ESP32 companions have no update screen in either
 UI. CLI commands and BLE callbacks are unchanged. The nRF board handoff renders
-`DFU Mode`, finalizes the frame and then disables only the backlight. E-Paper
+`DFU MODE`, finalizes the frame and then disables only the backlight. E-Paper
 keeps its final frame; USB/app CLI entry uses the same handoff.
+
+An OTA page comes before DFU (the order ends OTA, DFU, Shutdown) on every nRF52 build with a display, companion and server roles alike
+(`UI_UPDATE_OTA` in `helpers/ui/ui_task.h`; a `BLE OTA` item in the joystick System → Device menu). A
+double press calls `mesh_reboot_to_ota_dfu()`: the companion calls `ZephyrBoard::startOTAUpdate()`, the
+server roles post `UI_ACTION_OTA` and run `start ota` on the main thread. The handoff frame reads
+`OTA MODE` (`ui_show_dfu_mode(text)`). No USB check: the bootloader's DFU is over BLE.
 
 `ZEPHCORE_GPS_SATELLITE_TELEMETRY` restores the self-channel luminosity field
 only on M6 repeater/repeater-bridge. `gps_state_info.satellites` is passed

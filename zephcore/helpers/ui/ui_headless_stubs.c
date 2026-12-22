@@ -36,7 +36,9 @@ WEAK void ui_notify(enum ui_event event)
 }
 
 WEAK void ui_request_render(void) { }
-WEAK void ui_show_dfu_mode(void) { }
+WEAK void ui_show_dfu_mode(const char *text) { (void)text; }
+WEAK void ui_play_update_melody(bool ota) { (void)ota; }
+WEAK void ui_radio_flash(bool on) { (void)on; }
 WEAK bool ui_shutdown_in_progress(void) { return false; }
 
 WEAK void ui_set_msg_count(uint16_t count)
@@ -68,10 +70,10 @@ WEAK void ui_set_radio_stats(uint32_t packets_rx, uint32_t packets_tx,
 }
 
 WEAK void ui_set_gps_data(bool has_fix, uint8_t sats,
-			   int32_t lat_mdeg, int32_t lon_mdeg, int32_t alt_mm)
+			   int32_t lat_e7, int32_t lon_e7, int32_t alt_mm)
 {
 	ARG_UNUSED(has_fix); ARG_UNUSED(sats);
-	ARG_UNUSED(lat_mdeg); ARG_UNUSED(lon_mdeg); ARG_UNUSED(alt_mm);
+	ARG_UNUSED(lat_e7); ARG_UNUSED(lon_e7); ARG_UNUSED(alt_mm);
 }
 
 WEAK void ui_set_battery(uint16_t mv, uint8_t pct)
@@ -159,6 +161,7 @@ WEAK void ui_set_bridge_metrics(uint8_t priority, uint32_t forwarded, uint32_t s
 
 /* Not a no-op: a headless build still has the LoRa TX LED, and the gate that
  * governs it lives outside the UI layer precisely so this case works. */
+WEAK void ui_set_motion_wake(bool wrist, bool tap) { ARG_UNUSED(wrist); ARG_UNUSED(tap); }
 WEAK void ui_set_leds_disabled(bool disabled)
 {
 	zephcore_leds_set_disabled(disabled);
@@ -204,6 +207,8 @@ WEAK void ui_set_power_source_provider(bool (*provider)(void))
 }
 
 WEAK void ui_show_low_battery(bool hold) { ARG_UNUSED(hold); }
+WEAK void ui_show_cli_shutdown(void) { }
+WEAK bool ui_power_off_screen_shown(void) { return false; }
 
 WEAK void ui_refresh_battery(void) { }
 WEAK void ui_invalidate_battery_cache(void) { }

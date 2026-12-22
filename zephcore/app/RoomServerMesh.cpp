@@ -1,4 +1,5 @@
 #include "RoomServerMesh.h"
+#include <helpers/RoomPosts.h>
 
 // ZEPHCORE: platform includes and helpers.
 #include <mesh/Utils.h>
@@ -43,6 +44,7 @@ LOG_MODULE_REGISTER(zephcore_room, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 
 #define CLI_REPLY_DELAY_MILLIS      600
 #define LAZY_CONTACTS_WRITE_DELAY   5000
+#define REPLAY_BOOT_SLACK           10    // seconds below the boot clock where replay marks start
 #define SERVER_RESPONSE_DELAY       300
 #define TXT_ACK_DELAY               200
 
@@ -56,15 +58,6 @@ LOG_MODULE_REGISTER(zephcore_room, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #define PUSH_ACK_TIMEOUT_FACTOR     2000
 #define POST_SYNC_DELAY_SECS        2
 
-
-/* Helper: futureMillis */
-static inline unsigned long futureMillis(uint32_t delta_ms) {
-  return k_uptime_get() + delta_ms;
-}
-
-static inline bool millisHasNowPassed(unsigned long target) {
-  return (int64_t)k_uptime_get() >= (int64_t)target;
-}
 
 static void radio_set_tx_power(uint8_t power_dbm) {
   /* TX power is configured as part of lora_config() in radio_set_params
@@ -112,7 +105,7 @@ void RoomServerMesh::storePost(const mesh::Identity& author, const char* postDat
   strncpy(posts[next_post_idx].text, postData, MAX_POST_TEXT_LEN);
   posts[next_post_idx].text[MAX_POST_TEXT_LEN] = '\0';
   posts[next_post_idx].post_timestamp = getRTCClock()->getCurrentTimeUnique();
-  next_post_idx = (next_post_idx + 1) % MAX_UNSYNCED_POSTS;
+  next_post_idx = (next_post_idx + 1) % postLimit();  // ZEPHCORE: room.posts
 
   next_push = futureMillis(PUSH_NOTIFY_DELAY_MILLIS);
   _num_posted++;
@@ -317,6 +310,10 @@ void RoomServerMesh::logTxFail(mesh::Packet* pkt, int len) {
       pkt->payload_len);
   }
 }
+// ZEPHCORE: ours. LBT diagnostic lines (CONFIG_ZEPHCORE_LBT_LOGGING), helpers/PacketLog.h.
+void RoomServerMesh::logTxAttempt(const mesh::Packet* pkt, const char* outcome, uint32_t retry_ms) {
+  packet_log_lbt(outcome, pkt, getLbtRefusals(), retry_ms, _radio->getNoiseFloor(), _mgr);
+}
 
 // ZEPHCORE: no calcRxDelay() here: rx delay is replaced by the adaptive contention window
 
@@ -337,13 +334,14 @@ const char* RoomServerMesh::getLogDateTime() {
   return tmp;
 }
 
-// ZEPHCORE: ours. Adaptive contention window.
+// ZEPHCORE: ours. Flood and direct forwards: one LBT slot draw (LLD 02 §21).
 uint32_t RoomServerMesh::getRetransmitDelay(const mesh::Packet* packet) {
-  return computeAdaptiveFloodDelay(packet);
+  (void)packet;
+  return computeForwardDelay();
 }
-// ZEPHCORE: ours. Adaptive contention window.
 uint32_t RoomServerMesh::getDirectRetransmitDelay(const mesh::Packet* packet) {
-  return computeAdaptiveDirectDelay(packet);
+  (void)packet;
+  return computeForwardDelay();
 }
 
 // ZEPHCORE: ours. The room server never forwards (UPSTREAM_TRACKER fad11c90).
@@ -385,6 +383,12 @@ void RoomServerMesh::onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret,
   uint32_t sender_timestamp, sender_sync_since;
   memcpy(&sender_timestamp, data, 4);
   memcpy(&sender_sync_since, &data[4], 4);
+  // A password is text, then zero padding; anything else is dropped before it
+  // can move the client's timestamp (LLD 07 section 28).
+  if (len < 8 || !StrHelper::isTextThenPadding(&data[8], len - 8)) {
+    MESH_DEBUG_PRINTLN("onAnonDataRecv: password is not text plus padding");
+    return;
+  }
   data[len] = 0;  // null-terminate the password
 
   ClientInfo* client = nullptr;
@@ -393,6 +397,13 @@ void RoomServerMesh::onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret,
   }
 
   if (client == nullptr) {
+    /* No password is compared, the right one included, while the failed-login
+     * limit is spent: otherwise guessing is limited by airtime only. */
+    if (login_fail_limiter.blocked(getRTCClock()->getCurrentTime())) {
+      LOG_WRN("Room login rate-limited");
+      return;
+    }
+
     /* Constant-time compare against both stored passwords, zero-padded into
      * cleared buffers first. Admin grants ADMIN; the guest/room password grants
      * READ_WRITE; allow_read_only downgrades any other login to GUEST. */
@@ -412,6 +423,8 @@ void RoomServerMesh::onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret,
      * compares above still run unconditionally, so timing is unchanged.
      * allow_read_only below remains the intended way to run an open room. */
     if (_prefs.guest_password[0] == 0) guest_match = false;
+    /* Likewise an empty stored admin password: admin only through the ACL. */
+    if (_prefs.password[0] == 0) admin_match = false;
 
     uint8_t perms;
     if (admin_match) {
@@ -430,6 +443,7 @@ void RoomServerMesh::onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret,
     }
 
     client = acl.putClient(sender, 0);
+    if (client->last_timestamp < _replay_floor) client->last_timestamp = _replay_floor;  // a new entry too
     if (sender_timestamp <= client->last_timestamp) {
       LOG_WRN("Possible login replay attack!");
       return;
@@ -443,12 +457,19 @@ void RoomServerMesh::onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret,
     bool secret_changed = memcmp(client->shared_secret, secret, PUB_KEY_SIZE) != 0;
 
     client->last_timestamp = sender_timestamp;
+    client->last_req_timestamp = sender_timestamp;  // a login clears a forged request mark
     client->extra.room.sync_since = sender_sync_since;
     client->extra.room.pending_ack = 0;
     client->extra.room.push_failures = 0;
     client->last_activity = getRTCClock()->getCurrentTime();
-    client->permissions &= ~0x03;
-    client->permissions |= perms;
+    /* Role assignment only ever escalates (roles are ordered guest < read-only <
+     * read-write < admin), as on the repeater: a login with a weaker password, or
+     * any password under allow_read_only, must not demote an existing member or
+     * admin. Lowering a role belongs to setperm (LLD 07 section 28). */
+    if ((perms & PERM_ACL_ROLE_MASK) > (client->permissions & PERM_ACL_ROLE_MASK)) {
+      client->permissions &= ~PERM_ACL_ROLE_MASK;
+      client->permissions |= perms;
+    }
     memcpy(client->shared_secret, secret, PUB_KEY_SIZE);
 
     /* Upstream schedules the write on every non-guest login; a member logging
@@ -459,6 +480,16 @@ void RoomServerMesh::onAnonDataRecv(mesh::Packet* packet, const uint8_t* secret,
          secret_changed)) {
       if (!dirty_contacts_expiry) dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
     }
+  } else if (sender_timestamp > client->last_timestamp) {
+    // ZEPHCORE: a fresh re-login of a known client (blank password) clears a forged
+    // request mark. It proves no password, so it never moves last_timestamp: the
+    // mark of posts, CLI and login (LLD 07 section 28).
+    client->last_req_timestamp = sender_timestamp;
+  } else {
+    // ZEPHCORE: a blank re-login at or below the mark is a replay: no reply, so no
+    // path return echoing its outer path.
+    LOG_WRN("Possible login replay attack!");
+    return;
   }
 
   if (packet->isRouteFlood()) {
@@ -533,6 +564,14 @@ void RoomServerMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int send
     if (!(flags == TXT_TYPE_PLAIN || flags == TXT_TYPE_CLI_DATA ||
           flags == TXT_TYPE_CLI_COMMAND)) {
       LOG_DBG("onPeerDataRecv: unsupported text type: flags=%02x", flags);
+    } else if (!StrHelper::isTextThenPadding(&data[5], len - 5, flags == TXT_TYPE_PLAIN)) {
+      /* A command or post is text, then zero padding (a post may carry its
+       * attempt number and padding hint); anything else is dropped before it can move the
+       * client's timestamp (LLD 07 section 28). */
+      LOG_DBG("onPeerDataRecv: text is not text plus padding");
+    } else if (_reply_echo.matches(data, 5 + strnlen((const char*)&data[5], len - 5))) {
+      /* One of our own CLI replies coming back with the hash bytes swapped. */
+      LOG_DBG("onPeerDataRecv: text is our own reply");
     } else if (sender_timestamp >= client->last_timestamp) {
       bool is_retry = (sender_timestamp == client->last_timestamp);
       client->last_timestamp = sender_timestamp;
@@ -597,6 +636,7 @@ void RoomServerMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int send
         uint32_t now = getRTCClock()->getCurrentTimeUnique();
         if (now == sender_timestamp) now++;
         memcpy(temp, &now, 4);
+        _reply_echo.note(temp, 5 + text_len);
 
         mesh::Packet* reply = createDatagram(PAYLOAD_TYPE_TXT_MSG, client->id, secret, temp, 5 + text_len);
         if (reply) {
@@ -613,10 +653,16 @@ void RoomServerMesh::onPeerDataRecv(mesh::Packet* packet, uint8_t type, int send
   } else if (type == PAYLOAD_TYPE_REQ && len >= 5) {
     uint32_t sender_timestamp;
     memcpy(&sender_timestamp, data, 4);
-    if (sender_timestamp < client->last_timestamp) {
+    // ZEPHCORE: requests keep their own mark, so a request cannot lock out login
+    // or posting (LLD 07 section 28).
+    if (sender_timestamp < client->last_req_timestamp) {
       LOG_DBG("onPeerDataRecv: possible replay attack");
+    } else if (data[4] == REQ_TYPE_KEEP_ALIVE && len > 9 && !StrHelper::isZeroPadding(&data[9], len - 9)) {
+      // ZEPHCORE: a keep-alive is 9 bytes, then zero padding; anything else is
+      // dropped before it can set sync_since or the mark (LLD 07 section 28).
+      LOG_DBG("onPeerDataRecv: keep-alive is not 9 bytes plus padding");
     } else {
-      client->last_timestamp = sender_timestamp;
+      client->last_req_timestamp = sender_timestamp;
       client->last_activity = getRTCClock()->getCurrentTime();
       client->extra.room.push_failures = 0;
 
@@ -748,8 +794,18 @@ void RoomServerMesh::begin(RepeaterDataStore* store) {
    * begin() — the radio reads freq/bw/sf/cr through _prefs during
    * Mesh::begin() → Dispatcher::begin() → Radio::begin(). */
   mesh::Mesh::begin();
-  _contention.setBackoffMultiplier(_prefs.backoff_multiplier);
   acl.load(_store->getFS(), self_id);
+  /* last_timestamp is RAM only: every client starts at the boot clock less
+   * REPLAY_BOOT_SLACK, so frames recorded before that do not run again after a
+   * reboot (devdocs/lld/07-server-roles.md section 22). */
+  {
+    uint32_t now = getRTCClock()->getCurrentTime();
+    _replay_floor = now > REPLAY_BOOT_SLACK ? now - REPLAY_BOOT_SLACK : 0;
+    for (int i = 0; i < acl.getNumClients(); i++) {
+      acl.getClientByIdx(i)->last_timestamp = _replay_floor;
+      acl.getClientByIdx(i)->last_req_timestamp = _replay_floor;
+    }
+  }
   region_map.load(_store->getFS());
 
   // establish default-scope from persisted default region (if any)
@@ -978,6 +1034,9 @@ void RoomServerMesh::handleCommand(uint32_t sender_timestamp, char* command, cha
       if (mesh::Utils::fromHex(pubkey, hex_len / 2, hex)) {
         if (acl.applyPermissions(self_id, pubkey, hex_len / 2, perms)) {
           if (!dirty_contacts_expiry) dirty_contacts_expiry = futureMillis(LAZY_CONTACTS_WRITE_DELAY);
+          ClientInfo* c = acl.getClient(pubkey, hex_len / 2);  // a new entry starts at the floor
+          if (c && c->last_timestamp < _replay_floor) c->last_timestamp = _replay_floor;
+          if (c && c->last_req_timestamp < _replay_floor) c->last_req_timestamp = _replay_floor;
           strcpy(reply, "OK");
         } else {
           strcpy(reply, "Err - invalid params");
@@ -997,6 +1056,21 @@ void RoomServerMesh::handleCommand(uint32_t sender_timestamp, char* command, cha
       Serial.printf("\n");
     }
     reply[0] = 0;
+  } else if (strcmp(command, "get room.posts") == 0) {  // ZEPHCORE
+    snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3, "room.posts: %d (max %d)", postLimit(), MAX_UNSYNCED_POSTS);
+  } else if (strncmp(command, "set room.posts ", 15) == 0) {  // ZEPHCORE
+    const char* arg = command + 15;
+    char* end = nullptr;
+    long n = strtol(arg, &end, 10);
+    while (end && (*end == ' ' || *end == '\t')) end++;
+    if (arg[0] < '0' || arg[0] > '9' || !end || *end || n < 1 || n > MAX_UNSYNCED_POSTS) {
+      snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3, "ERR: room.posts 1..%d", MAX_UNSYNCED_POSTS);
+    } else {
+      _prefs.room_posts = (uint8_t)n;
+      savePrefs();
+      next_post_idx = room_posts_compact(posts, MAX_UNSYNCED_POSTS, (int)n);
+      snprintf(reply, CLI_REMOTE_REPLY_SIZE - 3, "OK - room.posts %ld", n);
+    }
   } else if (memcmp(command, "room.post", 9) == 0) {
     char* msg = command + 9;
     while (*msg == ' ') msg++;
@@ -1013,11 +1087,11 @@ void RoomServerMesh::handleCommand(uint32_t sender_timestamp, char* command, cha
     BatteryAlert::formatUptime((uint64_t)k_uptime_get(), formatted, sizeof(formatted));
     snprintf(reply, sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE,
              "uptime: %s", formatted);
-  } else if (_battery.handleCommand(command, reply, _board)) {
+  } else if (_battery.handleCommand(command, reply, _board, *getRNG())) {
     // ZEPHCORE: bat and battery.* are answered by BatteryAlert.
   } else if (server_power_command(command, reply,
                                   sender_timestamp ? CLI_REMOTE_REPLY_SIZE - hdr_used : CLI_REPLY_SIZE)) {
-    // ZEPHCORE: get/set autoshutdown.
+    // ZEPHCORE: autoshutdown.
   } else {
     _cli.handleCommand(sender_timestamp, command, reply);
   }
@@ -1032,7 +1106,7 @@ void RoomServerMesh::batteryAlertTick() {
   mesh::GroupChannel channel;
   uint8_t data[BatteryAlert::DATA_SIZE];
   size_t len;
-  if (!_battery.poll(_board, *getRTCClock(), _prefs.node_name,
+  if (!_battery.poll(_board, *getRTCClock(), *getRNG(), _prefs.node_name,
                      tz_offset_minutes(_prefs.tz_offset), channel, data, len)) return;
   mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, len);
   if (!pkt) {
@@ -1048,7 +1122,8 @@ bool RoomServerMesh::sendShutdownNotice(uint16_t battery_mv) {
   mesh::GroupChannel channel;
   uint8_t data[BatteryAlert::DATA_SIZE];
   size_t len;
-  _battery.shutdownMessage(_board, *getRTCClock(), _prefs.node_name, battery_mv, channel, data, len);
+  _battery.noticeMessage(_board, *getRTCClock(), _prefs.node_name, battery_mv, "Отключение!",
+                         nullptr, channel, data, len);
   mesh::Packet* pkt = createGroupDatagram(PAYLOAD_TYPE_GRP_TXT, channel, data, len);
   if (!pkt) {
     LOG_WRN("Shutdown notice: no packet available");

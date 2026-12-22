@@ -38,8 +38,11 @@ LOG_MODULE_REGISTER(zephcore_ui_actions, CONFIG_ZEPHCORE_UI_ACTIONS_LOG_LEVEL);
 #include "buzzer.h"
 #include <joystick_ui_hooks.h>
 #include "ui_mesh_actions.h"
+#include <helpers/led_gate.h>
+#include <helpers/tz_offset.h>
 #include "ui_radio_state.h"
 #include "ui_timezone.h"
+#include "alarm.h"
 
 /* UI action bit flags — set from input thread, consumed by mesh event loop */
 #define UI_ACTION_FLOOD_ADVERT      BIT(0)
@@ -73,14 +76,23 @@ extern "C" bool companion_sos_cancel_take(void);
 extern "C" void companion_sos_cancel_from_ui(void);
 extern "C" void companion_fall_alarm_acknowledge_from_ui(void);
 extern "C" void companion_tracking_toggle_from_ui(void);
+extern "C" void companion_geo_toggle_from_ui(void);
+extern "C" void companion_geo_save_from_ui(void);
 extern "C" bool companion_tracking_gps_control_allowed(void);
 extern "C" void companion_home_save_from_ui(void);
 extern "C" void companion_nav_toggle_from_ui(void);
-extern "C" void companion_wp_cycle_from_ui(void);
+extern "C" void companion_wp_cycle_from_ui(int steps);
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 extern "C" void companion_quick_reply_send_from_ui(int slot, const char *chat_name,
 						   bool is_group);
 #endif
+#define UI_ACTION_BLE_OTA_OPEN      BIT(25)
+#define UI_ACTION_BL_WINDOW_STEP    BIT(26) /* ZEPHCORE: clock settings */
+#define UI_ACTION_CHARGE_STEP       BIT(27)
+#define UI_ACTION_CLOCK_FORMAT      BIT(28)
+#define UI_ACTION_DATE_FORMAT       BIT(29)
+#define UI_ACTION_FACE_TIMEOUT_STEP BIT(30)
+#define UI_ACTION_GEO_TOGGLE        BIT(31) /* ZEPHCORE: the GEO page */
 
 /* Module-local pointers, set by init */
 static CompanionMesh *s_mesh;
@@ -93,18 +105,32 @@ static uint32_t s_mesh_event_ui_action;
 
 /* Atomic UI action flags — set from input thread, consumed in mesh event loop */
 static atomic_t pending_ui_actions;
+/* BIT(enum mesh_setting): pending_ui_actions has no bit left. */
+static atomic_t pending_settings;
+/* BIT(alarm * MESH_ALARM_FIELDS + field). */
+static atomic_t pending_alarm;
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+/* The GEO page's centre save: pending_ui_actions has no bit left. */
+static atomic_t pending_geo_save;
+/* Waypoint steps since the mesh thread last took them (encoder detents add up). */
+static atomic_t pending_wp_steps;
+#endif
 
 /* Pending state for toggle actions (pass the value to mesh thread).
  * Written before atomic_or on pending_ui_actions, read after atomic_clear,
  * so the atomic provides ordering. Using atomic_t for portability. */
 static atomic_t pending_gps_enabled;
 static atomic_t pending_buzzer_mode;
-static atomic_t pending_offgrid_enabled;
 static atomic_t pending_leds_disabled;
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+static atomic_t pending_offgrid_enabled;
 static atomic_t pending_ble_disabled;
+#endif
 #if defined(CONFIG_ZEPHCORE_COMPANION_WIFI)
 static atomic_t pending_wifi_enabled;
 #endif
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+/* Settings only a screen changes (the joystick UI's menus). */
 static atomic_t pending_brightness;
 static atomic_t pending_wake_on_msg;
 static atomic_t pending_screen_off_secs;
@@ -112,7 +138,6 @@ static atomic_t pending_path_hash_mode;
 static atomic_t pending_gps_duty_sec;
 static atomic_t pending_display_rotate;
 static atomic_t pending_input_rotate;
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 static atomic_t pending_qr_slot;
 static atomic_t pending_qr_group;
 /* Written before atomic_or on pending_ui_actions like the rest. */
@@ -181,6 +206,23 @@ extern "C" void mesh_tracking_toggle(void)
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+/* The GEO page and the NAV waypoints: screen-only actions. */
+extern "C" void mesh_geo_toggle(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_GEO_TOGGLE);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_geo_save_request(void)
+{
+	atomic_set(&pending_geo_save, 1);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+#endif
+
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+/* The NAV page's save and GO!. */
 extern "C" void mesh_home_save_request(void)
 {
 	atomic_or(&pending_ui_actions, UI_ACTION_HOME_SAVE);
@@ -192,12 +234,21 @@ extern "C" void mesh_nav_toggle(void)
 	atomic_or(&pending_ui_actions, UI_ACTION_NAV_TOGGLE);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+#endif
 
-extern "C" void mesh_wp_cycle(void)
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+extern "C" void mesh_wp_step(int dir)
 {
+	atomic_add(&pending_wp_steps, dir);
 	atomic_or(&pending_ui_actions, UI_ACTION_WP_CYCLE);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+
+extern "C" void mesh_wp_cycle(void)
+{
+	mesh_wp_step(1);
+}
+#endif
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 extern "C" const char *mesh_quick_reply_text(int slot)
@@ -241,15 +292,16 @@ extern "C" void mesh_gps_set_enabled(bool enable)
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+/* The BLE page's toggle. */
 extern "C" void mesh_ble_set_enabled(bool enable)
 {
-#if IS_ENABLED(CONFIG_BT)
-	zephcore_ble_set_enabled(enable);
-#endif
+	/* Bluetooth host calls run on the mesh thread (LLD 11 §21). */
 	atomic_set(&pending_ble_disabled, enable ? 0 : 1);
 	atomic_or(&pending_ui_actions, UI_ACTION_BLE_TOGGLE);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+#endif
 
 #if defined(CONFIG_ZEPHCORE_COMPANION_WIFI)
 extern "C" void mesh_wifi_set_enabled_and_restart(bool enable)
@@ -260,6 +312,7 @@ extern "C" void mesh_wifi_set_enabled_and_restart(bool enable)
 }
 #endif
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 extern "C" void mesh_save_brightness(uint8_t brightness)
 {
 	atomic_set(&pending_brightness, (atomic_val_t)brightness);
@@ -286,6 +339,7 @@ extern "C" void mesh_save_screen_off_secs(uint16_t secs)
 	atomic_or(&pending_ui_actions, UI_ACTION_SCREEN_OFF_SAVE);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+#endif
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 extern "C" void mesh_bl_timeout_toggle(void)
@@ -293,10 +347,66 @@ extern "C" void mesh_bl_timeout_toggle(void)
 	atomic_or(&pending_ui_actions, UI_ACTION_BL_TIMEOUT_TOGGLE);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+
+extern "C" void mesh_bl_window_step(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_BL_WINDOW_STEP);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_charge_light_step(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_CHARGE_STEP);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_clock_format_toggle(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_CLOCK_FORMAT);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_date_format_toggle(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_DATE_FORMAT);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_clock_face_timeout_step(void)
+{
+	atomic_or(&pending_ui_actions, UI_ACTION_FACE_TIMEOUT_STEP);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_setting_step(enum mesh_setting setting)
+{
+	atomic_or(&pending_settings, BIT(setting));
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_alarm_step(uint8_t idx, enum mesh_alarm_field field)
+{
+	if (idx < ALARM_COUNT && field < MESH_ALARM_FIELDS) {
+		atomic_or(&pending_alarm, BIT(idx * MESH_ALARM_FIELDS + field));
+		k_event_post(s_mesh_events, s_mesh_event_ui_action);
+	}
+}
 #else
+extern "C" void mesh_setting_step(enum mesh_setting setting) { ARG_UNUSED(setting); }
+extern "C" void mesh_alarm_step(uint8_t idx, enum mesh_alarm_field field)
+{
+	ARG_UNUSED(idx);
+	ARG_UNUSED(field);
+}
 extern "C" void mesh_bl_timeout_toggle(void) {}
+extern "C" void mesh_bl_window_step(void) {}
+extern "C" void mesh_charge_light_step(void) {}
+extern "C" void mesh_clock_format_toggle(void) {}
+extern "C" void mesh_date_format_toggle(void) {}
+extern "C" void mesh_clock_face_timeout_step(void) {}
 #endif
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 extern "C" void mesh_save_display_rotate(bool rotated)
 {
 	atomic_set(&pending_display_rotate, rotated ? 1 : 0);
@@ -328,6 +438,7 @@ extern "C" void mesh_save_gps_duty_sec(uint32_t sec)
 	atomic_or(&pending_ui_actions, UI_ACTION_GPS_DUTY_SAVE);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+#endif
 
 extern "C" void mesh_set_buzzer_mode(uint8_t mode)
 {
@@ -342,6 +453,13 @@ extern "C" bool mesh_offgrid_available(void)
 	return s_mesh && mesh::nearestOffgridFreqKhz(s_mesh->prefs.freq) != 0;
 }
 
+extern "C" bool mesh_sun_notice_enabled(void)
+{
+	return s_mesh && s_mesh->prefs.sun_notice;
+}
+
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+/* The OFFGRID page's toggle. */
 extern "C" void mesh_set_offgrid_mode(bool enable)
 {
 	/* Defer the retune and the flash write to mesh thread */
@@ -349,6 +467,7 @@ extern "C" void mesh_set_offgrid_mode(bool enable)
 	atomic_or(&pending_ui_actions, UI_ACTION_OFFGRID_TOGGLE);
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+#endif
 
 extern "C" void mesh_set_leds_disabled(bool disabled)
 {
@@ -373,16 +492,15 @@ extern "C" void mesh_reboot_to_ota_dfu(void)
 	}
 }
 
-extern "C" bool mesh_ble_ota_open(void)
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+extern "C" void mesh_ble_ota_open(void)
 {
-#if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
-	int err = ble_ota_start();
-
-	return err == 0 || err == -EALREADY;
-#else
-	return false;
-#endif
+	/* Opened on the mesh thread (LLD 11 §21); the UIs poll
+	 * mesh_ble_ota_remaining_s() for the result. */
+	atomic_or(&pending_ui_actions, UI_ACTION_BLE_OTA_OPEN);
+	k_event_post(s_mesh_events, s_mesh_event_ui_action);
 }
+#endif
 
 extern "C" uint32_t mesh_ble_ota_remaining_s(void)
 {
@@ -395,9 +513,193 @@ extern "C" uint32_t mesh_ble_ota_remaining_s(void)
 
 /* ========== Deferred action processing (runs on mesh thread) ========== */
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+/* One CLI line on the mesh thread: the command's own checks, apply and save. */
+static void settings_cli(const char *line)
+{
+	char reply[COMPANION_CLI_PREFIX_ROOM + COMPANION_CLI_REPLY_SIZE];
+
+	s_mesh->handleCommand(line, 0, reply);
+	LOG_INF("%s -> %s (button)", line, reply);
+}
+
+static void settings_hhmm(char *buf, size_t n, const char *key, uint16_t minutes)
+{
+	snprintf(buf, n, "set %s %u:%02u", key, (unsigned)(minutes / 60U), (unsigned)(minutes % 60U));
+}
+
+#if UI_ALARMS
+/* The alarm rows' steps, through the CLI like the settings above. */
+static void alarms_apply(uint32_t steps)
+{
+	const NodePrefs &p = s_mesh->prefs;
+	char line[64];
+
+	for (int i = 0; i < ALARM_COUNT; i++) {
+		uint32_t f = steps >> (i * MESH_ALARM_FIELDS);
+		unsigned h = p.alarm_min[i] / 60U, m = p.alarm_min[i] % 60U;
+
+		if (f & BIT(MESH_ALARM_ON)) {
+			bool on = !(p.alarm_on & (1U << i));
+
+			snprintf(line, sizeof(line), "alarm %d %s", i + 1, on ? "on" : "off");
+			settings_cli(line);
+			buzzer_play(on ? MELODY_TOGGLE_ON : MELODY_TOGGLE_OFF);
+		}
+		if (f & BIT(MESH_ALARM_HOUR)) {
+			snprintf(line, sizeof(line), "set alarm.%d %u:%02u", i + 1, (h + 1U) % 24U, m);
+			settings_cli(line);
+		}
+		if (f & BIT(MESH_ALARM_MINUTE)) {
+			h = p.alarm_min[i] / 60U;
+			snprintf(line, sizeof(line), "set alarm.%d %u:%02u", i + 1, h, (m - m % 5U + 5U) % 60U);
+			settings_cli(line);
+		}
+		if (f & BIT(MESH_ALARM_DAYS)) {
+			char days[24];
+
+			alarm_days_format(alarm_days_next(p.alarm_days[i]), days, sizeof(days));
+			snprintf(line, sizeof(line), "set alarm.%d.days %s", i + 1, days);
+			settings_cli(line);
+		}
+		if (f & BIT(MESH_ALARM_TUNE)) {
+			unsigned t = (p.alarm_tune[i] + 1U) % ALARM_TUNES;
+
+			snprintf(line, sizeof(line), "set alarm.%d.melody %u", i + 1, t + 1U);
+			settings_cli(line);
+			alarm_preview((uint8_t)t);
+		}
+	}
+	ui_request_render();
+}
+#endif
+
+/* A menu toggle's confirm: the on or off ending, without a count. */
+static void settings_toggle_sound(bool on)
+{
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+	buzzer_play(on ? MELODY_TOGGLE_ON : MELODY_TOGGLE_OFF);
+#else
+	ARG_UNUSED(on);
+#endif
+}
+
+static void settings_apply(uint32_t settings)
+{
+	NodePrefs &p = s_mesh->prefs;
+	char line[48];
+
+	if (settings & BIT(MESH_SETTING_TZ)) {
+		int m = tz_offset_minutes(p.tz_offset);
+		int h = (m >= 0 ? m / 60 : -((-m + 59) / 60)) + 1;
+
+		snprintf(line, sizeof(line), "set tz.offset %d", h > TZ_OFFSET_MAX ? TZ_OFFSET_MIN : h);
+		settings_cli(line);
+	}
+	if (settings & BIT(MESH_SETTING_NIGHT)) {
+		bool on = p.night_mode == 0;
+
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		/* The confirm, before the night silences it. */
+		buzzer_play(on ? MELODY_TOGGLE_ON : MELODY_TOGGLE_OFF);
+#endif
+		if (on && p.night_start_min == p.night_end_min) {
+			settings_cli("set bl.night_start 23:00");
+			settings_cli("set bl.night_end 8:00");
+		}
+		settings_cli(on ? "nightmode on" : "nightmode off");
+	}
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	if (settings & BIT(MESH_SETTING_NIGHT_LEVEL)) {
+		NodePrefs next = p;
+
+		snprintf(line, sizeof(line), "set bl.night %u", (unsigned)stepNightLevel(next));
+		settings_cli(line);
+	}
+#endif
+	if (settings & (BIT(MESH_SETTING_NIGHT_FROM) | BIT(MESH_SETTING_NIGHT_TO))) {
+		if (p.night_start_min == p.night_end_min) {
+			/* No night yet: 23:00 to 8:00 to start from. */
+			settings_cli("set bl.night_start 23:00");
+			settings_cli("set bl.night_end 8:00");
+		} else if (settings & BIT(MESH_SETTING_NIGHT_FROM)) {
+			settings_hhmm(line, sizeof(line), "bl.night_start", (uint16_t)((p.night_start_min + 30U) % 1440U));
+			settings_cli(line);
+		} else {
+			settings_hhmm(line, sizeof(line), "bl.night_end", (uint16_t)((p.night_end_min + 30U) % 1440U));
+			settings_cli(line);
+		}
+	}
+	if (settings & BIT(MESH_SETTING_FALL)) {
+		settings_cli(p.fall_enabled ? "fall off" : "fall on");
+		settings_toggle_sound(s_mesh->prefs.fall_enabled != 0);
+	}
+	if (settings & BIT(MESH_SETTING_FALL_SENS)) {
+		snprintf(line, sizeof(line), "set fall.sens %u", (unsigned)(p.fall_sensitivity % 5U + 1U));
+		settings_cli(line);
+	}
+	if (settings & BIT(MESH_SETTING_FLASH)) {
+		if (p.leds_disabled || p.leds_radio_mode == LEDS_RADIO_OFF) {
+			settings_cli("leds on");
+			settings_cli("set leds.radio tx");
+		} else {
+			settings_cli(p.leds_radio_mode == LEDS_RADIO_TX ? "set leds.radio rx" :
+				     p.leds_radio_mode == LEDS_RADIO_RX ? "set leds.radio all" :
+				     "set leds.radio off");
+		}
+		ui_set_leds_disabled(p.leds_disabled != 0);
+	}
+	if (settings & BIT(MESH_SETTING_ROTATE)) {
+		settings_cli(p.display_rotate ? "display.rotate off" : "display.rotate on");
+		settings_toggle_sound(s_mesh->prefs.display_rotate != 0);
+	}
+	if (settings & BIT(MESH_SETTING_INPUT)) {
+		settings_cli(p.input_rotate ? "input.rotate off" : "input.rotate on");
+		settings_toggle_sound(s_mesh->prefs.input_rotate != 0);
+	}
+	if (settings & BIT(MESH_SETTING_WRIST)) {
+		settings_cli(p.bl_wrist ? "bl.wrist off" : "bl.wrist on");
+		settings_toggle_sound(s_mesh->prefs.bl_wrist != 0);
+	}
+	if (settings & BIT(MESH_SETTING_TAP)) {
+		settings_cli(p.bl_tap ? "bl.tap off" : "bl.tap on");
+		settings_toggle_sound(s_mesh->prefs.bl_tap != 0);
+	}
+	if (settings & BIT(MESH_SETTING_STEPS)) {
+		settings_cli(p.steps ? "steps off" : "steps on");
+		settings_toggle_sound(s_mesh->prefs.steps != 0);
+	}
+	if (settings & BIT(MESH_SETTING_SUN)) {
+		settings_cli(p.sun_notice ? "sunset off" : "sunset on");
+		settings_toggle_sound(s_mesh->prefs.sun_notice != 0);
+	}
+#if UI_ALARMS
+	if (settings & BIT(MESH_SETTING_CHIME)) {
+		settings_cli(p.chime ? "hourbeep off" : "hourbeep on");
+		settings_toggle_sound(s_mesh->prefs.chime != 0);
+	}
+#endif
+	ui_request_render();
+}
+#endif
+
 extern "C" void mesh_handle_ui_actions(void)
 {
 	uint32_t actions = atomic_clear(&pending_ui_actions);
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+	uint32_t settings = atomic_clear(&pending_settings);
+
+	if (s_mesh && settings != 0) {
+		settings_apply(settings);
+	}
+#if UI_ALARMS
+	uint32_t alarm_steps = atomic_clear(&pending_alarm);
+
+	if (s_mesh && alarm_steps != 0) {
+		alarms_apply(alarm_steps);
+	}
+#endif
+#endif
 
 	if (!s_mesh || actions == 0) {
 		return;
@@ -429,6 +731,15 @@ extern "C" void mesh_handle_ui_actions(void)
 	if (actions & UI_ACTION_TRACKING_TOGGLE) {
 		companion_tracking_toggle_from_ui();
 	}
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+	if (actions & UI_ACTION_GEO_TOGGLE) {
+		companion_geo_toggle_from_ui();
+	}
+	if (atomic_clear(&pending_geo_save)) {
+		companion_geo_save_from_ui();
+	}
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (actions & UI_ACTION_HOME_SAVE) {
 		companion_home_save_from_ui();
 	}
@@ -436,8 +747,9 @@ extern "C" void mesh_handle_ui_actions(void)
 		companion_nav_toggle_from_ui();
 	}
 	if (actions & UI_ACTION_WP_CYCLE) {
-		companion_wp_cycle_from_ui();
+		companion_wp_cycle_from_ui((int)atomic_set(&pending_wp_steps, 0));
 	}
+#endif
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (actions & UI_ACTION_QUICK_REPLY) {
 		companion_quick_reply_send_from_ui((int)atomic_get(&pending_qr_slot),
@@ -469,13 +781,19 @@ extern "C" void mesh_handle_ui_actions(void)
 		need_save = true;
 	}
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (actions & UI_ACTION_OFFGRID_TOGGLE) {
 		bool og = atomic_get(&pending_offgrid_enabled) != 0;
 		/* Saves and retunes by itself; the page shows what it ended up as. */
 		s_mesh->setOffgridMode(og);
-		ui_set_offgrid_mode(s_mesh->isOffgridActive());
+		og = s_mesh->isOffgridActive();
+		ui_set_offgrid_mode(og);
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		buzzer_play(og ? MELODY_OFFGRID_ON : MELODY_OFFGRID_OFF);
+#endif
 		ui_push_radio_state(*s_lora_radio);
 	}
+#endif
 
 	if (actions & UI_ACTION_LEDS_TOGGLE) {
 		bool ld = atomic_get(&pending_leds_disabled) != 0;
@@ -485,13 +803,29 @@ extern "C" void mesh_handle_ui_actions(void)
 		need_save = true;
 	}
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (actions & UI_ACTION_BLE_TOGGLE) {
 		bool bd = atomic_get(&pending_ble_disabled) != 0;
+#if IS_ENABLED(CONFIG_BT)
+		zephcore_ble_set_enabled(!bd);
+#endif
 		s_mesh->prefs.ble_disabled = bd ? 1 : 0;
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		buzzer_play(bd ? MELODY_TOGGLE_OFF : MELODY_TOGGLE_ON);
+#endif
 		LOG_INF("ble_disabled=%d (button)", bd);
 		need_save = true;
 	}
 
+	if (actions & UI_ACTION_BLE_OTA_OPEN) {
+#if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
+		int err = ble_ota_start();
+
+		LOG_INF("BLE OTA window: %s (button)",
+			(err == 0 || err == -EALREADY) ? "open" : "failed");
+#endif
+	}
+#endif
 #if defined(CONFIG_ZEPHCORE_COMPANION_WIFI)
 	if (actions & UI_ACTION_WIFI_RESTART) {
 		bool enabled = atomic_get(&pending_wifi_enabled) != 0;
@@ -502,6 +836,7 @@ extern "C" void mesh_handle_ui_actions(void)
 	}
 #endif
 
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (actions & UI_ACTION_BRIGHTNESS_SAVE) {
 		uint8_t br = (uint8_t)atomic_get(&pending_brightness);
 		s_mesh->prefs.display_brightness = br;
@@ -527,19 +862,70 @@ extern "C" void mesh_handle_ui_actions(void)
 		need_save = true;
 	}
 
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	if (actions & UI_ACTION_BL_TIMEOUT_TOGGLE) {
-		uint32_t ms = setBacklightEnabled(s_mesh->prefs, s_mesh->prefs.bl_timeout_ms == 0);
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		uint32_t ms = stepBacklightLevel(s_mesh->prefs);
+
+		mc_display_set_backlight_pct(s_mesh->prefs.bl_brightness);
+#else
+		uint32_t ms = stepBacklightTimeout(s_mesh->prefs);
+#endif
 		mc_display_set_auto_off_ms(ms);
 		if (ms > 0) {
 			mc_display_on();
 		}
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-		/* The same confirm the LEDS toggle gives. */
-		buzzer_play(ms > 0 ? MELODY_LED_ON : MELODY_LED_OFF);
+		buzzer_play(ms > 0 ? MELODY_TOGGLE_ON : MELODY_TOGGLE_OFF);
 #endif
 		ui_request_render();
-		LOG_INF("bl_timeout=%u ms (button)", (unsigned)ms);
+		LOG_INF("bl_timeout=%u ms, bl_brightness=%u%% (button)", (unsigned)ms,
+			(unsigned)s_mesh->prefs.bl_brightness);
+		need_save = true;
+	}
+
+	if (actions & UI_ACTION_BL_WINDOW_STEP) {
+		uint32_t ms = stepBacklightWindow(s_mesh->prefs);
+
+		if (s_mesh->prefs.bl_timeout_ms != 0) {
+			mc_display_set_auto_off_ms(ms);
+		} else {
+			mc_display_set_auto_off_window_ms(ms);
+		}
+		ui_request_render();
+		LOG_INF("bl_window=%u ms (button)", (unsigned)ms);
+		need_save = true;
+	}
+
+	if (actions & UI_ACTION_CHARGE_STEP) {
+		s_mesh->prefs.charge_light =
+			(uint8_t)((s_mesh->prefs.charge_light + 1U) % (CHARGE_LIGHT_MAX + 1U));
+		mc_display_set_charge_light(s_mesh->prefs.charge_light);
+		ui_request_render();
+		LOG_INF("charge_light=%u (button)", (unsigned)s_mesh->prefs.charge_light);
+		need_save = true;
+	}
+
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	if (actions & UI_ACTION_CLOCK_FORMAT) {
+		s_mesh->prefs.clock_12h = s_mesh->prefs.clock_12h ? 0 : 1;
+		ui_set_clock_12h(s_mesh->prefs.clock_12h != 0);
+		ui_request_render();
+		LOG_INF("clock_12h=%u (button)", (unsigned)s_mesh->prefs.clock_12h);
+		need_save = true;
+	}
+
+	if (actions & UI_ACTION_DATE_FORMAT) {
+		s_mesh->prefs.date_iso = s_mesh->prefs.date_iso ? 0 : 1;
+		ui_set_date_iso(s_mesh->prefs.date_iso != 0);
+		ui_request_render();
+		LOG_INF("date_iso=%u (button)", (unsigned)s_mesh->prefs.date_iso);
+		need_save = true;
+	}
+
+	if (actions & UI_ACTION_FACE_TIMEOUT_STEP) {
+		ui_set_clock_face_timeout_s(stepClockFaceTimeout(s_mesh->prefs));
+		ui_request_render();
+		LOG_INF("clock_timeout=%u s (button)", (unsigned)s_mesh->prefs.clock_timeout_s);
 		need_save = true;
 	}
 #endif
@@ -564,6 +950,7 @@ extern "C" void mesh_handle_ui_actions(void)
 		LOG_INF("gps_interval=%u (button)", s_mesh->prefs.gps_interval);
 		need_save = true;
 	}
+#endif /* CONFIG_ZEPHCORE_UI_DISPLAY */
 
 	if (need_save || (actions & UI_ACTION_SAVE_RESTART)) {
 		s_data_store->savePrefs(s_mesh->prefs);
@@ -571,6 +958,16 @@ extern "C" void mesh_handle_ui_actions(void)
 	}
 
 	if (actions & (UI_ACTION_SAVE_RESTART | UI_ACTION_WIFI_RESTART)) {
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		if (actions & UI_ACTION_WIFI_RESTART) {
+			/* The toggle's confirm, played to the end before the reset. */
+			buzzer_play(s_mesh->prefs.wifi_enabled ? MELODY_TOGGLE_ON : MELODY_TOGGLE_OFF);
+			while (buzzer_is_playing()) {
+				k_sleep(K_MSEC(50));
+			}
+			buzzer_stop();
+		}
+#endif
 		LOG_INF("rebooting (save+restart action)");
 		zephcore_persist_before_off();
 		sys_reboot(SYS_REBOOT_COLD);
@@ -591,10 +988,35 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 	/* Update top bar clock from RTC.  The epoch pushed here is UTC; the
 	 * display offset is a separate push so nothing downstream is tempted to
 	 * bake a timezone into a timestamp (see NodePrefs::tz_offset). */
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	ui_set_clock(s_rtc_clock->getCurrentTime());
+#endif
 	ui_set_timezone_offset_minutes(tz_offset_minutes(s_mesh->prefs.tz_offset));
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	ui_set_tz(tz_offset_minutes(s_mesh->prefs.tz_offset));
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	mc_display_backlight_clock(s_rtc_clock->getCurrentTime());
+#endif
+#if UI_ALARM_CLOCK
+	int fired = alarm_tick(s_rtc_clock->getCurrentTime(), tz_offset_minutes(s_mesh->prefs.tz_offset));
 
+	/* A one-off alarm is done once it rings. */
+	if (fired >= 0 && s_mesh->prefs.alarm_days[fired] == ALARM_DAYS_ONCE) {
+		NodePrefs &p = s_mesh->prefs;
+
+		p.alarm_on &= (uint8_t)~(1U << fired);
+		alarm_set((uint8_t)fired, false, p.alarm_min[fired], p.alarm_days[fired], p.alarm_tune[fired]);
+		s_data_store->savePrefs(p);
+	}
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH)
+	mc_display_backlight_breathe(ui_external_power_present());
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+	ui_set_external_power(ui_external_power_present());
+
+	/* What the pages show: radio, offgrid, GPS and the heard list. */
 	ui_push_radio_state(*s_lora_radio);
 	/* The app and the CLI change it too. */
 	ui_set_offgrid_mode(s_mesh->isOffgridActive());
@@ -645,6 +1067,15 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 			}
 		}
 	}
+#ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
+	/* The face: the sun at this node. */
+	{
+		const NodePrefs &p = s_mesh->prefs;
+
+		ui_set_face_position(p.node_lat != 0.0 || p.node_lon != 0.0, p.node_lat, p.node_lon);
+	}
+#endif
+#endif
 
 	/* Update offline queue message count */
 	ui_set_msg_count(s_mesh->getOfflineQueueCount());

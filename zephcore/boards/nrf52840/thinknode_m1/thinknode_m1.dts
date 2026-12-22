@@ -79,6 +79,9 @@
 			gpios = <&gpio1 7 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 			zephyr,code = <INPUT_KEY_ENTER>;
 			label = "User Button";
+			/* After Power OFF no button wakes the board: RESET or USB
+			 * powers it on, as on the T-ECHO. */
+			zephcore,no-wake-after-poweroff;
 		};
 
 		/* Page turn button (P1.10) — raw KEY_0, consumed by multi-tap below. */
@@ -97,6 +100,14 @@
 		input-codes = <INPUT_KEY_0>;
 		tap-codes = <INPUT_KEY_1 INPUT_KEY_LEFT>;
 		tap-delay-ms = <500>;
+	};
+
+	/* Page button held 1 s → KEY_U: DFU while on USB, nothing on battery. */
+	page_btn_longpress {
+		compatible = "zephyr,input-longpress";
+		input-codes = <INPUT_KEY_0>;
+		long-codes = <INPUT_KEY_U>;
+		long-delay-ms = <1000>;
 	};
 
 	/* ---- Power control ---- */
@@ -159,10 +170,12 @@
 	};
 
 	/* ---- Battery ADC ---- */
-	/* 150K+150K voltage divider (2:1) on AIN2 (P0.04) */
+	/* 150K+150K voltage divider (2:1) on AIN2 (P0.04).
+	 * As MeshCore's ThinkNodeM1Board: AR_INTERNAL_3_0, i.e. ADC_REF_INTERNAL
+	 * (0.6 V) × gain 1/5 × divider 2.0 = 6.0 V. */
 	zephyr,user {
 		io-channels = <&adc 2>;
-		vbat-mv-multiplier = <7236>;  /* 2:1 divider, 3.6V ref; +0.5% for nRF SAADC gain error */
+		vbat-mv-multiplier = <6000>;
 	};
 
 	/* ---- Buzzer on PWM0 ---- */
@@ -238,7 +251,7 @@
 	/* Battery voltage on P0.04 (AIN2) */
 	channel@2 {
 		reg = <2>;
-		zephyr,gain = "ADC_GAIN_1_6";
+		zephyr,gain = "ADC_GAIN_1_5";
 		zephyr,reference = "ADC_REF_INTERNAL";
 		zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 10)>;
 		zephyr,input-positive = <NRF_SAADC_AIN2>;

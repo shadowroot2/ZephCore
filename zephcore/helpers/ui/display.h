@@ -81,11 +81,13 @@ void mc_display_backlight_off(void);
 
 /**
  * Flash the backlight `times` times (2 toggles each, 150 ms step) and leave
- * it where it was. No-op without a backlight regulator or during a running
- * blink; an explicit mc_display_on/off cancels it. For boards that announce
- * messages with the backlight because they have no buzzer.
+ * it where it was. No-op without a backlight regulator, with the backlight
+ * switched off, during a running blink, or at night unless `past_night` (a
+ * ringing alarm; it blinks at the night brightness); an explicit
+ * mc_display_on/off cancels it. For boards that announce messages with the
+ * backlight because they have no buzzer, and for a ringing alarm.
  */
-void mc_display_backlight_blink(uint8_t times);
+void mc_display_backlight_blink(uint8_t times, bool past_night);
 
 /**
  * @return true if the display is currently on
@@ -99,8 +101,8 @@ bool mc_display_is_on(void);
  */
 bool mc_display_is_epd(void);
 
-/* True when the panel carries its own backlight regulator (an e-paper
- * frontlight or similar) that the driver switches with display on/off. */
+/* True when the panel carries its own backlight (an e-paper frontlight or
+ * similar) that the driver switches with display on/off. */
 bool mc_display_has_backlight(void);
 
 /* Color overlay support is compiled only when the devicetree names a raw
@@ -144,14 +146,60 @@ bool mc_display_has_backlight(void);
 	(DT_PROP_OR(MC_DISPLAY_NODE, page_offset, 1) == 0 &&        \
 	 DT_PROP_OR(MC_DISPLAY_NODE, height, 0) ==                  \
 		 DT_PROP_OR(MC_DISPLAY_NODE, multiplex_ratio, 0) + 1)
+/* SSD16xx e-paper: the driver's data-entry mode, 180 degrees from the
+ * devicetree rotation; the framebuffer layout is the same both ways. */
+#elif DT_NODE_HAS_COMPAT(MC_DISPLAY_NODE, solomon_ssd1608) || \
+	DT_NODE_HAS_COMPAT(MC_DISPLAY_NODE, solomon_ssd1673) || \
+	DT_NODE_HAS_COMPAT(MC_DISPLAY_NODE, solomon_ssd1675a) || \
+	DT_NODE_HAS_COMPAT(MC_DISPLAY_NODE, solomon_ssd1680) || \
+	DT_NODE_HAS_COMPAT(MC_DISPLAY_NODE, solomon_ssd1681)
+#define MC_DISPLAY_ROTATE_SUPPORTED 1
 #else
 #define MC_DISPLAY_ROTATE_SUPPORTED 0
 #endif
 
-/* A board whose backlight is a regulator of its own (an e-paper
- * frontlight, "disp_pwr_enable"): only those show and set a backlight
+/* A board whose backlight is its own switch (an e-paper frontlight): a
+ * regulator ("disp_pwr_enable") or a PWM channel ("disp_backlight_pwm", a
+ * pwm-leds child, which also dims). Only those show and set a backlight
  * window. */
-#define MC_DISPLAY_HAS_BACKLIGHT DT_NODE_EXISTS(DT_NODELABEL(disp_pwr_enable))
+#define MC_DISPLAY_HAS_BACKLIGHT_PWM DT_NODE_EXISTS(DT_NODELABEL(disp_backlight_pwm))
+#define MC_DISPLAY_HAS_BACKLIGHT \
+	(DT_NODE_EXISTS(DT_NODELABEL(disp_pwr_enable)) || MC_DISPLAY_HAS_BACKLIGHT_PWM)
+
+/**
+ * Brightness of a PWM backlight in percent (1..100), applied live while it is
+ * lit and kept for the next time it lights. No-op without a PWM backlight.
+ */
+void mc_display_set_backlight_pct(uint8_t pct);
+uint8_t mc_display_get_backlight_pct(void);
+
+/**
+ * Night mode: with it enabled, in the night [start, end) (local minutes
+ * since midnight, end < start wraps midnight, equal = no night) the
+ * backlight lights at the night brightness (1..100 %, PWM only) and the
+ * message blink, charge light, radio flash (zephcore_night_active()) and
+ * buzzer stay off. mc_display_backlight_clock() feeds the UTC time it is
+ * checked against; until a set clock arrives it is day.
+ */
+void mc_display_set_night_window(uint16_t start_min, uint16_t end_min);
+void mc_display_set_night(bool enabled, uint8_t pct);
+bool mc_display_get_night_mode(void);
+uint8_t mc_display_get_night_pct(void);
+void mc_display_backlight_clock(uint32_t utc_epoch);
+
+/* Charge light (CONFIG_ZEPHCORE_UI_CHARGE_BREATH): true runs the PWM
+ * backlight's charge indication while the display is off (not when the
+ * backlight is switched off or at night); false ends it and
+ * resets its mode. Polled by the caller; no-op without the option. */
+void mc_display_backlight_breathe(bool on);
+/* The charge light's mode (prefs.charge_light, "bl.charge"). */
+#define MC_CHARGE_LIGHT_FADE 0	/* breathing */
+#define MC_CHARGE_LIGHT_ON   1	/* lit */
+#define MC_CHARGE_LIGHT_OFF  2	/* dark */
+void mc_display_set_charge_light(uint8_t mode);
+uint8_t mc_display_get_charge_light(void);
+/* A charge light is requested (on external power, the option built). */
+bool mc_display_charge_light_active(void);
 
 /**
  * Rotate the panel 180 degrees, for cases that mount the screen upside down
@@ -171,6 +219,8 @@ int mc_display_set_rotated(bool rotated);
  * @return true if the panel is currently rotated 180 degrees.
  */
 bool mc_display_is_rotated(void);
+/* The night of night mode, local minutes (start == end: no night). */
+void mc_display_get_night_window(uint16_t *start_min, uint16_t *end_min);
 
 /**
  * @return true when a raw RGB565-capable color panel is available for
@@ -303,6 +353,16 @@ void mc_display_invert_rect(int x, int y, int w, int h);
  */
 void mc_display_xbm(int x, int y, const uint8_t *data, int w, int h);
 
+/** Columns a UTF-8 string takes on the panel: one per character. */
+int mc_display_text_cols(const char *text);
+
+/**
+ * Draw UTF-8 text in the built-in 6x8 font magnified `scale` times: each
+ * glyph cell is 6*scale x 8*scale pixels, one per character. Independent of
+ * the active CFB font.
+ */
+void mc_display_text_scaled(int x, int y, const char *text, int scale);
+
 /**
  * ZephCore logo bitmap (128 × 13 px, MSB-first, row-major).
  * Shared by both UI variants' splash screens. Defined in ui_common.c.
@@ -336,6 +396,14 @@ uint32_t mc_display_get_auto_off_ms(void);
  * so the Kconfig-driven timer and the UI timer stay in sync.
  */
 void mc_display_set_auto_off_ms(uint32_t ms);
+
+/**
+ * The lit window "bl on" brings back, for a settings page: the last non-zero
+ * auto-off; while the backlight is off, the caller sets it from its prefs
+ * (bl_window_ms).
+ */
+void mc_display_set_auto_off_window_ms(uint32_t ms);
+uint32_t mc_display_get_auto_off_window_ms(void);
 
 /**
  * Pin the display (and its backlight) on while held: the auto-off timer

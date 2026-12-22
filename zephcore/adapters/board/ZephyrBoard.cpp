@@ -31,12 +31,10 @@
 #define NRF52_GPREGRET 1
 #endif
 
-/* ESP32 boards whose console is the native USB-Serial-JTAG: sys_reboot() does
- * a digital soft reset but does not detach the USB PHY, so the D+ pull-up stays
- * asserted and the host never sees a disconnect.  On macOS the serial port then
- * wedges after a settings reboot (GH #43).  Drop the pad before rebooting so the
- * host gets a clean disconnect/re-enumerate.  Gated to exactly the boards that
- * both exhibit the defect and expose the PHY knob to fix it. */
+/* ESP32 boards whose console is the native USB-Serial-JTAG.  reboot() leaves
+ * the pad alone: a software reset keeps the USB-Serial-JTAG link, as ESP-IDF's
+ * esp_restart() does.  rebootToBootloader() drops it so the host sees the app
+ * leave before the ROM download mode enumerates. */
 #if defined(CONFIG_SOC_FAMILY_ESPRESSIF_ESP32) && \
 	DT_NODE_HAS_COMPAT(DT_CHOSEN(zephyr_console), espressif_esp32_usb_serial)
 #include <hal/usb_serial_jtag_ll.h>
@@ -97,7 +95,21 @@ static const struct gpio_dt_spec tx_led =
 #define ZEPHCORE_LED_PIN_SHARED 0
 #endif
 
-#if HAS_TX_LED_PWM
+/* The activity light can be the display frontlight (no LED on the board):
+ * then the display driver owns the PWM and arbitrates with the backlight. */
+#if HAS_TX_LED_PWM && DT_NODE_EXISTS(DT_NODELABEL(disp_backlight_pwm)) && \
+	DT_SAME_NODE(DT_ALIAS(lora_tx_pwm_led), DT_NODELABEL(disp_backlight_pwm))
+#define TX_LED_IS_FRONTLIGHT 1
+#else
+#define TX_LED_IS_FRONTLIGHT 0
+#endif
+
+#if TX_LED_IS_FRONTLIGHT
+static inline void tx_led_write(bool on)
+{
+	ui_radio_flash(on);
+}
+#elif HAS_TX_LED_PWM
 static inline void tx_led_write(bool on)
 {
 	zephcore_led_pwm_write(&tx_led_pwm, on);
@@ -219,7 +231,9 @@ static void rx_pulse_off_handler(struct k_work *work)
 
 static int tx_led_init(void)
 {
-#if HAS_TX_LED_PWM
+#if TX_LED_IS_FRONTLIGHT
+	/* display.c brings the frontlight up dark. */
+#elif HAS_TX_LED_PWM
 	if (device_is_ready(tx_led_pwm.dev)) {
 		pwm_set_pulse_dt(&tx_led_pwm, 0);  /* start dark, same as GPIO_OUTPUT_INACTIVE */
 	}
@@ -421,14 +435,15 @@ const char *ZephyrBoard::getManufacturerName() const
 
 void ZephyrBoard::onBeforeTransmit()
 {
-	/* Honour the LED master gate ("set leds off") and then the activity mode
+	/* Honour the LED master gate ("leds off"), night mode and then the activity mode
 	 * ("set leds.radio"). On a headless repeater this is the only LED that ever
 	 * lights, so both have to be checked here and not just in the UI layer.
 	 * onAfterTransmit() still clears the pin unconditionally, so a gate or mode
 	 * flipped mid-transmit can't strand it lit. */
 #if HAS_TX_LED_PWM || HAS_TX_LED
 	uint8_t mode = zephcore_leds_radio_mode();
-	if (!zephcore_leds_disabled() && !zephcore_led_status_priority_active() &&
+	if (!zephcore_leds_disabled() && !zephcore_night_active() &&
+	    !zephcore_led_status_priority_active() &&
 	    (mode == LEDS_RADIO_TX || mode == LEDS_RADIO_ALL)) {
 		/* A receive blink may still be in flight; take the pin from it so its
 		 * handler doesn't clear the LED partway through this transmit. */
@@ -457,7 +472,8 @@ void ZephyrBoard::onPacketReceived()
 {
 #if HAS_TX_LED_PWM || HAS_TX_LED
 	uint8_t mode = zephcore_leds_radio_mode();
-	if (zephcore_leds_disabled() || zephcore_led_status_priority_active() ||
+	if (zephcore_leds_disabled() || zephcore_night_active() ||
+	    zephcore_led_status_priority_active() ||
 	    (mode != LEDS_RADIO_RX && mode != LEDS_RADIO_ALL)) {
 		return;
 	}
@@ -487,12 +503,6 @@ void ZephyrBoard::reboot()
 	zephcore_usbd_detach();
 	k_msleep(100);  /* Hold SE0 long enough for host disconnect debounce */
 #endif
-#ifdef ESP32_USB_SERIAL_DETACH
-	/* Drop the D+ pull-up so the host sees a clean USB disconnect before the
-	 * soft reset (GH #43 — wedged serial port on macOS). */
-	usb_serial_jtag_ll_phy_enable_pad(false);
-	k_msleep(100);  /* Hold SE0 long enough for host disconnect debounce */
-#endif
 	sys_reboot(SYS_REBOOT_COLD);
 }
 
@@ -505,7 +515,8 @@ void ZephyrBoard::powerOff()
 
 extern "C" void zephcore_reboot_to_bootloader(void)
 {
-	ui_show_dfu_mode();
+	ui_play_update_melody(false);
+	ui_show_dfu_mode("DFU MODE");
 	zephcore_persist_before_off();
 #ifdef NRF52_GPREGRET
 	/* Write magic value to GPREGRET0 - enter UF2 bootloader mode.
@@ -536,7 +547,7 @@ extern "C" void zephcore_reboot_to_bootloader(void)
 	k_msleep(100);
 #endif
 #ifdef ESP32_USB_SERIAL_DETACH
-	/* Clean USB disconnect before the soft reset — same reason as reboot(). */
+	/* Clean USB disconnect before resetting into the ROM. */
 	usb_serial_jtag_ll_phy_enable_pad(false);
 	k_msleep(100);
 #ifdef ESP32_FORCE_DOWNLOAD_BOOT
@@ -564,6 +575,8 @@ bool ZephyrBoard::startOTAUpdate(const char *id, char reply[])
 {
 #ifdef NRF52_GPREGRET
 	/* Write magic value to GPREGRET0 - enter BLE OTA DFU mode */
+	ui_play_update_melody(true);
+	ui_show_dfu_mode("OTA MODE");
 	zephcore_persist_before_off();
 	nrf_power_gpregret_set(NRF_POWER, 0, BOOTLOADER_DFU_OTA_MAGIC);
 	sprintf(reply, "OK - rebooting to BLE DFU (name: %s)", id ? id : "DfuTarg");
@@ -638,7 +651,7 @@ const char *ZephyrBoard::getResetReasonString(uint32_t reason)
 	static char buf[112];
 
 	ARG_UNUSED(reason);
-	int n = zephcore_boot_reset_cause_str(buf, sizeof(buf), false);
+	int n = zephcore_boot_reset_cause_str(buf, sizeof(buf));
 
 	if (n > 0) {
 		memmove(buf, buf + 1, (size_t)n);  /* drop the leading space */

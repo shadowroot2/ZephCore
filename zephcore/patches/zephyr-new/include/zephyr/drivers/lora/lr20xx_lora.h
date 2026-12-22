@@ -1,8 +1,8 @@
 /*
  * SPDX-License-Identifier: MIT
  * LR20xx Zephyr LoRa driver — extension API used by the ZephCore adapter
- * (radio_ops_lr2021.cpp). Everything here takes the driver's SPI mutex; calls
- * that touch the chip bracket a running duty cycle (see lr20xx_lora.c).
+ * (radio_ops_lr2021.cpp). Everything here takes the radio lock (lora_radio.c);
+ * calls that touch the chip bracket a running duty cycle (see lr20xx_lora.c).
  */
 
 #ifndef LR20XX_LORA_H
@@ -36,9 +36,8 @@ struct lr20xx_freq_offset_stats {
 	uint32_t count;    /* 0 = nothing measured */
 };
 
-/* Fills *out; returns the packet count. Decoded from status bytes the
- * datasheet does not document (SDK v2.0.2), so values past +/-200 kHz are
- * dropped as implausible. */
+/* Fills *out; returns the packet count. GetLoraPacketStatus freq_offset (DS
+ * rev 2.2 §9.9.9); values past +/-200 kHz are dropped as implausible. */
 uint32_t lr20xx_get_freq_offset(const struct device *dev,
 				struct lr20xx_freq_offset_stats *out);
 void lr20xx_reset_freq_offset(const struct device *dev);
@@ -52,7 +51,7 @@ void lr20xx_reset_dc_timeout_restarts(const struct device *dev);
 uint32_t lr20xx_get_wakeup_time_us(const struct device *dev);
 
 /* RX-busy gate: the DIO1-stamped header latch (bounded by the payload deadline)
- * and, without a duty cycle, the preamble grace. Never waits for the mutex. */
+ * and, without a duty cycle, the preamble grace. Never waits for the lock. */
 bool lr20xx_is_receiving(const struct device *dev);
 
 /* RX boosted gain. */
@@ -65,14 +64,18 @@ void lr20xx_set_rx_boost(const struct device *dev, bool enable);
 int lr20xx_configure_side_detectors(const struct device *dev,
 				    const uint8_t *sfs, uint8_t num);
 
-/* Redo the frequency-dependent calibrations after temperature drift. Leaves the
- * driver out of RX: the caller must restart it. */
+/* Redo the frequency-dependent calibrations after temperature drift. Ends the
+ * reception: the caller must restart it. */
 void lr20xx_recalibrate(const struct device *dev);
 
 /* Adaptive CAD. The offset is added to the base detPeak (DS Table 6-19) on
  * every LBT CAD from the next one on, clamped to [lr20xx_cad_peak_min(),
  * lr20xx_cad_peak_max()]. */
 void lr20xx_cad_set_peak_offset(const struct device *dev, int8_t offset);
+/* SNR of the last received packet in quarter dB (the RX callback carries
+ * whole dB). Valid inside that callback, for the packet it is delivering. */
+int8_t lr20xx_get_last_snr_x4(const struct device *dev);
+
 uint8_t lr20xx_cad_base_peak(const struct device *dev);
 uint8_t lr20xx_cad_peak_min(void);
 uint8_t lr20xx_cad_peak_max(void);

@@ -29,6 +29,13 @@
 	DT_NODE_EXISTS(DT_ALIAS(lora_tx_pwm_led)))
 #define REPEATER_HELP_HAS_HB_LED (DT_NODE_HAS_PROP(DT_ALIAS(led0), gpios) || \
 	DT_NODE_HAS_PROP(DT_ALIAS(led1), gpios))
+#include <helpers/ChargeWaitPolicy.h>
+#define REPEATER_HELP_HAS_CHARGE_WAIT ZC_HAS_CHARGE_WAIT
+#if defined(CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS) && CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MILLIVOLTS > 0
+#define REPEATER_HELP_HAS_AUTO_SHUTDOWN 1
+#else
+#define REPEATER_HELP_HAS_AUTO_SHUTDOWN 0
+#endif
 #else
 #define REPEATER_HELP_HAS_GNSS 1
 #define REPEATER_HELP_HAS_ADC 1
@@ -37,6 +44,14 @@
 #define REPEATER_HELP_HAS_RADIO_LED 1
 #define REPEATER_HELP_HAS_HB_LED 1
 #define REPEATER_HELP_HAS_DISPLAY_ROTATE 1
+#define REPEATER_HELP_HAS_CHARGE_WAIT 1
+#define REPEATER_HELP_HAS_AUTO_SHUTDOWN 1
+#endif
+/* `start ota`: the bootloader's BLE DFU on nRF52, the WiFi OTA server where built. */
+#if !defined(__ZEPHYR__) || defined(CONFIG_SOC_SERIES_NRF52) || defined(CONFIG_ZEPHCORE_WIFI_OTA)
+#define REPEATER_HELP_HAS_OTA 1
+#else
+#define REPEATER_HELP_HAS_OTA 0
 #endif
 #define REPEATER_HELP_HAS_LEDS (REPEATER_HELP_HAS_RADIO_LED || REPEATER_HELP_HAS_HB_LED)
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY)
@@ -58,19 +73,10 @@
 	static const char name[] = value; \
 	static_assert(sizeof(name) <= REPEATER_REMOTE_HELP_CAP)
 
-static inline bool repeater_cli_ota_command(const char *line)
-{
-	return strncmp(line, "start ota", 9) == 0 || strncmp(line, "stop ota", 8) == 0;
-}
-
 static inline const char *repeater_remote_cli_help(const char *line, bool bridge_ble = true)
 {
 	REMOTE_HELP_STRING(groups,
-		"id | access | rf | region"
-#if REPEATER_HELP_HAS_CAD
-		" | cad"
-#endif
-		" | mesh | flood | find | gps"
+		"id | access | alerts | rf | region | cad | mesh | flood | find | gps"
 #if REPEATER_HELP_HAS_UI
 		" | ui"
 #endif
@@ -89,39 +95,48 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #if defined(CONFIG_LOG)
 		" | log"
 #endif
-		" | sys\nhelp <group>");
+		" | sys\nhelp <grp>");  /* <grp>, not <group>: the full list is 158 bytes */
 	REMOTE_HELP_STRING(id,
-		"get role\nget/set name\nget/set owner.info\nget public.key\nset prv.key");
+		"get public.key\nget role\nget/set name\nget/set owner.info\nset prv.key");
+	/* As the companion's rf / rf.adv; rf.adv is reached from the last line
+	 * of rf, the group list has no room for it. */
 	REMOTE_HELP_STRING(rf,
 		"get freq\n"
 #if defined(CONFIG_ZEPHCORE_RADIO_LR2021)
 		"get freqerr\n"
 #endif
-		"get/set:\nradio\ntx\naf\npath.hash.mode\ndutycycle\nint.thresh\n"
-#if !defined(CONFIG_ZEPHCORE_RADIO_SX127X)
-		"radio.rxgain\n"
-#endif
+		"get/set af\nget/set dutycycle\nget/set path.hash.mode\nget/set radio\n"
+		"get/set tx\ntempradio f bw sf cr min\nhelp rf.adv");
+	REMOTE_HELP_STRING(rf_adv,
 #if defined(CONFIG_ZEPHCORE_RADIO_LR2021)
-		"extra.sf\n"
+		"get/set extra.sf\n"
 #endif
+		"get/set int.thresh"
 #if REPEATER_HELP_HAS_FEM
-		"radio.fem.rxgain\n"
+		"\nget/set radio.fem.rxgain"
+#endif
+#if !defined(CONFIG_ZEPHCORE_RADIO_SX127X)
+		"\nget/set radio.rxgain"
 #endif
 #if REPEATER_HELP_HAS_CAD
-		"rxduty\n"
+		"\nget/set rxduty"
 #endif
-		"tempradio f bw sf cr min"
 		);
-#if REPEATER_HELP_HAS_CAD
+	/* cad.ceiling is the LBT limit on every radio; the rest needs CAD. */
 	REMOTE_HELP_STRING(cad,
+#if REPEATER_HELP_HAS_CAD
 		"get cad\nget cad.stats\nget txdelay\nset cad.reset\n"
-		"get cad.auto\nget cad.offset\nget probe.interval\nget cad.busycap\n"
-		"set cad.auto|offset|busycap|probe.interval");
+		"get/set cad.auto\nget/set cad.busycap\n"
 #endif
+		"get/set cad.ceiling"
+#if REPEATER_HELP_HAS_CAD
+		"\nget/set cad.offset\nget/set probe.interval"
+#endif
+		);
 	REMOTE_HELP_STRING(mesh,
-		"advert[.zerohop]\nget/set repeat\nget/set advert.interval\n"
-		"get/set loop.detect\nget/set meshtimesync\nget/set multi.acks\n"
-		"get/set backoff.multiplier");
+		"advert[.zerohop]\nmeshtimesync [on|off]\nget/set advert.interval\n"
+		"get/set loop.detect\nget/set multi.acks\nget/set repeat\n"
+		"get/set twin.guard");
 	REMOTE_HELP_STRING(flood,
 		"get/set flood.advert.interval\nget/set flood.max\n"
 		"get/set flood.max.advert\nget/set flood.max.unscoped");
@@ -131,20 +146,27 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"region\nregion [def|get|put|remove|list|load|save]\n"
 		"region [allowf|denyf|home|default]");
 	REMOTE_HELP_STRING(access,
-		"password <value>\nget/set guest.password\n"
-		"setperm <permissions> <pubkey>");
-	REMOTE_HELP_STRING(gps,
+		"alerts join [<token>|y]\npassword <value>\nsetperm <permissions> <pubkey>\n"
+		"get/set alerts.group.key\nget/set alerts.private\nget/set guest.password");
 #if REPEATER_HELP_HAS_GNSS
-		"gps\ngps [on|off|sync|setloc|advert]\nget gps diag\n"
-		"get/set gps duty\nget/set gps standby\n"
+	REMOTE_HELP_STRING(gps,
+		"gps [on|off|once|sync|fix|fix_stats|period|firstfix|setloc|advert]\n"
+		"get/set gps duty\nget/set gps standby\nget/set lat\nget/set lon\nhelp gps.diag");
+	/* Reached from the last line of gps: the group list has no room for it. */
+	REMOTE_HELP_STRING(gps_diag, "gps diag [on|off]\nget gps diag");
 #else
-		"gps advert\n"
+	REMOTE_HELP_STRING(gps, "gps advert\nget/set lat\nget/set lon");
 #endif
-		"get/set lat\nget/set lon");
 #if REPEATER_HELP_HAS_UI
 	REMOTE_HELP_STRING(ui,
+#if REPEATER_HELP_HAS_DISPLAY
+#if REPEATER_HELP_HAS_DISPLAY_ROTATE
+		"\ndisplay.rotate [on|off]"
+#endif
+		"\ninput.rotate [on|off]"
+#endif
 #if REPEATER_HELP_HAS_LEDS
-		"\nget/set leds\nget/set leds.brightness"
+		"\nleds [on|off]\nget/set leds.brightness"
 #endif
 #if REPEATER_HELP_HAS_HB_LED
 		"\nget/set leds.hb"
@@ -153,19 +175,34 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"\nget/set leds.radio"
 #endif
 #if REPEATER_HELP_HAS_DISPLAY
-#if REPEATER_HELP_HAS_DISPLAY_ROTATE
-		"\nget/set display.rotate"
-#endif
+		"\nget/set tz.offset"
 #if MC_DISPLAY_HAS_BACKLIGHT
-		"\nget/set bl.timeout"
+		"\nhelp light"
 #endif
-		"\nget/set input.rotate\nget/set tz.offset"
 #endif
 		);
 #endif
+#if REPEATER_HELP_HAS_DISPLAY
+#if MC_DISPLAY_HAS_BACKLIGHT
+	/* Backlight settings, reached from the last line of ui: the group list
+	 * has no room for it. */
+	REMOTE_HELP_STRING(ui_bl,
+		"nightmode [on|off]\n"
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		"get/set bl.brightness\n"
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+		"get/set bl.charge [fade|on|off]\n"
+#endif
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+		"get/set bl.night\n"
+#endif
+		"get/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout");
+#endif
+#endif
 	REMOTE_HELP_STRING(power,
 		"power\n"
-#if defined(CONFIG_ZEPHCORE_CLI_POWERSAVING)
+#if ZC_PM_LIGHT_SLEEP
 		"powersaving [on|off]\n"
 #endif
 		"get pwrmgt.support\n"
@@ -178,18 +215,35 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 		);
 	REMOTE_HELP_STRING(bat,
-		"bat\n"
-#if REPEATER_HELP_HAS_ADC
-		"get/set adc.multiplier\n"
+		"bat"
+#if REPEATER_HELP_HAS_CHARGE_WAIT
+		"\nchargewait [on|off]"
 #endif
-		"get/set battery.alert\nget/set battery.alert.interval\n"
-		"get/set battery.alert.threshold\nget/set battery.stats\nget/set messages.group");
+#if REPEATER_HELP_HAS_AUTO_SHUTDOWN
+		"\nautoshutdown [on|off]"
+#endif
+#if REPEATER_HELP_HAS_ADC
+		"\nget/set adc.multiplier"
+#endif
+#if REPEATER_HELP_HAS_AUTO_SHUTDOWN
+		"\nget/set autoshutdown.threshold"
+#endif
+#if REPEATER_HELP_HAS_CHARGE_WAIT
+		"\nget/set chargewait.threshold"
+#endif
+		);
+	REMOTE_HELP_STRING(alerts,
+		"bat.alert [on|off]\nbat.stats [on|off]\n"
+#if REPEATER_HELP_HAS_AUTO_SHUTDOWN
+		"shutdown.alert [on|off]\n"
+#endif
+		"get/set alerts.group\nget/set bat.alert.interval\nget/set bat.alert.threshold");
 #if REPEATER_HELP_HAS_GNSS
 	REMOTE_HELP_STRING(sensor,
 		"sensor get <key>\nsensor set <key> <value>\nsensor list <start>");
 #endif
 	REMOTE_HELP_STRING(stat,
-		"stats-packets\nstats-radio\nstats-core\nstats-charge\nclear stats"
+		"stats-packets\nstats-radio\nstats-core\nstats-charge\nclear stats\nget lbt.stats"
 #if REPEATER_HELP_HAS_PM
 		"\nget pm"
 #endif
@@ -216,9 +270,15 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #if defined(CONFIG_ZEPHCORE_CLI_DFU)
 		"start dfu\n"
 #endif
+#if REPEATER_HELP_HAS_OTA
+		"start ota\n"
+#endif
+#if defined(CONFIG_ZEPHCORE_WIFI_OTA)
+		"stop ota\n"
+#endif
 		"reboot"
 #if defined(CONFIG_POWEROFF)
-		"\nshutdown y"
+		"\nshutdown"
 #endif
 		);
 #if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
@@ -242,19 +302,27 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 	if (strcmp(line, "help id") == 0) return id;
 	if (strcmp(line, "help access") == 0) return access;
 	if (strcmp(line, "help rf") == 0) return rf;
+	if (strcmp(line, "help rf.adv") == 0) return rf_adv;
 	if (strcmp(line, "help region") == 0) return region;
-#if REPEATER_HELP_HAS_CAD
 	if (strcmp(line, "help cad") == 0) return cad;
-#endif
 	if (strcmp(line, "help mesh") == 0) return mesh;
 	if (strcmp(line, "help flood") == 0) return flood;
 	if (strcmp(line, "help find") == 0) return find;
 	if (strcmp(line, "help gps") == 0) return gps;
+#if REPEATER_HELP_HAS_GNSS
+	if (strcmp(line, "help gps.diag") == 0) return gps_diag;
+#endif
 #if REPEATER_HELP_HAS_UI
 	if (strcmp(line, "help ui") == 0) return ui + 1;  /* lines start with \n */
 #endif
+#if REPEATER_HELP_HAS_DISPLAY
+#if MC_DISPLAY_HAS_BACKLIGHT
+	if (strcmp(line, "help light") == 0) return ui_bl;
+#endif
+#endif
 	if (strcmp(line, "help power") == 0) return power;
 	if (strcmp(line, "help bat") == 0) return bat;
+	if (strcmp(line, "help alerts") == 0) return alerts;
 #if REPEATER_HELP_HAS_GNSS
 	if (strcmp(line, "help sensor") == 0) return sensor;
 #endif

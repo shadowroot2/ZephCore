@@ -9,6 +9,7 @@
 #include "buzzer_gate.h"
 #include "pm_sleep_guard.h"
 #include <helpers/ui/ui_task.h>
+#include "cli_short_setting.h"
 #include <helpers/ui/ui_timezone.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #include <helpers/ui/display.h>
@@ -22,9 +23,17 @@ extern "C" void power_diag_line(int n, char *out, size_t cap);  /* TEMPORARY: he
 #include <helpers/AdvertDataHelpers.h>
 #include <adapters/board/ZephyrBoard.h>
 #include <adapters/gps/ZephyrGPSManager.h>
+#include <helpers/gps_cli_text.h>
+#ifdef ZEPHCORE_COMPANION
+#include <adapters/ble/ZephyrBLE.h>  /* ZEPHCORE_BLE_NAME_PREFIX */
+#endif
+#ifdef CONFIG_ZEPHCORE_GPS_GUARD
+#include <helpers/gps_guard.h>
+#endif
 #include <zephyr/logging/log.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <time.h>
 
@@ -55,6 +64,16 @@ static uint32_t _atoi(const char* sp) {
  * Every `set` with a default takes the literal `default` and rejects
  * trailing garbage. */
 
+/* The GPS guard's fence centre follows the configured position on a server;
+ * a companion has none (its lat/lon follows the GPS), as upstream. */
+static void gpsGuardReference(const NodePrefs* p) {
+#if defined(CONFIG_ZEPHCORE_GPS_GUARD) && !defined(ZEPHCORE_COMPANION)
+	gps_guard_set_reference(p->node_lat, p->node_lon);
+#else
+	ARG_UNUSED(p);
+#endif
+}
+
 /* The defaults are read out of initNodePrefs() itself rather than restated as
  * constants here, so `set <x> default` cannot drift from what a factory-fresh
  * node actually boots with.  File-scope statics (not a function-local one) to
@@ -81,6 +100,7 @@ static const NodePrefs* cliDefaults() {
 #define CLI_HAS_HB_LED     (DT_NODE_HAS_PROP(DT_ALIAS(led0), gpios) || \
 			    DT_NODE_HAS_PROP(DT_ALIAS(led1), gpios))
 
+#if ZEPHCORE_HAS_LEDS
 struct CliModeName { const char* name; uint8_t val; };
 
 static const CliModeName LEDS_RADIO_NAMES[] = {
@@ -107,6 +127,7 @@ static const char* cliModeName(const CliModeName* tbl, size_t n, uint8_t v) {
 /* Returns the mode value, or -1 if the argument matches nothing. "default"
  * resolves through cliDefaults() like every other setting. */
 static int cliModeValue(const CliModeName* tbl, size_t n, const char* arg, uint8_t def_val);
+#endif
 
 static const char* cliSkipSpace(const char* s) {
 	while (*s == ' ') s++;
@@ -119,6 +140,7 @@ static bool cliIsDefault(const char* arg) {
 	return *cliSkipSpace(s + 7) == '\0';
 }
 
+#if ZEPHCORE_HAS_LEDS
 static int cliModeValue(const CliModeName* tbl, size_t n, const char* arg, uint8_t def_val) {
 	const char* s = cliSkipSpace(arg);
 	if (cliIsDefault(s)) return (int)def_val;
@@ -127,6 +149,7 @@ static int cliModeValue(const CliModeName* tbl, size_t n, const char* arg, uint8
 	}
 	return -1;
 }
+#endif
 
 /* Integer argument, or "default".  false = unparseable; the caller reports
  * usage rather than acting on a silently-zeroed value. */
@@ -163,6 +186,95 @@ static int cliOnOff(const char* arg, int def_val) {
 	if (strcmp(s, "off") == 0 || strcmp(s, "0") == 0) return 0;
 	return -1;
 }
+
+#if UI_STEP_COUNTER
+#include <helpers/ui/steps.h>
+#endif
+#if UI_ALARM_CLOCK
+#include <helpers/ui/alarm.h>
+#include <helpers/UTF8Helpers.h>
+
+/* Hands one alarm's settings to the ringer. */
+static void alarmApply(const NodePrefs *p, int i)
+{
+	alarm_set((uint8_t)i, (p->alarm_on & (1U << i)) != 0, p->alarm_min[i], p->alarm_days[i],
+		  p->alarm_tune[i]);
+	alarm_set_name((uint8_t)i, p->alarm_name[i]);
+}
+
+/* "1".."5" at s: the index, and past it; -1 if not one. */
+static int alarmIndex(const char *s, const char **rest)
+{
+	if (s[0] < '1' || s[0] > '0' + ALARM_COUNT) {
+		return -1;
+	}
+	*rest = s + 1;
+	return s[0] - '1';
+}
+
+/* "1 on 7:30 weekdays melody 1 На работу" */
+static int alarmLine(const NodePrefs *p, int i, char *buf, size_t len)
+{
+	char days[24];
+	char name[ALARM_NAME_SIZE];
+
+	alarm_days_format(p->alarm_days[i], days, sizeof(days));
+	alarm_name((uint8_t)i, name, sizeof(name));
+	return snprintf(buf, len, "%d %s %u:%02u %s melody %u %s", i + 1,
+			(p->alarm_on & (1U << i)) ? "on" : "off", (unsigned)(p->alarm_min[i] / 60),
+			(unsigned)(p->alarm_min[i] % 60), days, (unsigned)p->alarm_tune[i] + 1U, name);
+}
+
+/* "alarm", "alarm <n>", "alarm <n> on|off", "alarm stop"; arg is past
+ * "alarm". True when it changed a setting. */
+static bool alarmCommand(NodePrefs *p, const char *arg, char *reply)
+{
+	const char *rest;
+	int i;
+
+	if (*arg == '\0') {
+		size_t at = 0;
+
+		for (i = 0; i < ALARM_COUNT && at < CLI_REPLY_SIZE; i++) {
+			if (i > 0) {
+				reply[at++] = '\n';
+			}
+			int n = alarmLine(p, i, &reply[at], CLI_REPLY_SIZE - at);
+
+			at += n > 0 ? (size_t)n : 0;
+		}
+		return false;
+	}
+	if (strcmp(arg, " stop") == 0) {
+		alarm_stop();
+		strcpy(reply, "OK - alarm stopped");
+		return false;
+	}
+	i = alarmIndex(arg + 1, &rest);
+	if (i < 0) {
+		strcpy(reply, "Error: alarm [1-5] [on|off] | alarm stop");
+		return false;
+	}
+	if (*rest == '\0') {
+		alarmLine(p, i, reply, CLI_REPLY_SIZE);
+		return false;
+	}
+	int on = *rest == ' ' ? cliOnOff(rest + 1, -1) : -1;
+
+	if (on < 0) {
+		strcpy(reply, "Error: alarm <1-5> on|off");
+		return false;
+	}
+	if (on) {
+		p->alarm_on |= (uint8_t)(1U << i);
+	} else {
+		p->alarm_on &= (uint8_t)~(1U << i);
+	}
+	alarmApply(p, i);
+	snprintf(reply, CLI_REPLY_SIZE, "OK - alarm %d %s", i + 1, on ? "on" : "off");
+	return true;
+}
+#endif
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_MEM_STATS)
 #include <zephyr/sys/iterable_sections.h>
@@ -333,14 +445,49 @@ void CommonCLI::scheduleReboot(uint8_t type)
  * not fold the input buffer: a value can be the second token (`password
  * <value>`). */
 void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, char* reply) {
-	/* "leds [on|off]": the short form of get/set leds, as on a companion. */
-	if (strcmp(command, "leds") == 0) {
-		command = "get leds";
-	} else if (strcmp(command, "leds on") == 0) {
-		command = "set leds on";
-	} else if (strcmp(command, "leds off") == 0) {
-		command = "set leds off";
+	/* On/off settings as short commands (cli_short_setting.h). */
+	static const char *const short_keys[] = {
+#if ZEPHCORE_HAS_LEDS
+		"leds",
+#endif
+#if UI_WRIST_WAKE
+		"bl.wrist",
+#endif
+#if UI_TAP_WAKE
+		"bl.tap",
+#endif
+#if UI_ALARM_CLOCK
+		"hourbeep",
+#endif
+		"display.rotate", "input.rotate",
+	};
+	char short_line[48];
+
+	for (const char *key : short_keys) {
+		const cli_short_result r = cli_short_setting(command, key, short_line, sizeof(short_line));
+
+		if (r == CLI_SHORT_OLD_FORM) {
+			snprintf(reply, CLI_REPLY_SIZE, "Error: use %s [on|off]", key);
+			return;
+		}
+		if (r == CLI_SHORT_REWRITTEN) {
+			command = short_line;
+			break;
+		}
 	}
+#if ZEPHCORE_HAS_GPS
+	/* "gps diag [on|off]": bare is upstream's diagnostics; on|off arms the
+	 * module-configuration report that "get gps diag" reads. */
+	if (strcmp(command, "set gps diag") == 0 || strncmp(command, "set gps diag ", 13) == 0) {
+		strcpy(reply, "Error: use gps diag [on|off]");
+		return;
+	}
+	if (strncmp(command, "gps diag ", 9) == 0 && strlen(command) < sizeof(short_line) - 4) {
+		memcpy(short_line, "set ", 4);
+		strcpy(short_line + 4, command);
+		command = short_line;
+	}
+#endif
 	if (handleRadioCmd(sender_timestamp, command, reply)) {  // is a radio CLI command?
 		return;
 	}
@@ -368,6 +515,43 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		snprintf(reply, CLI_REPLY_SIZE, "OK - bl %s (%u sec)",
 			 enabled ? "on" : "off",
 			 (unsigned)(backlightWindowMs(*_prefs) / 1000));
+		return;
+	}
+	if (strcmp(command, "nightmode") == 0) {
+		strcpy(reply, _prefs->night_mode ? "> on" : "> off");
+		return;
+	}
+	if (strcmp(command, "nightmode on") == 0 || strcmp(command, "nightmode off") == 0) {
+		_prefs->night_mode = strcmp(command, "nightmode on") == 0 ? 1 : 0;
+		savePrefs();
+		mc_display_set_night(_prefs->night_mode != 0, _prefs->bl_night);
+		ui_request_render();
+		snprintf(reply, CLI_REPLY_SIZE, "OK - nightmode %s", _prefs->night_mode ? "on" : "off");
+		return;
+	}
+#endif
+#if UI_STEP_COUNTER
+	/* "steps [on|off]": the step counter and the day's steps. */
+	if (strcmp(command, "steps") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %s, today %u", _prefs->steps ? "on" : "off",
+			 (unsigned)steps_today());
+		return;
+	}
+	if (strcmp(command, "steps on") == 0 || strcmp(command, "steps off") == 0) {
+		_prefs->steps = strcmp(command, "steps on") == 0 ? 1 : 0;
+		savePrefs();
+		steps_enable(_prefs->steps != 0);
+		ui_request_render();
+		snprintf(reply, CLI_REPLY_SIZE, "OK - steps %s", _prefs->steps ? "on" : "off");
+		return;
+	}
+#endif
+#if UI_ALARM_CLOCK
+	if (strncmp(command, "alarm", 5) == 0 && (command[5] == '\0' || command[5] == ' ')) {
+		if (alarmCommand(_prefs, command + 5, reply)) {
+			savePrefs();
+			ui_request_render();
+		}
 		return;
 	}
 #endif
@@ -436,6 +620,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		/* Upstream calls powerOff() inline; deferred like reboot, so the reply
 		 * and its delivery-ack leave first. */
 		strcpy(reply, "OK - powering off");
+		ui_show_cli_shutdown();  /* "Battery 3.9v" / "Remote Shut Down" + uptime */
 		scheduleReboot(REBOOT_POWEROFF);
 	} else if (memcmp(command, "reboot", 6) == 0) {
 		strcpy(reply, "OK - rebooting");
@@ -448,18 +633,24 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		strcpy(reply, "OK - Advert sent");
 	} else if (memcmp(command, "clock sync", 10) == 0) {
 		uint32_t curr = getRTCClock()->getCurrentTime();
-		if (sender_timestamp > curr) {
-			getRTCClock()->setCurrentTime(sender_timestamp + 1);
+		uint32_t target = sender_timestamp + 1;
+		if (sender_timestamp > curr || target >= FIRMWARE_BUILD_EPOCH) {
+			getRTCClock()->setCurrentTime(target);
 			time_sync_report(TIME_SYNC_CLI);
 			MeshTimeSync* ts = _callbacks->getMeshTimeSync();
 			if (ts) ts->noteManualSync((uint32_t)(k_uptime_get() / 1000));
-			uint32_t now = getRTCClock()->getCurrentTime();
-			time_t t = (time_t)now;
-			struct tm *tm = gmtime(&t);
-			snprintf(reply, CLI_REPLY_SIZE, "OK - clock set: %02d:%02d - %d/%d/%d UTC",
-				 tm->tm_hour, tm->tm_min, tm->tm_mday, tm->tm_mon + 1, tm->tm_year + 1900);
+			if (target < curr) {
+				snprintf(reply, CLI_REPLY_SIZE, "OK - clock slewing back %u s",
+					 (unsigned)(curr - target));
+			} else {
+				uint32_t now = getRTCClock()->getCurrentTime();
+				time_t t = (time_t)now;
+				struct tm *tm = gmtime(&t);
+				snprintf(reply, CLI_REPLY_SIZE, "OK - clock set: %02d:%02d - %d/%d/%d UTC",
+					 tm->tm_hour, tm->tm_min, tm->tm_mday, tm->tm_mon + 1, tm->tm_year + 1900);
+			}
 		} else {
-			strcpy(reply, "ERR: clock cannot go backwards");
+			strcpy(reply, "ERR: clock cannot go before the build day");
 		}
 	} else if (memcmp(command, "clock", 5) == 0) {
 		uint32_t now = getRTCClock()->getCurrentTime();
@@ -470,17 +661,22 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 	} else if (memcmp(command, "time ", 5) == 0) {
 		uint32_t secs = _atoi(&command[5]);
 		uint32_t curr = getRTCClock()->getCurrentTime();
-		if (secs > curr) {
+		if (secs > curr || secs >= FIRMWARE_BUILD_EPOCH) {
 			getRTCClock()->setCurrentTime(secs);
 			time_sync_report(TIME_SYNC_CLI);
 			MeshTimeSync* ts = _callbacks->getMeshTimeSync();
 			if (ts) ts->noteManualSync((uint32_t)(k_uptime_get() / 1000));
-			time_t t = (time_t)secs;
-			struct tm *tm = gmtime(&t);
-			snprintf(reply, CLI_REPLY_SIZE, "OK - clock set: %02d:%02d - %d/%d/%d UTC",
-				 tm->tm_hour, tm->tm_min, tm->tm_mday, tm->tm_mon + 1, tm->tm_year + 1900);
+			if (secs < curr) {
+				snprintf(reply, CLI_REPLY_SIZE, "OK - clock slewing back %u s",
+					 (unsigned)(curr - secs));
+			} else {
+				time_t t = (time_t)secs;
+				struct tm *tm = gmtime(&t);
+				snprintf(reply, CLI_REPLY_SIZE, "OK - clock set: %02d:%02d - %d/%d/%d UTC",
+					 tm->tm_hour, tm->tm_min, tm->tm_mday, tm->tm_mon + 1, tm->tm_year + 1900);
+			}
 		} else {
-			strcpy(reply, "(ERR: clock cannot go backwards)");
+			strcpy(reply, "(ERR: clock cannot go before the build day)");
 		}
 #ifndef ZEPHCORE_COMPANION  /* no region map on a companion */
 	} else if (_region_map && memcmp(command, "region", 6) == 0) {
@@ -510,19 +706,49 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		uint8_t cr = num > 3 ? atoi(parts[3]) : 0;
 		int temp_timeout_mins = num > 4 ? atoi(parts[4]) : 0;
 		if (freq >= ZC_RADIO_FREQ_MIN_MHZ && freq <= ZC_RADIO_FREQ_MAX_MHZ && sf >= 5 && sf <= 12 &&
-		    cr >= 5 && cr <= 8 && bw >= ZC_RADIO_BW_MIN_KHZ && bw <= ZC_RADIO_BW_MAX_KHZ && temp_timeout_mins > 0) {
+		    cr >= 5 && cr <= 8 && zcRadioBwValid(bw) && temp_timeout_mins > 0 &&
+		    temp_timeout_mins <= ZC_TEMPRADIO_MAX_MINS) {
 			_callbacks->applyTempRadioParams(freq, bw, sf, cr, temp_timeout_mins);
 			snprintf(reply, CLI_REPLY_SIZE, "OK - temp params for %d mins", temp_timeout_mins);
 		} else {
-			snprintf(reply, CLI_REPLY_SIZE, "Error: freq 150-2500, bw %s, sf 5-12, cr 5-8, timeout>0", ZC_RADIO_BW_RANGE_STR);
+			snprintf(reply, CLI_REPLY_SIZE, "Error: freq 150-2500, bw %s (a LoRa bandwidth), sf 5-12, cr 5-8, timeout 1-%d", ZC_RADIO_BW_RANGE_STR, ZC_TEMPRADIO_MAX_MINS);
 		}
 	} else if (memcmp(command, "password ", 9) == 0) {
-		StrHelper::strzcpy(_prefs->password, &command[9], sizeof(_prefs->password));
-		savePrefs();
-		snprintf(reply, CLI_REPLY_SIZE, "password now: %s", _prefs->password);
+		if (command[9] == 0) {
+			strcpy(reply, "Error: empty admin password");	/* would disable admin login by password */
+		} else {
+			StrHelper::strzcpy(_prefs->password, &command[9], sizeof(_prefs->password));
+			savePrefs();
+			snprintf(reply, CLI_REPLY_SIZE, "password now: %s", _prefs->password);
+		}
 	} else if (memcmp(command, "clear stats", 11) == 0) {
 		_callbacks->clearStats();
 		strcpy(reply, "(OK - stats reset)");
+	/* "meshtimesync [on|off|default]": bare, the consensus state. */
+	} else if (strcmp(command, "meshtimesync") == 0) {
+		MeshTimeSync* ts = _callbacks->getMeshTimeSync();
+		if (ts == nullptr) {
+			strcpy(reply, "not available");
+		} else {
+			/* Only the local USB CLI (sender_timestamp == 0) gets the
+			 * full evidence table; remote replies are truncated to the
+			 * packet buffer. */
+			size_t cap = replyCap(sender_timestamp);
+			ts->formatStatus(reply, cap, getRTCClock()->getCurrentTime(),
+					 (uint32_t)(k_uptime_get() / 1000),
+					 _prefs->meshtimesync != 0);
+		}
+	} else if (memcmp(command, "meshtimesync ", 13) == 0) {
+		int on = cliOnOff(&command[13], cliDefaults()->meshtimesync);
+		if (_callbacks->getMeshTimeSync() == nullptr) {
+			strcpy(reply, "not available");
+		} else if (on < 0) {
+			strcpy(reply, "Error: must be on, off or default");
+		} else {
+			_prefs->meshtimesync = (uint8_t)on;
+			savePrefs();
+			snprintf(reply, CLI_REPLY_SIZE, "OK - meshtimesync %s", on ? "on" : "off");
+		}
 	/*
 	 * GET commands
 	 */
@@ -626,101 +852,42 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 			}
 		}
 #if ZEPHCORE_HAS_GPS
-	} else if (memcmp(command, "gps on", 6) == 0) {
-		if (_sensors->setSettingValue("gps", "1")) {
-			_prefs->gps_enabled = 1;
-			savePrefs();
-			strcpy(reply, "ok");
-		} else {
-			strcpy(reply, "gps toggle not found");
-		}
-	} else if (memcmp(command, "gps off", 7) == 0) {
-		if (_sensors->setSettingValue("gps", "0")) {
-			_prefs->gps_enabled = 0;
-			savePrefs();
-			strcpy(reply, "ok");
-		} else {
-			strcpy(reply, "gps toggle not found");
-		}
-	} else if (memcmp(command, "gps sync", 8) == 0) {
-		/* ZEPHCORE: no LocationProvider::syncTime(); a fresh fix sets the
-		 * clock (gps_fix_callback in the mains) the same way. */
-		if (!_sensors->isGPSDetected()) {
-			strcpy(reply, "gps provider not found");
-		} else if (!gps_is_enabled()) {
-			strcpy(reply, "gps is off");
-		} else {
-			gps_request_fresh_fix();
-			strcpy(reply, "ok");
-		}
-	} else if (strcmp(command, "gps diag") == 0) {
-		/* ZEPHCORE: upstream asks the LocationProvider; here the GPS
-		 * manager formats the fields it has (see gps_format_diagnostics). */
-		if (_sensors->isGPSDetected()) {
-			const char* setting = _sensors->getSettingByKey("gps");
-			bool requested = setting != NULL && strcmp(setting, "1") == 0;
-			int prefix_len = snprintf(reply, 160, "req:%u ", requested ? 1U : 0U);
-			if (prefix_len < 0 || prefix_len >= 160) {
-				reply[159] = 0;
-			} else {
-				gps_format_diagnostics(reply + prefix_len, 160 - prefix_len);
-			}
-		} else {
-			strcpy(reply, "gps provider not found");
-		}
+	} else if (memcmp(command, "gps", 3) == 0 && handleGpsCmd(sender_timestamp, command, reply)) {
+		/* upstream's CommonGpsPrefs commands, see handleGpsCmd() */
 #endif
 	} else if (memcmp(command, "gps setloc", 10) == 0) {
 		_prefs->node_lat = _sensors->node_lat;
 		_prefs->node_lon = _sensors->node_lon;
+		gpsGuardReference(_prefs);
 		savePrefs();
-		strcpy(reply, "ok");
+		strcpy(reply, "OK");
 	} else if (memcmp(command, "gps advert", 10) == 0) {
 		if (strlen(command) == 10) {
 			switch (_prefs->advert_loc_policy) {
 				case ADVERT_LOC_NONE:  strcpy(reply, "> none"); break;
 				case ADVERT_LOC_PREFS: strcpy(reply, "> prefs"); break;
 				case ADVERT_LOC_SHARE: strcpy(reply, "> share"); break;
-				default: strcpy(reply, "error");
+				default: strcpy(reply, "Error, invalid policy");
 			}
 		} else if (memcmp(command + 11, "none", 4) == 0) {
 			_prefs->advert_loc_policy = ADVERT_LOC_NONE;
 			savePrefs();
-			strcpy(reply, "ok");
+			strcpy(reply, "OK");
 		} else if (memcmp(command + 11, "share", 5) == 0) {
 			_prefs->advert_loc_policy = ADVERT_LOC_SHARE;
 			savePrefs();
-			strcpy(reply, "ok");
+			strcpy(reply, "OK");
 		} else if (memcmp(command + 11, "prefs", 5) == 0) {
 			_prefs->advert_loc_policy = ADVERT_LOC_PREFS;
 			savePrefs();
-			strcpy(reply, "ok");
+			strcpy(reply, "OK");
 		} else {
-			strcpy(reply, "error");
+			strcpy(reply, "Error, invalid policy");
 		}
-#if ZEPHCORE_HAS_GPS
-	} else if (memcmp(command, "gps", 3) == 0) {
-		/* Upstream's line. "standby" where upstream says "deactivated": the
-		 * GPS is on but asleep between duty-cycle fixes. Detail: get gps. */
-		if (!_sensors->isGPSDetected()) {
-			strcpy(reply, "Can't find GPS");
-		} else if (!gps_is_enabled()) {
-			strcpy(reply, "off");
-		} else {
-			struct gps_state_info gsi;
-			struct gps_position pos;
-			gps_get_state_info(&gsi);
-			snprintf(reply, CLI_REPLY_SIZE, "on, %s, %s, %d sats",
-				 gsi.state == GPS_STATE_INFO_ACQUIRING ? "active" : "standby",
-				 gps_get_last_known_position(&pos) ? "fix" : "no fix",
-				 (int)gsi.satellites);
-		}
-#endif
-	} else if (memcmp(command, "powersaving on", 14) == 0) {
-		/* Upstream's replies.  ESP32 light-sleep builds: allowed again
-		 * once the console window closes (upstream ESP32 waits 2 min
-		 * from boot).  nRF always idles in System ON, which is what
-		 * upstream's nRF branch turns on, so it is simply stored. */
 #if ZC_PM_LIGHT_SLEEP
+	} else if (memcmp(command, "powersaving on", 14) == 0) {
+		/* Upstream's replies.  Light sleep is allowed again once the
+		 * console window closes (upstream ESP32 waits 2 min from boot). */
 		_prefs->powersaving_enabled = 1;
 		savePrefs();
 		zc_pm_set_powersaving(true);
@@ -731,13 +898,6 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		} else {
 			strcpy(reply, "on - Immediate effect");
 		}
-#elif defined(CONFIG_SOC_FAMILY_NORDIC_NRF)
-		_prefs->powersaving_enabled = 1;
-		savePrefs();
-		strcpy(reply, "on - Immediate effect");
-#else
-		strcpy(reply, "Board not supported");
-#endif
 	} else if (memcmp(command, "powersaving off", 15) == 0) {
 		_prefs->powersaving_enabled = 0;
 		savePrefs();
@@ -745,6 +905,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		strcpy(reply, "off");
 	} else if (memcmp(command, "powersaving", 11) == 0) {
 		strcpy(reply, _prefs->powersaving_enabled ? "on" : "off");
+#endif
 	} else if (memcmp(command, "log start", 9) == 0) {
 		_callbacks->setLoggingOn(true);
 		strcpy(reply, "   logging on");
@@ -774,6 +935,184 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 /* Radio keys, first, as upstream's CommonRadioPrefs::handleCommand. The
  * branches keep their relative order: several match on a prefix (radio vs
  * radio.rxgain, freq vs freqerr). */
+/* The GPS manager's state as the `gps` replies need it. */
+static void gpsCliView(struct gps_cli_view* v) {
+	struct gps_state_info gsi;
+	struct gps_position pos;
+
+	memset(v, 0, sizeof(*v));
+	gps_get_state_info(&gsi);
+	v->on = gps_is_enabled();
+	v->activity = gsi.state == GPS_STATE_INFO_ACQUIRING ? GPS_CLI_ACTIVE
+		    : gsi.state == GPS_STATE_INFO_STANDBY ? GPS_CLI_WAITING : GPS_CLI_INACTIVE;
+	v->acq_s = gsi.acquiring_s;
+	v->period_s = gps_get_poll_interval_sec();
+	if (gps_get_last_known_position(&pos)) {
+		int64_t age_ms = k_uptime_get() - pos.timestamp_ms;
+
+		v->has_fix = true;
+		v->sats = pos.satellites;
+		v->fix_age_s = (uint32_t)(age_ms / 1000);
+		/* Live: still acquiring and a fix in the last 2 s (1 Hz NMEA) */
+		v->fix_live = gsi.state == GPS_STATE_INFO_ACQUIRING && age_ms <= 2000;
+		v->lat = pos.latitude_ndeg / 1e9;
+		v->lon = pos.longitude_ndeg / 1e9;
+	}
+}
+
+/* Upstream's GPS commands (CommonGpsPrefs::handleCommand, upstream 6c9600e1
+ * and after) over ZephyrGPSManager. `gps period` is the duty interval of
+ * `set gps duty` (prefs gps_interval). False: not one of them. LLD 10. */
+bool CommonCLI::handleGpsCmd(uint32_t sender_timestamp, const char* command, char* reply) {
+	const size_t cap = replyCap(sender_timestamp);
+	const bool found = _sensors->isGPSDetected();
+
+	if (strcmp(command, "gps") == 0 || strcmp(command, "gps fix") == 0) {
+		if (!found) {
+			strcpy(reply, "Error, gps provider not found");
+			return true;
+		}
+		struct gps_cli_view v;
+		gpsCliView(&v);
+		if (command[3] == '\0') {
+			gps_cli_status(reply, cap, &v);
+		} else {
+			gps_cli_fix(reply, cap, &v);
+		}
+	} else if (memcmp(command, "gps once", 8) == 0) {  // before "gps on"
+		/* `-s` is accepted: every validated fix sets the clock here. */
+		switch (found ? gps_start_once() : GPS_ONCE_UNAVAILABLE) {
+			case GPS_ONCE_FROM_OFF:   strcpy(reply, "OK - turning on and acquiring"); break;
+			case GPS_ONCE_WOKEN:      strcpy(reply, "OK - waking gps"); break;
+			case GPS_ONCE_ALREADY_ON: strcpy(reply, "OK - gps already on"); break;
+			default:                  strcpy(reply, "Error, gps provider not found"); break;
+		}
+	} else if (memcmp(command, "gps on", 6) == 0 || memcmp(command, "gps off", 7) == 0) {
+		const bool on = command[5] == 'n';
+		if (_sensors->setSettingValue("gps", on ? "1" : "0")) {
+			_prefs->gps_enabled = on ? 1 : 0;
+			savePrefs();
+			strcpy(reply, "OK");
+		} else {
+			strcpy(reply, "Error, gps toggle not found");
+		}
+	} else if (strcmp(command, "gps period") == 0) {
+		uint32_t s = gps_get_poll_interval_sec();  // now-effective, as `get gps duty`
+		if (s == 0) strcpy(reply, "> 0 (continuous)");
+		else snprintf(reply, cap, "> %lu", (unsigned long)s);
+	} else if (memcmp(command, "gps period ", 11) == 0) {
+		uint32_t s;
+		if (!gps_cli_parse_period(command + 11, &s)) {
+			strcpy(reply, "Error, invalid gps period");
+		} else if (!found) {
+			strcpy(reply, "Error, gps provider not found");
+		} else {
+			/* As upstream: a period also turns the GPS on. Clamped as `set gps duty`. */
+			_prefs->gps_interval = clampGpsInterval(s);
+			gps_set_poll_interval_sec(_prefs->gps_interval);
+			_sensors->setSettingValue("gps", "1");
+			_prefs->gps_enabled = 1;
+			savePrefs();
+			strcpy(reply, "OK");
+		}
+	} else if (strcmp(command, "gps firstfix") == 0) {
+		if (!found) {
+			strcpy(reply, "Error, gps provider not found");
+		} else {
+			gps_cli_first_fix(reply, cap, gps_get_first_fix_timeout_sec());
+		}
+	} else if (memcmp(command, "gps firstfix ", 13) == 0) {
+		uint32_t s;
+		if (!found) {
+			strcpy(reply, "Error, gps provider not found");
+		} else if (!gps_cli_parse_period(command + 13, &s) || s > GPS_FIRST_FIX_TIMEOUT_MAX_SEC) {
+			strcpy(reply, "Error, invalid first fix timeout");
+		} else {
+			gps_set_first_fix_timeout_sec(s);
+			_prefs->gps_first_fix = (int32_t)s;
+			savePrefs();
+			strcpy(reply, "OK");
+		}
+	} else if (memcmp(command, "gps sync", 8) == 0) {
+		/* No LocationProvider::syncTime(): a fresh fix sets the clock
+		 * (gps_fix_callback in the mains). */
+		if (!found) {
+			strcpy(reply, "Error, gps provider not found");
+		} else if (!gps_is_enabled()) {
+			strcpy(reply, "Error, gps is off");
+		} else {
+			gps_request_fresh_fix();
+			strcpy(reply, "OK");
+		}
+	} else if (strcmp(command, "gps fix_stats") == 0) {
+		if (!found) {
+			strcpy(reply, "Error, gps provider not found");
+		} else {
+			struct gps_fix_stats st;
+			gps_get_fix_stats(&st);
+			gps_cli_fix_stats(reply, cap, st.last_ttff_ms, st.max_ttff_ms,
+					  st.consecutive_fixes, st.consecutive_misses);
+		}
+#ifdef CONFIG_ZEPHCORE_GPS_GUARD
+	} else if (memcmp(command, "gps guard", 9) == 0 || memcmp(command, "gps fence", 9) == 0 ||
+		   strcmp(command, "gps ref") == 0) {
+		if (!found) {
+			strcpy(reply, "Error, gps guard not supported");
+		} else if (strcmp(command, "gps guard") == 0) {
+			reply[0] = '>';
+			reply[1] = ' ';
+			gps_guard_format_status(reply + 2, cap - 2);
+		} else if (strcmp(command, "gps guard on") == 0 || strcmp(command, "gps guard off") == 0) {
+			const bool on = command[11] == 'n';
+			gps_guard_set_enabled(on);
+			_prefs->gps_guard = on ? 1 : 0;
+			savePrefs();
+			strcpy(reply, "OK");
+		} else if (strcmp(command, "gps guard accept") == 0) {
+			switch (gps_guard_accept()) {
+				case 0:       strcpy(reply, "OK - clock set from GPS"); break;
+				case -ENOENT: strcpy(reply, "Error, no time alert"); break;
+				default:      strcpy(reply, "Error, no current trusted fix with the alerted time"); break;
+			}
+		} else if (strcmp(command, "gps fence") == 0) {
+			snprintf(reply, cap, "> %lu", (unsigned long)gps_guard_get_fence());
+		} else if (memcmp(command, "gps fence ", 10) == 0) {
+			char* end;
+			unsigned long metres = strtoul(command + 10, &end, 10);
+			if (command[10] < '0' || command[10] > '9' || *end != '\0' ||
+			    metres > GPS_GUARD_FENCE_MAX_M) {
+				strcpy(reply, "Error, invalid fence");
+			} else {
+				gps_guard_set_fence((uint32_t)metres);
+				_prefs->gps_fence = (int32_t)metres;
+				savePrefs();
+				strcpy(reply, "OK");
+			}
+		} else if (strcmp(command, "gps ref") == 0) {
+			double lat, lon;
+			gps_guard_get_reference(&lat, &lon);
+			snprintf(reply, cap, "> %.6f, %.6f", lat, lon);
+		} else {
+			return false;
+		}
+#endif
+	} else if (strcmp(command, "gps diag") == 0) {
+		/* Upstream asks the LocationProvider; here the GPS manager formats
+		 * the fields it has (see gps_format_diagnostics). */
+		if (!found) {
+			strcpy(reply, "Error, gps provider not found");
+		} else {
+			int n = snprintf(reply, cap, "> req:%u ", gps_is_enabled() ? 1U : 0U);
+			if (n > 0 && (size_t)n < cap) {
+				gps_format_diagnostics(reply + n, cap - n);
+			}
+		}
+	} else {
+		return false;
+	}
+	return true;
+}
+
 bool CommonCLI::handleRadioCmd(uint32_t sender_timestamp, const char* command, char* reply) {
 	if (memcmp(command, "get ", 4) == 0) {
 		const char* config = &command[4];
@@ -808,9 +1147,8 @@ bool CommonCLI::handleRadioCmd(uint32_t sender_timestamp, const char* command, c
 			snprintf(reply, CLI_REPLY_SIZE, "> adaptive (rxdelay deprecated)");
 		} else if (memcmp(config, "txdelay", 7) == 0) {
 			float est = _callbacks->getContentionEstimate();
-			float ff = _callbacks->getFloodDelayFactor();
-			snprintf(reply, CLI_REPLY_SIZE, "> adaptive (est=%.1f flood=%.2f)",
-				 (double)est, (double)ff);
+			snprintf(reply, CLI_REPLY_SIZE, "> slots (est=%.1f win=%u)",
+				 (double)est, (unsigned)_callbacks->getLbtWindowSlots());
 		} else if (memcmp(config, "direct.txdelay", 14) == 0) {
 			snprintf(reply, CLI_REPLY_SIZE, "> adaptive (direct.txdelay deprecated)");
 		} else if (memcmp(config, "path.hash.mode", 14) == 0) {
@@ -862,7 +1200,7 @@ bool CommonCLI::handleRadioCmd(uint32_t sender_timestamp, const char* command, c
 			float af;
 			if (!cliFloat(&config[3], cliDefaults()->airtime_factor, &af)) {
 				strcpy(reply, "Error: expected a number or default");
-			} else if (af < 0.0f || af > 9.0f) {
+			} else if (af < 0.0f || af > ZC_AIRTIME_FACTOR_MAX) {
 				strcpy(reply, "Error: af must be 0-9");
 			} else {
 				_prefs->airtime_factor = af;
@@ -911,7 +1249,7 @@ bool CommonCLI::handleRadioCmd(uint32_t sender_timestamp, const char* command, c
 			uint8_t sf = want_def ? cliDefaults()->sf : (num > 2 ? (uint8_t)atoi(parts[2]) : 0);
 			uint8_t cr = want_def ? cliDefaults()->cr : (num > 3 ? (uint8_t)atoi(parts[3]) : 0);
 			if (freq >= ZC_RADIO_FREQ_MIN_MHZ && freq <= ZC_RADIO_FREQ_MAX_MHZ && sf >= 5 && sf <= 12 &&
-			    cr >= 5 && cr <= 8 && bw >= ZC_RADIO_BW_MIN_KHZ && bw <= ZC_RADIO_BW_MAX_KHZ) {
+			    cr >= 5 && cr <= 8 && zcRadioBwValid(bw)) {
 				/* Snapshot old params, then mutate _prefs and save so later
 				 * savePrefs() calls (set af, set name, ...) don't clobber
 				 * the new values with stale RAM. Freeze the running radio on
@@ -940,7 +1278,7 @@ bool CommonCLI::handleRadioCmd(uint32_t sender_timestamp, const char* command, c
 					strcpy(reply, "OK - reboot to apply");
 				}
 			} else {
-				strcpy(reply, "Error: freq 150-2500, bw 7-500, sf 5-12, cr 5-8, or default");
+				strcpy(reply, "Error: freq 150-2500, bw 7-500 (a LoRa bandwidth), sf 5-12, cr 5-8, or default");
 			}
 		} else if (memcmp(config, "rxdelay ", 8) == 0) {
 			_prefs->rx_delay_base = cliIsDefault(&config[8]) ? cliDefaults()->rx_delay_base
@@ -1055,6 +1393,7 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		}
 		return;
 	}
+#if ZEPHCORE_HAS_LEDS
 	/* MUST stay above the "leds" branch: that one compares only the first
 	 * four characters, so "leds.radio"/"leds.hb"/"leds.brightness" all
 	 * match it and would otherwise return the master switch instead. */
@@ -1070,6 +1409,9 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		snprintf(reply, CLI_REPLY_SIZE, "> %u%%", (unsigned)_prefs->led_brightness);
 	} else if (memcmp(config, "leds", 4) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %s", _prefs->leds_disabled ? "off" : "on");
+#else
+	if (false) {
+#endif
 #ifndef ZEPHCORE_REPEATER
 	} else if (memcmp(config, "buzzer", 6) == 0) {
 		uint8_t mode = zephcore_buzzer_mode_from_prefs(_prefs->buzzer_quiet);
@@ -1082,10 +1424,23 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 	} else if (memcmp(config, "allow.read.only", 15) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %s", _prefs->allow_read_only ? "on" : "off");
 #endif
+#if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BASE) || defined(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+	/* Repeater and forwarder: nothing else forwards floods. */
+	} else if (memcmp(config, "twin.guard", 10) == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %s, %u refused", _prefs->twin_guard ? "on" : "off",
+			 (unsigned)_callbacks->getTwinsRefused());
+#endif
 	} else if (memcmp(config, "flood.advert.interval", 21) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %u", (uint32_t)_prefs->flood_advert_interval);
 	} else if (memcmp(config, "advert.interval", 15) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %u", ((uint32_t)_prefs->advert_interval) * 2);
+	} else if (memcmp(config, "advert.loc", 10) == 0) {
+		switch (_prefs->advert_loc_policy) {
+			case ADVERT_LOC_NONE:  strcpy(reply, "> none"); break;
+			case ADVERT_LOC_PREFS: strcpy(reply, "> prefs"); break;
+			case ADVERT_LOC_SHARE: strcpy(reply, "> share"); break;
+			default: strcpy(reply, "Error, invalid policy");
+		}
 	} else if (memcmp(config, "guest.password", 14) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %s", _prefs->guest_password);
 	} else if (sender_timestamp == 0 && memcmp(config, "prv.key", 7) == 0) {
@@ -1093,6 +1448,15 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		int len = _callbacks->getSelfId().writeTo(prv_key, PRV_KEY_SIZE);
 		mesh::Utils::toHex(tmp, prv_key, len);
 		snprintf(reply, CLI_REPLY_SIZE, "> %s", tmp);
+#ifdef ZEPHCORE_COMPANION
+	} else if (strcmp(config, "ble.name") == 0) {
+		/* Upstream's companion (#3754): the saved name, or the default */
+		if (_prefs->ble_name[0]) {
+			snprintf(reply, replyCap(sender_timestamp), "> %s", _prefs->ble_name);
+		} else {
+			snprintf(reply, replyCap(sender_timestamp), "> %s%s", ZEPHCORE_BLE_NAME_PREFIX, _prefs->node_name);
+		}
+#endif
 	} else if (memcmp(config, "name", 4) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %s", _prefs->node_name);
 	} else if (memcmp(config, "repeat", 6) == 0) {
@@ -1108,8 +1472,6 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		snprintf(reply, CLI_REPLY_SIZE, "> %u", (uint32_t)_prefs->flood_max_unscoped);
 	} else if (memcmp(config, "flood.max", 9) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %u", (uint32_t)_prefs->flood_max);
-	} else if (memcmp(config, "backoff.multiplier", 18) == 0) {
-		snprintf(reply, CLI_REPLY_SIZE, "> %.2f", (double)_prefs->backoff_multiplier);
 	} else if (memcmp(config, "owner.info", 10) == 0) {
 		*reply++ = '>';
 		*reply++ = ' ';
@@ -1186,6 +1548,72 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 	} else if (memcmp(config, "bl.timeout", 10) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %u s",
 			 mc_display_get_auto_off_ms() / 1000);
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	} else if (memcmp(config, "bl.night_start", 14) == 0 || memcmp(config, "bl.night_end", 12) == 0) {
+		uint16_t m = config[9] == 's' ? _prefs->night_start_min : _prefs->night_end_min;
+
+		snprintf(reply, CLI_REPLY_SIZE, "> %02u:%02u", (unsigned)(m / 60), (unsigned)(m % 60));
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
+	} else if (memcmp(config, "bl.brightness", 13) == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %u%%", (unsigned)_prefs->bl_brightness);
+	} else if (memcmp(config, "bl.night", 8) == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %u%%", (unsigned)_prefs->bl_night);
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+	} else if (memcmp(config, "bl.charge", 9) == 0) {
+		static const char *const names[] = { "fade", "on", "off" };
+
+		snprintf(reply, CLI_REPLY_SIZE, "> %s",
+			 names[_prefs->charge_light <= CHARGE_LIGHT_MAX ? _prefs->charge_light : 0]);
+#endif
+#if UI_WATCH
+	} else if (memcmp(config, "clock.format", 12) == 0) {
+		strcpy(reply, _prefs->clock_12h ? "> 12" : "> 24");
+	} else if (memcmp(config, "date.format", 11) == 0) {
+		strcpy(reply, _prefs->date_iso ? "> yyyy-mm-dd" : "> dd.mm.yyyy");
+	} else if (memcmp(config, "clock.timeout", 13) == 0) {
+		if (_prefs->clock_timeout_s == 0) {
+			strcpy(reply, "> off");
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE, "> %u s", (unsigned)_prefs->clock_timeout_s);
+		}
+#endif
+#if UI_WRIST_WAKE
+	} else if (memcmp(config, "bl.wrist", 8) == 0) {
+		strcpy(reply, _prefs->bl_wrist ? "> on" : "> off");
+#endif
+#if UI_ALARM_CLOCK
+	} else if (strcmp(config, "hourbeep") == 0) {
+		strcpy(reply, _prefs->chime ? "> on" : "> off");
+	} else if (memcmp(config, "alarm.", 6) == 0) {
+		/* alarm.<n>, alarm.<n>.days, alarm.<n>.melody, alarm.<n>.name */
+		const char *rest;
+		int i = alarmIndex(&config[6], &rest);
+
+		if (i < 0) {
+			strcpy(reply, "Error: alarm.<1-5>[.days|.melody|.name]");
+		} else if (strcmp(rest, ".name") == 0) {
+			char name[ALARM_NAME_SIZE];
+
+			alarm_name((uint8_t)i, name, sizeof(name));
+			snprintf(reply, CLI_REPLY_SIZE, "> %s", name);
+		} else if (strcmp(rest, ".days") == 0) {
+			char days[24];
+
+			alarm_days_format(_prefs->alarm_days[i], days, sizeof(days));
+			snprintf(reply, CLI_REPLY_SIZE, "> %s", days);
+		} else if (strcmp(rest, ".melody") == 0) {
+			snprintf(reply, CLI_REPLY_SIZE, "> %u", (unsigned)_prefs->alarm_tune[i] + 1U);
+		} else {
+			snprintf(reply, CLI_REPLY_SIZE, "> %u:%02u", (unsigned)(_prefs->alarm_min[i] / 60),
+				 (unsigned)(_prefs->alarm_min[i] % 60));
+		}
+#endif
+#if UI_TAP_WAKE
+	} else if (memcmp(config, "bl.tap", 6) == 0) {
+		strcpy(reply, _prefs->bl_tap ? "> on" : "> off");
 #endif
 	} else if (memcmp(config, "display.rotate", 14) == 0) {
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_ROTATE_SUPPORTED
@@ -1275,11 +1703,24 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		if (_callbacks->formatCadStatus(reply + n, (int)cap - n) == 0) {
 			strcpy(reply, "not available");
 		}
+#ifdef CONFIG_ZEPHCORE_LBT_LOGGING
+	} else if (memcmp(config, "lbt.cadsym", 10) == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %u", (unsigned)_callbacks->getLbtCadSymbols());
+#endif
+	} else if (memcmp(config, "lbt.stats", 9) == 0) {
+		/* Listen-before-talk outcomes; remote replies are truncated like cad.stats. */
+		size_t cap = replyCap(sender_timestamp);
+		int n = snprintf(reply, cap, "> ");
+		if (_callbacks->formatLbtStats(reply + n, (int)cap - n) == 0) {
+			strcpy(reply, "not available");
+		}
 	} else if (memcmp(config, "cad.auto", 8) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %s",
 			 _prefs->cad_auto ? "on" : "off");
 	} else if (memcmp(config, "cad.offset", 10) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %d", (int)_prefs->cad_offset);
+	} else if (memcmp(config, "cad.ceiling", 11) == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %u", (unsigned)_prefs->cad_ceiling);
 	} else if (memcmp(config, "cad.busycap", 11) == 0) {
 		if (_prefs->cad_busycap == 0) {
 			strcpy(reply, "> 0 (off)");
@@ -1303,19 +1744,6 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		if (shown == 0) {
 			strcpy(reply, "No extra SF configured");
 		}
-	} else if (memcmp(config, "meshtimesync", 12) == 0) {
-		MeshTimeSync* ts = _callbacks->getMeshTimeSync();
-		if (ts == nullptr) {
-			strcpy(reply, "not available");
-		} else {
-			/* Only the local USB CLI (sender_timestamp == 0) gets the
-			 * full evidence table; remote replies are truncated to the
-			 * packet buffer. */
-			size_t cap = replyCap(sender_timestamp);
-			ts->formatStatus(reply, cap, getRTCClock()->getCurrentTime(),
-					 (uint32_t)(k_uptime_get() / 1000),
-					 _prefs->meshtimesync != 0);
-		}
 	} else {
 		snprintf(reply, CLI_REPLY_SIZE, "??: %s", config);
 	}
@@ -1323,9 +1751,10 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 
 void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, char* reply) {
 	const char* config = &command[4];
+#if ZEPHCORE_HAS_LEDS
 	if (memcmp(config, "leds.radio ", 11) == 0) {
 		/* What the LoRa activity LED reacts to. Below the master switch:
-		 * "set leds off" keeps it dark whatever this says. */
+		 * "leds off" keeps it dark whatever this says. */
 		int m = cliModeValue(LEDS_RADIO_NAMES, 4, &config[11],
 				     cliDefaults()->leds_radio_mode);
 		if (m < 0) {
@@ -1378,6 +1807,9 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			savePrefs();
 			strcpy(reply, "OK");
 		}
+#else
+	if (false) {
+#endif
 #ifndef ZEPHCORE_REPEATER
 	} else if (memcmp(config, "buzzer ", 7) == 0) {
 		/* 0 = silent, 1 = sound + vibration, 2 = vibration only,
@@ -1461,6 +1893,16 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			savePrefs();
 			strcpy(reply, "OK");
 		}
+	} else if (memcmp(config, "cad.ceiling ", 12) == 0) {
+		long val;
+		if (!cliNum(&config[12], cliDefaults()->cad_ceiling, &val) ||
+		    val < CAD_CEILING_MIN_S || val > CAD_CEILING_MAX_S) {
+			strcpy(reply, "Error: ceiling is 5-59 seconds, or default");
+		} else {
+			_prefs->cad_ceiling = (uint8_t)val;  /* read per transmit, applies at once */
+			savePrefs();
+			strcpy(reply, "OK");
+		}
 	} else if (memcmp(config, "cad.reset", 9) == 0) {
 		/* Reset the offset and the base anchor as well, not only the statistics.
 		 * preset_pending = false: the radio runs the preset this reset is for. */
@@ -1506,6 +1948,18 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			strcpy(reply, "Error: must be on, off or default");
 		}
 #endif
+#if defined(CONFIG_ZEPHCORE_ROLE_REPEATER_BASE) || defined(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+	/* See the matching guard on the `get` side. */
+	} else if (memcmp(config, "twin.guard ", 11) == 0) {
+		int on = cliOnOff(&config[11], cliDefaults()->twin_guard);
+		if (on >= 0) {
+			_prefs->twin_guard = (uint8_t)on;  /* read per packet, applies at once */
+			savePrefs();
+			strcpy(reply, "OK");
+		} else {
+			strcpy(reply, "Error: must be on, off or default");
+		}
+#endif
 	} else if (memcmp(config, "flood.advert.interval ", 22) == 0) {
 		long hours;
 		if (!cliNum(&config[22], cliDefaults()->flood_advert_interval, &hours)) {
@@ -1532,6 +1986,20 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			savePrefs();
 			strcpy(reply, "OK");
 		}
+	} else if (memcmp(config, "advert.loc ", 11) == 0) {
+		/* As upstream bed72861; the same setting as `gps advert <policy>` */
+		if (memcmp(config + 11, "none", 4) == 0) {
+			_prefs->advert_loc_policy = ADVERT_LOC_NONE;
+		} else if (memcmp(config + 11, "share", 5) == 0) {
+			_prefs->advert_loc_policy = ADVERT_LOC_SHARE;
+		} else if (memcmp(config + 11, "prefs", 5) == 0) {
+			_prefs->advert_loc_policy = ADVERT_LOC_PREFS;
+		} else {
+			strcpy(reply, "Error, invalid policy");
+			return;
+		}
+		savePrefs();
+		strcpy(reply, "OK");
 	} else if (memcmp(config, "guest.password ", 15) == 0) {
 		StrHelper::strzcpy(_prefs->guest_password, &config[15], sizeof(_prefs->guest_password));
 		savePrefs();
@@ -1548,6 +2016,23 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		} else {
 			strcpy(reply, "Error, bad key");
 		}
+#ifdef ZEPHCORE_COMPANION
+	} else if (strcmp(config, "ble.name") == 0) {
+		/* Upstream's companion (#3754); read at boot */
+		_prefs->ble_name[0] = '\0';
+		savePrefs();
+		snprintf(reply, replyCap(sender_timestamp), "> BLE name reset to %s%s (reboot to apply)",
+			 ZEPHCORE_BLE_NAME_PREFIX, _prefs->node_name);
+	} else if (memcmp(config, "ble.name ", 9) == 0) {
+		if (isValidName(&config[9])) {
+			StrHelper::strncpy(_prefs->ble_name, &config[9], sizeof(_prefs->ble_name));
+			savePrefs();
+			snprintf(reply, replyCap(sender_timestamp), "> BLE name is now %s (reboot to apply)",
+				 _prefs->ble_name);
+		} else {
+			strcpy(reply, "Error, bad chars");
+		}
+#endif
 	} else if (memcmp(config, "name ", 5) == 0) {
 		if (isValidName(&config[5])) {
 			StrHelper::strncpy(_prefs->node_name, &config[5], sizeof(_prefs->node_name));
@@ -1574,11 +2059,13 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 	} else if (memcmp(config, "lat ", 4) == 0) {
 		_prefs->node_lat = cliIsDefault(&config[4]) ? cliDefaults()->node_lat
 													: atof(&config[4]);
+		gpsGuardReference(_prefs);
 		savePrefs();
 		strcpy(reply, "OK");
 	} else if (memcmp(config, "lon ", 4) == 0) {
 		_prefs->node_lon = cliIsDefault(&config[4]) ? cliDefaults()->node_lon
 													: atof(&config[4]);
+		gpsGuardReference(_prefs);
 		savePrefs();
 		strcpy(reply, "OK");
 	} else if (memcmp(config, "flood.max.advert ", 17) == 0) {
@@ -1607,29 +2094,6 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			strcpy(reply, "OK");
 		} else {
 			strcpy(reply, "Error: range 0-64, or default");
-		}
-	} else if (memcmp(config, "backoff.multiplier ", 19) == 0) {
-		/* Companion's setBackoffMultiplier callback is the base-class
-		 * no-op and the value isn't restored at boot — reject instead of
-		 * a false OK. */
-		if (strcmp(_callbacks->getRole(), "companion") == 0) {
-			strcpy(reply, "Error: not supported on companion");
-		} else {
-			/* initNodePrefs() leaves this at 0.0 (memset) even though the
-			 * live default is ContentionTracker::DEFAULT_BACKOFF_MULT and
-			 * RepeaterDataStore migrates 0.0 -> 0.2 on load, so `default`
-			 * uses the real value rather than the prefs blank. */
-			float f;
-			if (!cliFloat(&config[19], 0.2f, &f)) {
-				strcpy(reply, "Error, range 0.0-2.0, or default");
-			} else if (f >= 0.0f && f <= 2.0f) {
-				_prefs->backoff_multiplier = f;
-				_callbacks->setBackoffMultiplier(f);
-				savePrefs();
-				strcpy(reply, "OK");
-			} else {
-				strcpy(reply, "Error, range 0.0-2.0");
-			}
 		}
 	} else if (memcmp(config, "owner.info ", 11) == 0) {
 		config += 11;
@@ -1738,6 +2202,17 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		} else {
 			strcpy(reply, "Error: unsupported by this board");
 		}
+#ifdef CONFIG_ZEPHCORE_LBT_LOGGING
+	} else if (memcmp(config, "lbt.cadsym ", 11) == 0) {
+		/* Trial switch: RAM only, reboots to the default (LLD 03 §20). */
+		int n = atoi(&config[11]);
+		if (n > 0 && n < 256 && _callbacks->setLbtCadSymbols((uint8_t)n)) {
+			snprintf(reply, CLI_REPLY_SIZE, "OK - lbt.cadsym=%u (RAM only)",
+				 (unsigned)_callbacks->getLbtCadSymbols());
+		} else {
+			strcpy(reply, "Error: 4, 8 or 16");
+		}
+#endif
 	} else if (memcmp(config, "rxduty ", 7) == 0) {
 		int val = cliOnOff(&config[7], cliDefaults()->rx_duty_cycle);
 		if (val == 0 || val == 1) {
@@ -1770,10 +2245,222 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 				 (unsigned)v);
 		}
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	} else if (memcmp(config, "bl.night_start ", 15) == 0 || memcmp(config, "bl.night_end ", 13) == 0) {
+		/* The night of nightmode, local time; start == end = no night. */
+		bool start = config[9] == 's';
+		int m = ui_parse_hhmm(&config[start ? 15 : 13]);
+
+		if (m < 0) {
+			snprintf(reply, CLI_REPLY_SIZE, "Error: %s H:MM (0:00..23:59)",
+				 start ? "bl.night_start" : "bl.night_end");
+		} else {
+			if (start) {
+				_prefs->night_start_min = (uint16_t)m;
+			} else {
+				_prefs->night_end_min = (uint16_t)m;
+			}
+			savePrefs();
+			mc_display_set_night_window(_prefs->night_start_min, _prefs->night_end_min);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - %s=%02d:%02d",
+				 start ? "bl.night_start" : "bl.night_end", m / 60, m % 60);
+		}
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
+	} else if (memcmp(config, "bl.brightness ", 14) == 0) {
+		/* PWM backlight brightness while lit, 1..100 %. */
+		const char *val = &config[14];
+		char *end;
+		unsigned long v = strtoul(val, &end, 10);
+		bool trailing_pct = (*end == '%' && end[1] == '\0');
+
+		if (end == val || (*end != '\0' && !trailing_pct) || v < 1 || v > 100) {
+			strcpy(reply, "Error: bl.brightness <1-100>");
+		} else {
+			_prefs->bl_brightness = (uint8_t)v;
+			savePrefs();
+			mc_display_set_backlight_pct(_prefs->bl_brightness);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.brightness=%u%%", (unsigned)v);
+		}
+	} else if (memcmp(config, "bl.night ", 9) == 0) {
+		/* PWM backlight brightness at night, 1..100 %. */
+		const char *val = &config[9];
+		char *end;
+		unsigned long v = strtoul(val, &end, 10);
+		bool trailing_pct = (*end == '%' && end[1] == '\0');
+
+		if (end == val || (*end != '\0' && !trailing_pct) || v < 1 || v > 100) {
+			strcpy(reply, "Error: bl.night <1-100>");
+		} else {
+			_prefs->bl_night = (uint8_t)v;
+			savePrefs();
+			mc_display_set_night(_prefs->night_mode != 0, _prefs->bl_night);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.night=%u%%", (unsigned)v);
+		}
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
+	} else if (memcmp(config, "bl.charge ", 10) == 0) {
+		/* The charge light: fade (breathing), on (lit), off (dark). */
+		static const char *const names[] = { "fade", "on", "off" };
+		const char *val = &config[10];
+		int mode = -1;
+
+		for (int i = 0; i <= CHARGE_LIGHT_MAX; i++) {
+			if (strcasecmp(val, names[i]) == 0) {
+				mode = i;
+			}
+		}
+		if (mode < 0) {
+			strcpy(reply, "Error: bl.charge fade|on|off");
+		} else {
+			_prefs->charge_light = (uint8_t)mode;
+			savePrefs();
+			mc_display_set_charge_light(_prefs->charge_light);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.charge=%s", names[mode]);
+		}
+#endif
+#if UI_WATCH
+	} else if (memcmp(config, "clock.format ", 13) == 0) {
+		/* The clock face: 24-hour, or 12-hour with AM/PM. */
+		const char *val = &config[13];
+
+		if (strcmp(val, "12") != 0 && strcmp(val, "24") != 0) {
+			strcpy(reply, "Error: clock.format 12|24");
+		} else {
+			_prefs->clock_12h = strcmp(val, "12") == 0 ? 1 : 0;
+			savePrefs();
+			ui_set_clock_12h(_prefs->clock_12h != 0);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - clock.format=%s", val);
+		}
+#if UI_WRIST_WAKE
+	} else if (memcmp(config, "bl.wrist ", 9) == 0) {
+		/* Light the display on a wrist raise. */
+		int on = cliOnOff(&config[9], cliDefaults()->bl_wrist);
+
+		if (on < 0) {
+			strcpy(reply, "Error: bl.wrist on|off");
+		} else {
+			_prefs->bl_wrist = (uint8_t)on;
+			savePrefs();
+			ui_set_motion_wake(_prefs->bl_wrist != 0, _prefs->bl_tap != 0);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.wrist=%s", on ? "on" : "off");
+		}
+#endif
+#if UI_TAP_WAKE
+	} else if (memcmp(config, "bl.tap ", 7) == 0) {
+		/* Light the display on a double tap. */
+		int on = cliOnOff(&config[7], cliDefaults()->bl_tap);
+
+		if (on < 0) {
+			strcpy(reply, "Error: bl.tap on|off");
+		} else {
+			_prefs->bl_tap = (uint8_t)on;
+			savePrefs();
+			ui_set_motion_wake(_prefs->bl_wrist != 0, _prefs->bl_tap != 0);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.tap=%s", on ? "on" : "off");
+		}
+#endif
+	} else if (memcmp(config, "date.format ", 12) == 0) {
+		/* The clock face's date: dd.mm.yyyy or yyyy-mm-dd. */
+		const char *val = &config[12];
+		bool iso = strcasecmp(val, "yyyy-mm-dd") == 0;
+
+		if (!iso && strcasecmp(val, "dd.mm.yyyy") != 0) {
+			strcpy(reply, "Error: date.format dd.mm.yyyy|yyyy-mm-dd");
+		} else {
+			_prefs->date_iso = iso ? 1 : 0;
+			savePrefs();
+			ui_set_date_iso(iso);
+			snprintf(reply, CLI_REPLY_SIZE, "OK - date.format=%s",
+				 iso ? "yyyy-mm-dd" : "dd.mm.yyyy");
+		}
+	} else if (memcmp(config, "clock.timeout ", 14) == 0) {
+		/* Seconds without a press before the clock face, 5..300; off or
+		 * 0, no clock face. */
+		char *end;
+		unsigned long v = strtoul(&config[14], &end, 10);
+		bool off = strcmp(&config[14], "off") == 0;
+
+		if (!off && (end == &config[14] || (*end != '\0' && *end != ' ') ||
+			     (v != 0 && (v < 5 || v > 300)))) {
+			strcpy(reply, "Error: clock.timeout <off|5-300 s>");
+		} else {
+			_prefs->clock_timeout_s = off ? 0 : (uint16_t)v;
+			savePrefs();
+			ui_set_clock_face_timeout_s(_prefs->clock_timeout_s);
+			if (_prefs->clock_timeout_s == 0) {
+				strcpy(reply, "OK - clock.timeout=off");
+			} else {
+				snprintf(reply, CLI_REPLY_SIZE, "OK - clock.timeout=%u", (unsigned)v);
+			}
+		}
+#endif
+#if UI_ALARM_CLOCK
+	} else if (memcmp(config, "hourbeep ", 9) == 0) {
+		int on = cliOnOff(&config[9], cliDefaults()->chime);
+
+		if (on < 0) {
+			strcpy(reply, "Error: hourbeep on|off");
+		} else {
+			_prefs->chime = (uint8_t)on;
+			savePrefs();
+			alarm_set_chime(on != 0);
+			ui_request_render();
+			snprintf(reply, CLI_REPLY_SIZE, "OK - hourbeep=%s", on ? "on" : "off");
+		}
+	} else if (memcmp(config, "alarm.", 6) == 0) {
+		/* alarm.<n> H:MM, alarm.<n>.days <repeat>, alarm.<n>.melody <1-6>,
+		 * alarm.<n>.name [text] (none: back to "Будильник N") */
+		const char *rest;
+		int i = alarmIndex(&config[6], &rest);
+		bool ok = false;
+
+		if (i >= 0 && rest[0] == ' ') {
+			int m = ui_parse_hhmm(rest + 1);
+
+			if (m >= 0) {
+				_prefs->alarm_min[i] = (uint16_t)m;
+				ok = true;
+			}
+		} else if (i >= 0 && strncmp(rest, ".days ", 6) == 0) {
+			int d = alarm_days_parse(rest + 6);
+
+			if (d >= 0) {
+				_prefs->alarm_days[i] = (uint8_t)d;
+				ok = true;
+			}
+		} else if (i >= 0 && strncmp(rest, ".melody ", 8) == 0) {
+			char *end;
+			unsigned long t = strtoul(rest + 8, &end, 10);
+
+			if (end != rest + 8 && *end == '\0' && t >= 1 && t <= ALARM_TUNES) {
+				_prefs->alarm_tune[i] = (uint8_t)(t - 1);
+				ok = true;
+			}
+		} else if (i >= 0 && (strcmp(rest, ".name") == 0 || strncmp(rest, ".name ", 6) == 0)) {
+			const char *name = rest[5] == ' ' ? rest + 6 : "";
+			size_t n = strlen(name);
+
+			if (n < ALARM_NAME_SIZE && mesh::validUtf8PrefixLength(name, n) == n) {
+				memcpy(_prefs->alarm_name[i], name, n + 1);
+				ok = true;
+			}
+		}
+		if (!ok) {
+			strcpy(reply, "Error: alarm.<1-5> H:MM | .days once|daily|weekdays|weekends|mo,tu,... "
+				      "| .melody <1-6> | .name <up to 32 bytes>");
+		} else {
+			savePrefs();
+			alarmApply(_prefs, i);
+			ui_request_render();
+			strcpy(reply, "OK - ");
+			alarmLine(_prefs, i, reply + 5, CLI_REPLY_SIZE - 5);
+		}
+#endif
 	} else if (memcmp(config, "display.rotate ", 15) == 0) {
 		// Rotate the panel 180 degrees for cases that mount it upside down.
-		// Applied immediately -- the SSD1306/SH1106 remap is two bytes on
-		// the wire and the next frame comes out flipped, no redraw needed.
+		// Applied immediately: an OLED remaps in two bytes, an e-paper
+		// redraws on its next frame (mc_display_set_rotated()).
 		int val = cliOnOff(&config[15], cliDefaults()->display_rotate);
 		if (val != 0 && val != 1) {
 			strcpy(reply, "Error: must be 0, 1, on, or off");
@@ -1833,7 +2520,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		}
 #if ZEPHCORE_HAS_GPS
 	} else if (memcmp(config, "gps diag", 8) == 0) {
-		// set gps diag <0|1|on|off> — arm module-configuration reporting.
+		// gps diag [on|off] — arm module-configuration reporting.
 		// Not persisted: clears on reboot, by design.
 		/* Not persisted, so "default" means the boot state: off. */
 		int val = cliOnOff(config + 8, 0);
@@ -1846,7 +2533,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 				strcpy(reply, "OK - gps diag off");
 			}
 		} else {
-			strcpy(reply, "usage: set gps diag <0|1|on|off>");
+			strcpy(reply, "usage: gps diag [on|off]");
 		}
 	} else if (memcmp(config, "gps standby", 11) == 0) {
 		// set gps standby <seconds> | default   (0 = always the full power-off)
@@ -1892,17 +2579,6 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			else snprintf(reply, CLI_REPLY_SIZE, "OK - gps duty=%u s", (unsigned)val);
 		}
 #endif
-	} else if (memcmp(config, "meshtimesync ", 13) == 0) {
-		int on = cliOnOff(&config[13], cliDefaults()->meshtimesync);
-		if (_callbacks->getMeshTimeSync() == nullptr) {
-			strcpy(reply, "not available");
-		} else if (on < 0) {
-			strcpy(reply, "Error: must be on, off or default");
-		} else {
-			_prefs->meshtimesync = (uint8_t)on;
-			savePrefs();
-			snprintf(reply, CLI_REPLY_SIZE, "OK - meshtimesync %s", on ? "on" : "off");
-		}
 	} else {
 		snprintf(reply, CLI_REPLY_SIZE, "unknown config: %.230s", config);
 	}

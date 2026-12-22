@@ -25,6 +25,9 @@ static const int kSysCatCount = 4;
 
 /* Device submenu items */
 enum SysDevItem { SYSDEV_BUZZER=0, SYSDEV_BLUETOOTH, SYSDEV_OFFGRID, SYSDEV_LEDS, SYSDEV_BLE_CODE, SYSDEV_PATHHASH,
+#if UI_UPDATE_OTA
+	SYSDEV_OTA,
+#endif
 #if UI_UPDATE_AVAILABLE
 	SYSDEV_DFU,
 #endif
@@ -67,7 +70,7 @@ static void renderSubMenu(JoystickDisplay &display, const char *title,
 
 SystemScreen::SystemScreen(JoystickUITask *task, mesh::RTCClock *rtc)
 	: _task(task), _rtc(rtc), _selected(0), _cat_selected(0), _mode(SYSMODE_TOP),
-	  _dfu_confirm_time(0)
+	  _dfu_confirm_time(0), _ota_confirm_time(0)
 {
 }
 
@@ -103,6 +106,11 @@ int SystemScreen::render(JoystickDisplay &display)
 		items[SYSDEV_LEDS] = led_label;
 #if UI_UPDATE_AVAILABLE
 		items[SYSDEV_DFU] = dfu_label;
+#endif
+#if UI_UPDATE_OTA
+		const bool ota_pending = _ota_confirm_time != 0 &&
+			(k_uptime_get_32() - _ota_confirm_time) <= DFU_CONFIRM_WINDOW_MS;
+		items[SYSDEV_OTA] = ota_pending ? "BLE OTA?" : "BLE OTA";
 #endif
 		renderSubMenu(display, "Device", _selected, items, SYSDEV_COUNT);
 		return 500;
@@ -206,6 +214,20 @@ bool SystemScreen::handleInput(char c)
 				_task->showAlert(alert, 1000);
 				return true;
 			}
+#if UI_UPDATE_OTA
+			case SYSDEV_OTA: {
+				uint32_t now = k_uptime_get_32();
+				if (_ota_confirm_time != 0 &&
+					(now - _ota_confirm_time) <= DFU_CONFIRM_WINDOW_MS) {
+					_ota_confirm_time = 0;
+					_task->rebootToOTA();
+				} else {
+					_ota_confirm_time = now;
+					_task->showAlert("Press ENTER to confirm", 2500);
+				}
+				return true;
+			}
+#endif
 #if UI_UPDATE_AVAILABLE
 			case SYSDEV_DFU: {
 				uint32_t now = k_uptime_get_32();
@@ -213,9 +235,18 @@ bool SystemScreen::handleInput(char c)
 					(now - _dfu_confirm_time) <= DFU_CONFIRM_WINDOW_MS) {
 					_dfu_confirm_time = 0;
 #if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
-					_task->showAlert(mesh_ble_ota_open() ? "BLE OTA open" : "BLE OTA failed", 2000);
+					/* Deferred to the mesh thread (see mesh_ble_ota_open()) --
+					 * no synchronous result to show; the menu label already
+					 * polls mesh_ble_ota_remaining_s() once it is open. */
+					mesh_ble_ota_open();
+					_task->showAlert("BLE OTA opening...", 2000);
 #elif UI_UPDATE_DFU
-					_task->rebootToDFU();
+					/* The bootloader is reached over USB. */
+					if (ui_external_power_known() && !ui_external_power_present()) {
+						_task->showAlert("Please connect USB", 2500);
+					} else {
+						_task->rebootToDFU();
+					}
 #else
 					_task->showAlert("No OTA in this build", 2000);
 #endif

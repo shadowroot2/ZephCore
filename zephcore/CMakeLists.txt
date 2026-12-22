@@ -42,7 +42,7 @@ list(APPEND BOARD_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 # Service advertises (CONFIG_BT_DIS_FW_REV_STR, generated from it below), what the
 # GitHub release is tagged/named, and what the Mesh America catalog uses as its
 # version key. The release workflow reads this line directly — keep its form.
-set(ZEPHCORE_FIRMWARE_VERSION "1.18.2-zephcore")
+set(ZEPHCORE_FIRMWARE_VERSION "1.18.3-zephcore")
 
 # ========== Helpers ==========
 # Append FILE to the overlay list once, keeping its FIRST position. Position is
@@ -118,6 +118,8 @@ elseif("kiss_modem" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_KISS_MODEM)
     set(ZEPHCORE_BUILD_ROLE kiss_modem)
 elseif("room_server" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
     set(ZEPHCORE_BUILD_ROLE room_server)
+elseif("forwarder" IN_LIST _user_conf_names OR CONFIG_ZEPHCORE_ROLE_FORWARDER)
+    set(ZEPHCORE_BUILD_ROLE forwarder)
 elseif("repeater" IN_LIST _user_conf_names OR
        "repeater_ble_bridge" IN_LIST _user_conf_names OR
        "repeater_espnow_bridge" IN_LIST _user_conf_names OR
@@ -248,8 +250,10 @@ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
     # zephcore.yml declares `capabilities: wifi: true`: the ones with the RAM
     # for WiFi and BLE together. Companion only; the servers' WiFi is the
     # uplink / OTA, configured separately.
+    # boards/common/no_wifi.conf opts a build out.
     if(ZEPHCORE_BUILD_ROLE STREQUAL "companion" AND ZEPHCORE_BOARD_WIFI
-       AND NOT "wifi_companion" IN_LIST _user_conf_names)
+       AND NOT "wifi_companion" IN_LIST _user_conf_names
+       AND NOT "no_wifi" IN_LIST _user_conf_names)
         zephcore_add_conf(${_zc}/wifi_companion.conf)
         message(STATUS "  WiFi companion: auto-enabled (board declares wifi)")
     endif()
@@ -351,7 +355,7 @@ project(zephcore)
 # wrong role (e.g. the ESP32 USB companion transport in a server build, which
 # strands the serial CLI). Pass the role via boards/common/<role>.conf.
 set(_kconfig_role companion)
-foreach(_r repeater room_server observer kiss_modem)
+foreach(_r repeater room_server forwarder observer kiss_modem)
     string(TOUPPER "${_r}" _R)
     if(CONFIG_ZEPHCORE_ROLE_${_R})
         set(_kconfig_role ${_r})
@@ -382,8 +386,16 @@ add_definitions(-DFIRMWARE_BUILD_EPOCH=${ZEPHCORE_BUILD_EPOCH}u)
 # Version string: set once near the top of this file (the release workflow reads
 # that line). The per-app `#ifndef FIRMWARE_VERSION` fallbacks only apply to
 # builds that bypass this injection.
-add_definitions(-DFIRMWARE_VERSION="${ZEPHCORE_FIRMWARE_VERSION}")
+set(_zc_fw_version "${ZEPHCORE_FIRMWARE_VERSION}")
+if(CONFIG_ZEPHCORE_LBT_LOGGING)
+    string(APPEND _zc_fw_version "+lbtlog")   # diagnostic build, visible in `ver`
+endif()
+add_definitions(-DFIRMWARE_VERSION="${_zc_fw_version}")
 string(REGEX REPLACE "-.*$" "" _display_version "${ZEPHCORE_FIRMWARE_VERSION}")
+# The splash marks an image that takes an over-the-air update itself.
+if(CONFIG_ZEPHCORE_BLE_OTA OR CONFIG_ZEPHCORE_WIFI_OTA)
+    string(APPEND _display_version " OTA")
+endif()
 add_definitions(-DFIRMWARE_DISPLAY_VERSION="v${_display_version}")
 
 add_subdirectory(lib/monocypher)
@@ -465,11 +477,20 @@ target_sources(app PRIVATE adapters/clock/ZephyrRTCDiscover.c)
 
 # SPA06-003 barometer. No upstream Zephyr driver; compiles to nothing when no
 # goertek,spa06 node is present.
+target_sources_ifdef(CONFIG_ZEPHCORE_GPS_GUARD app PRIVATE helpers/gps_guard.cpp)
 target_sources_ifdef(CONFIG_SENSOR app PRIVATE adapters/sensors/spa06.c)
+
+# AHT10 (0xE1 calibration, which the Zephyr AHT20 driver lacks). Compiles to
+# nothing when no aosong,aht10 node is present.
+target_sources_ifdef(CONFIG_SENSOR app PRIVATE adapters/sensors/aht10.c)
 
 # T1000-E onboard NTC + photocell on the SAADC. Same deal: compiles to nothing
 # when no seeed,t1000e-analog node is present.
 target_sources_ifdef(CONFIG_SENSOR app PRIVATE adapters/sensors/t1000e_analog.c)
+
+if(CONFIG_ZEPHCORE_RP2040_POWEROFF AND CONFIG_POWEROFF)
+  target_sources(app PRIVATE adapters/board/rp2040_poweroff.c)
+endif()
 
 # ========== Battery Curve Selection ==========
 # helpers/battery_curve.c is always compiled — it provides battery_curve_lookup()
@@ -499,6 +520,15 @@ zephcore_board_file(_BOARD_SD_QUIESCE sd_quiesce.c)
 if(_BOARD_SD_QUIESCE)
   message(STATUS "ZephCore SD: shared-bus quiesce (${_BOARD_SD_QUIESCE})")
   target_sources(app PRIVATE "${_BOARD_SD_QUIESCE}")
+endif()
+
+# Optional per-board board_init.c — boot-time setup of board hardware that has
+# no Zephyr driver (e.g. the T-Impulse Plus charger). Registers itself with
+# SYS_INIT, so it is simply compiled in when the board provides one.
+zephcore_board_file(_BOARD_INIT board_init.c)
+if(_BOARD_INIT)
+  message(STATUS "ZephCore board init: ${_BOARD_INIT}")
+  target_sources(app PRIVATE "${_BOARD_INIT}")
 endif()
 
 # ESP32 pre-RF entropy source (bootloader_random).
@@ -582,12 +612,22 @@ endif()
 
 # ========== Role-Specific Sources ==========
 # Source order is link order and so affects the image; keep it stable.
-if(CONFIG_ZEPHCORE_ROLE_REPEATER_BASE OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
+if(CONFIG_ZEPHCORE_ROLE_REPEATER_BASE OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER OR CONFIG_ZEPHCORE_ROLE_FORWARDER)
   if(CONFIG_ZEPHCORE_ROLE_REPEATER_BASE)
     message(STATUS "ZephCore Role: REPEATER")
     target_sources(app PRIVATE
       src/main_repeater.cpp
       app/RepeaterMesh.cpp
+    )
+  elseif(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+    # Two RepeaterMesh sides on lora0/lora1 (app/ForwarderMesh.h).
+    message(STATUS "ZephCore Role: FORWARDER")
+    target_sources(app PRIVATE
+      src/main_forwarder.cpp
+      app/RepeaterMesh.cpp
+      app/ForwarderMesh.cpp
+      helpers/ForwarderPolicy.cpp
+      helpers/ForwarderRules.cpp
     )
   else()
     message(STATUS "ZephCore Role: ROOM SERVER")
@@ -606,10 +646,13 @@ if(CONFIG_ZEPHCORE_ROLE_REPEATER_BASE OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
     app/PowerPolicy.cpp
     helpers/ClientACL.cpp
     helpers/RegionMap.cpp
+    helpers/FwdFilter.cpp
+    helpers/TwinGuard.cpp
     helpers/TransportKeyStore.cpp
     helpers/compat/SHA256.cpp
     helpers/compat/ZephyrFS.cpp
     helpers/CommonCLI.cpp
+    helpers/gps_cli_text.cpp
   )
   # Headless build (e.g. native-Linux SBC): no display/buttons/buzzer, so the
   # real ui_* implementation (helpers/ui-button or helpers/ui-joystick) isn't
@@ -647,6 +690,9 @@ if(CONFIG_ZEPHCORE_ROLE_REPEATER_BASE OR CONFIG_ZEPHCORE_ROLE_ROOM_SERVER)
     elseif(CONFIG_ZEPHCORE_REPEATER_UPLINK)
       message(WARNING "ZephCore repeater uplink requested, but MQTT is disabled in this configuration. Build will exclude uplink runtime.")
     endif()
+    target_compile_definitions(app PRIVATE ZEPHCORE_REPEATER=1)
+  elseif(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+    # Repeater-shaped everywhere outside the role's own files (CLI, UI, USB).
     target_compile_definitions(app PRIVATE ZEPHCORE_REPEATER=1)
   else()
     target_compile_definitions(app PRIVATE ZEPHCORE_ROOM_SERVER=1)
@@ -721,10 +767,13 @@ else()
     # must be compiled unconditionally. Builds without CONFIG_LOG/COMPANION_USB/
     # COMPANION_SERIAL (e.g. plain ESP32/S3 companions) failed to link otherwise.
     helpers/CommonCLI.cpp
+    helpers/gps_cli_text.cpp
   )
   dt_alias(accel_power_path PROPERTY "accel-power")
-  if(accel_power_path)
-    target_sources(app PRIVATE adapters/sensors/FallDetector.cpp)
+  dt_comp_path(sc7a20_path COMPATIBLE "silan,sc7a20")
+  if(accel_power_path OR sc7a20_path)
+    target_sources(app PRIVATE adapters/sensors/AccelStream.cpp adapters/sensors/FallDetector.cpp
+      helpers/ui/steps.c)
   endif()
   # Companion transports: main_companion.cpp registers every one the build
   # has in upstream's MultiSerialInterface — BLE NUS when there is a
@@ -800,6 +849,21 @@ if(CONFIG_ZEPHCORE_UI_BUZZER)
   target_sources(app PRIVATE
     helpers/ui/buzzer.c
     helpers/ui/haptic.c
+  )
+endif()
+
+# The stopwatch: every watch (the clock face, UI_WATCH).
+if(CONFIG_ZEPHCORE_UI_CLOCK_FACE)
+  target_sources(app PRIVATE
+    helpers/ui/stopwatch.c
+  )
+endif()
+
+# Alarm clocks: a buzzer; the file holds code only under UI_ALARM_CLOCK
+# (ui_task.h), which also needs a watch or an RTC chip.
+if(CONFIG_ZEPHCORE_UI_BUZZER)
+  target_sources(app PRIVATE
+    helpers/ui/alarm.c
   )
 endif()
 

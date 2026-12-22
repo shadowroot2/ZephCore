@@ -117,7 +117,7 @@
 		compatible = "zephcore,input-multi-tap";
 		input-codes = <INPUT_KEY_A>;
 		tap-codes = <INPUT_KEY_1 INPUT_KEY_LEFT>;
-		tap-delay-ms = <500>;
+		tap-delay-ms = <300>;
 	};
 
 	/* ---- Backlight touch input (P0.11) ----
@@ -132,6 +132,9 @@
 			gpios = <&gpio0 11 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
 			zephyr,code = <INPUT_KEY_BRIGHTNESSUP>;
 			label = "Backlight Touch";
+			/* Its GPIO SENSE (sense-edge-mask below) must not wake the
+			 * board after Power OFF either. */
+			zephcore,no-wake-after-poweroff;
 		};
 	};
 
@@ -197,8 +200,8 @@
 
 	/* ---- Battery ADC ----
 	 * 150K+150K voltage divider (2:1) on AIN2 (P0.04).
-	 * Use the same 3.0 V ADC range as the T-Echo reference firmware:
-	 * ADC_REF_INTERNAL (0.6 V) × gain 1/5 × divider 2.0 = 6.0 V. */
+	 * As MeshCore's TechoBoard: AR_INTERNAL_3_0, i.e. ADC_REF_INTERNAL
+	 * (0.6 V) × gain 1/5 × divider 2.0 = 6.0 V. */
 	zephyr,user {
 		io-channels = <&adc 2>;
 		vbat-mv-multiplier = <6000>;

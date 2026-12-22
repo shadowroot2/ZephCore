@@ -45,6 +45,11 @@ protected:
 		def("en", _p->gps_enabled);
 		def("int", _p->gps_interval);
 		def("adv_loc", _p->advert_loc_policy);
+		def("ffix", _p->gps_first_fix);
+#ifdef CONFIG_ZEPHCORE_GPS_GUARD
+		def("fence", _p->gps_fence);
+		def("guard", _p->gps_guard);
+#endif
 	}
 
 public:
@@ -69,17 +74,48 @@ protected:
 		def("cad_base", _p->cad_base);
 		def("probe_int", _p->probe_interval);
 		def("busycap", _p->cad_busycap);
+		def("cad_ceil", _p->cad_ceiling);
 		def("xsf", (void *)_p->extra_sf, EXTRA_SF_MAX);
 		def("disp_rot", _p->display_rotate);
 		def("in_rot", _p->input_rotate);
 		def("bl_timeout", _p->bl_timeout_ms);
 		def("bl_window", _p->bl_window_ms);
+		def("clock_to", _p->clock_timeout_s);
+		def("bl_bright", _p->bl_brightness);
+		def("night", _p->night_mode);
+		def("night_start", _p->night_start_min);
+		def("night_end", _p->night_end_min);
+		def("bl_night", _p->bl_night);
+		def("chg_light", _p->charge_light);
+		def("clock_12h", _p->clock_12h);
+		def("date_iso", _p->date_iso);
+		def("bl_wrist", _p->bl_wrist);
+		def("bl_tap", _p->bl_tap);
+		def("steps", _p->steps);
+		def("sunset", _p->sun_notice);
+		def("alarm_on", _p->alarm_on);
+		def("chime", _p->chime);
+		for (int i = 0; i < ALARM_COUNT; i++) {
+			static const char *const keys[ALARM_COUNT][4] = {
+				{ "alarm1_min", "alarm1_days", "alarm1_tune", "alarm1_name" },
+				{ "alarm2_min", "alarm2_days", "alarm2_tune", "alarm2_name" },
+				{ "alarm3_min", "alarm3_days", "alarm3_tune", "alarm3_name" },
+				{ "alarm4_min", "alarm4_days", "alarm4_tune", "alarm4_name" },
+				{ "alarm5_min", "alarm5_days", "alarm5_tune", "alarm5_name" },
+			};
+
+			def(keys[i][0], _p->alarm_min[i]);
+			def(keys[i][1], _p->alarm_days[i]);
+			def(keys[i][2], _p->alarm_tune[i]);
+			def(keys[i][3], _p->alarm_name[i], sizeof(_p->alarm_name[i]));
+		}
 		def("pwr_sav_set", _p->powersaving_set);
 		def("gps_stby", _p->gps_standby_max);
 		/* Low-battery auto-shutdown: every role that protects a cell, not
 		 * just the companion. */
 		def("auto_off_mv", _p->auto_shutdown_mv);
 		def("aoff_set", _p->auto_shutdown_set);
+		def("aoff_thr", _p->auto_shutdown_threshold_mv);
 	}
 
 public:
@@ -106,6 +142,7 @@ protected:
 		def("defs_nm", _p->default_scope_name, sizeof(_p->default_scope_name));
 		def("defs_key", (void *)_p->default_scope_key, sizeof(_p->default_scope_key));
 		def("pin", _p->ble_pin);
+		def("ble_name", _p->ble_name, sizeof(_p->ble_name));
 		def("buzz_q", _p->buzzer_quiet);
 		def("auto_add", _p->autoadd_config);
 		def("man_add", _p->manual_add_contacts);
@@ -156,6 +193,13 @@ protected:
 		def("track_priv", _p->tracking_private);
 		def("track_key", _p->tracking_group_key_hex,
 		    sizeof(_p->tracking_group_key_hex));
+		def("sos_group", _p->sos_group_name, sizeof(_p->sos_group_name));
+		def("sos_priv", _p->sos_private);
+		def("sos_key", _p->sos_group_key_hex, sizeof(_p->sos_group_key_hex));
+		def("alr_group", _p->alerts_group_name, sizeof(_p->alerts_group_name));
+		def("alr_priv", _p->alerts_private);
+		def("alr_key", _p->alerts_group_key_hex, sizeof(_p->alerts_group_key_hex));
+		def("grp_ann", _p->group_announce);
 		def("nav_int", _p->nav_report_interval_min);
 		def("navt_en", _p->nav_telemetry_enabled);
 		def("navt_int", _p->nav_telemetry_interval_min);
@@ -291,6 +335,15 @@ protected:
 		def("backoff", _p->backoff_multiplier);
 		def("disc_ts", _p->discovery_mod_timestamp);
 		def("gps_set", _p->gps_enabled_set);
+		def("twin", _p->twin_guard);
+		def("aoff_em", _p->auto_shutdown_emergency);
+		def("room_posts", _p->room_posts);
+		def("cw_on", _p->chargewait_on);
+		def("cw_mv", _p->chargewait_mv);
+		def("cw_act", _p->chargewait_active);
+		def("cw_saved", _p->chargewait_saved);
+		def("cw_buzz", _p->chargewait_buzzer);
+		def("cw_since", _p->chargewait_since);
 	}
 
 public:

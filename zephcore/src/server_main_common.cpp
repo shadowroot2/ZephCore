@@ -57,7 +57,14 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)
 #include <ZephyrSensorManager.h>
 #include <adapters/gps/ZephyrGPSManager.h>
 #include <zephyr_poweroff.h>
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+#include <helpers/ForwarderPolicy.h>
+#endif
 #include <app/PowerPolicy.h>
+#include <helpers/ChargeWaitPolicy.h>
+#include <helpers/TrackingMessage.h>
+#include <helpers/buzzer_gate.h>
+#include <helpers/led_gate.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE)
 #include <app/RepeaterBridge.h> /* ZEPHCORE: bridge UI */
 #endif
@@ -67,6 +74,9 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)
 #include "ui_radio_state.h"
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 #include "display.h"
+#endif
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+#include "buzzer.h"
 #endif
 
 /* A real ui_* implementation is linked (not the headless stubs). Mirrors the
@@ -163,6 +173,11 @@ static void maintenance_timer_fn(struct k_timer *timer);
 static void tx_drain_work_fn(struct k_work *work);
 static void initial_advert_work_fn(struct k_work *work);
 K_WORK_DELAYABLE_DEFINE(tx_drain_work, tx_drain_work_fn);
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+/* The forwarder's second radio has its own send queue, so its own drain wake:
+ * one shared delayable would let one side's reschedule push back the other's. */
+K_WORK_DELAYABLE_DEFINE(tx_drain_work_b, tx_drain_work_fn);
+#endif
 K_WORK_DELAYABLE_DEFINE(initial_advert_work, initial_advert_work_fn);
 
 /* One-shot maintenance wake, re-armed after every loop pass (see
@@ -177,8 +192,8 @@ static void refresh_ui_radio_state(void);
 
 /* Low-battery auto-shutdown — the same policy the companion runs
  * (app/PowerPolicy.cpp), wired into the shared server loop so every
- * unattended node can protect its cell (off until `set autoshutdown`). The
- * notice goes to the messages group like the companion's, and the power-off
+ * unattended node can protect its cell (off until `autoshutdown on`). The
+ * notice goes to the alerts group like the companion's, and the power-off
  * waits for it to be on the air; the reason is stored for the next boot.
  * The v-contact alert has no counterpart here and stays off. */
 static PowerPolicy *power_policy;
@@ -194,7 +209,8 @@ bool server_power_command(const char *line, char *reply, size_t cap)
 
 static bool power_notify_shutdown(uint16_t battery_mv)
 {
-	if (!server_role || !server_role->send_shutdown_notice ||
+	if (!server_role || !server_role->prefs->auto_shutdown_emergency ||
+	    !server_role->send_shutdown_notice ||
 	    !server_role->send_shutdown_notice(battery_mv)) {
 		return false;
 	}
@@ -214,6 +230,70 @@ static void power_prefs_dirty(void)
 		server_role->callbacks->savePrefs();
 	}
 }
+
+#if ZC_HAS_CHARGE_WAIT
+/* prefs.chargewait_active for the UI thread, which must not read the prefs. */
+static atomic_t charge_wait_active;
+
+extern "C" bool mesh_charge_wait_active(void)
+{
+	return atomic_get(&charge_wait_active) != 0;
+}
+
+/* `chargewait on|off`: the prefs transition, then the hardware behind it. The
+ * buzzer mode is not a server pref, so the one to restore is kept in
+ * prefs.chargewait_buzzer. */
+static void power_charge_wait(bool enter)
+{
+	if (!server_role) {
+		return;
+	}
+	NodePrefs &p = *server_role->prefs;
+#if ZEPHCORE_HAS_GPS
+	const bool gps_was_on = p.gps_enabled != 0;
+#endif
+
+	const uint32_t idle_s = mesh::chargeWaitIdleSecs(p.chargewait_since, rtc_clock.getCurrentTime());
+
+	if (enter) {
+		mesh::chargeWaitEnter(p, zephcore_buzzer_mode(), rtc_clock.getCurrentTime());
+		zephcore_buzzer_set_mode(ZEPHCORE_BUZZER_OFF, false);
+	} else {
+		zephcore_buzzer_set_mode(mesh::chargeWaitExit(p, zephcore_buzzer_mode()), false);
+	}
+	atomic_set(&charge_wait_active, p.chargewait_active);
+	zephcore_leds_set_disabled(p.leds_disabled != 0);
+#if ZEPHCORE_HAS_GPS
+	/* As `gps on|off` does; not through the CLI, which refuses it mid-wait. */
+	if ((p.gps_enabled != 0) != gps_was_on) {
+		sensors.setSettingValue("gps", p.gps_enabled ? "1" : "0");
+	}
+#endif
+	server_role->callbacks->savePrefs();
+	if (server_role->send_charge_wait_notice) {
+		char idle[24] = "";
+		char states[64];
+
+		/* On exit, how long the wait lasted: 💤 <duration>. */
+		if (!enter && idle_s != 0) {
+			char dur[16];
+
+			tracking_duration_str(dur, sizeof(dur), (uint64_t)idle_s * 1000U);
+			snprintf(idle, sizeof(idle), "💤 %s\n", dur);
+		}
+		/* One line each: 🗣️ repeat, 💡 LEDs, 🛰️ GPS (where fitted). */
+		snprintf(states, sizeof(states), "%s🗣️ %s\n💡 %s%s", idle,
+			 p.disable_fwd ? "OFF" : "ON", p.leds_disabled ? "OFF" : "ON",
+#if ZEPHCORE_HAS_GPS
+			 p.gps_enabled ? "\n🛰️ ON" : "\n🛰️ OFF"
+#else
+			 ""
+#endif
+			 );
+		server_role->send_charge_wait_notice(enter, zephyr_board.getBattMilliVolts(), states);
+	}
+}
+#endif
 
 extern "C" bool ui_shutdown_in_progress(void)
 {
@@ -386,7 +466,7 @@ static void process_cli_commands(void)
 			cli_print("\r\n");
 			continue;
 		}
-		/* `get/set autoshutdown` belongs to the shared low-battery policy,
+		/* `autoshutdown` and `chargewait` belong to the shared low-battery policy,
 		 * not to the role: answer it here so both server roles get it. */
 		bool handled = false;
 		if (power_policy) {
@@ -427,6 +507,9 @@ static void arm_maintenance_wake(void)
 #ifdef ZEPHCORE_LORA
 	if (server_role) {
 		next = server_role->mesh->msUntilNextMaintenance();
+		if (server_role->mesh_b) {
+			next = mesh::maintenanceSooner(next, server_role->mesh_b->msUntilNextMaintenance());
+		}
 
 		if (next < delay) {
 			delay = next;
@@ -483,10 +566,10 @@ static void initial_advert_work_fn(struct k_work *work)
 	k_event_post(&mesh_events, MESH_EVENT_INIT_ADVERT);
 }
 
+/* user_data is the side's drain work (tx_drain_work, tx_drain_work_b). */
 static void tx_queued_callback(uint32_t delay_ms, void *user_data)
 {
-	ARG_UNUSED(user_data);
-	k_work_reschedule(&tx_drain_work, K_MSEC(delay_ms));
+	k_work_reschedule((struct k_work_delayable *)user_data, K_MSEC(delay_ms));
 }
 
 /* Off-main code (MQTT CONNACK, SNTP) set state that loop() must drain.  Post
@@ -515,6 +598,11 @@ static void gps_event_callback(void)
 static RepeaterDataStore data_store;
 
 #if ZEPHCORE_HAS_GPS
+static uint32_t rtc_now(void)
+{
+	return rtc_clock.getCurrentTime();
+}
+
 /* GPS fix callback (main thread, from gps_process_event()) - syncs RTC from
  * GPS time.
  * Servers do NOT update prefs lat/lon from GPS — prefs coordinates are the
@@ -561,15 +649,19 @@ static uint16_t get_battery_mv(void)
 
 static const struct device *const lora_dev = DEVICE_DT_GET(DT_ALIAS(lora0));
 mesh::LoRaRadio lora_radio(lora_dev, zephyr_board);
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+static const struct device *const lora_dev_b = DEVICE_DT_GET(DT_ALIAS(lora1));
+mesh::LoRaRadio lora_radio_b(lora_dev_b, zephyr_board);
+#endif
 
 mesh::ZephyrMillisecondClock ms_clock;
 mesh::ZephyrRNG zephyr_rng;
 SimpleMeshTables mesh_tables;
 
 /* Strong override of the weak stub in ui_mesh_actions_stubs.c: keep the prefs
- * copy in step when the LEDs page toggles, so "get leds" reports what the node
+ * copy in step when the LEDs page toggles, so "leds" reports what the node
  * is actually doing. RAM only — a server has no deferred-save path off the UI
- * thread, so a UI toggle lasts until reboot; "set leds" is what persists. */
+ * thread, so a UI toggle lasts until reboot; "leds on|off" is what persists. */
 extern "C" void mesh_set_leds_disabled(bool disabled)
 {
 	if (server_role) {
@@ -584,6 +676,8 @@ extern "C" void mesh_set_leds_disabled(bool disabled)
 #define UI_ACTION_GPS_ON        BIT(2)
 #define UI_ACTION_GPS_OFF       BIT(3)
 #define UI_ACTION_DFU           BIT(4)
+#define UI_ACTION_BL_STEP       BIT(5)
+#define UI_ACTION_OTA           BIT(6)
 static atomic_t pending_ui_actions;
 
 static void post_ui_action(atomic_val_t action)
@@ -607,6 +701,18 @@ extern "C" void mesh_reboot_to_dfu(void)
 	post_ui_action(UI_ACTION_DFU);
 }
 
+/* The OTA page: `start ota` on the main thread. */
+extern "C" void mesh_reboot_to_ota_dfu(void)
+{
+	post_ui_action(UI_ACTION_OTA);
+}
+
+/* The BACKLIGHT page: on/off, or a brightness step on a PWM backlight. */
+extern "C" void mesh_bl_timeout_toggle(void)
+{
+	post_ui_action(UI_ACTION_BL_STEP);
+}
+
 extern "C" void mesh_gps_set_enabled(bool enable)
 {
 	post_ui_action(enable ? UI_ACTION_GPS_ON : UI_ACTION_GPS_OFF);
@@ -619,6 +725,42 @@ static void refresh_ui_radio_state(void)
 	}
 
 	ui_push_radio_state(lora_radio);
+}
+#endif
+
+#ifdef ZEPHCORE_LORA
+/* RX gain, duty cycle, CAD and side detectors from one radio's prefs. */
+static void apply_radio_prefs(mesh::LoRaRadio &radio, NodePrefs *prefs, CommonCLICallbacks *callbacks)
+{
+	/* Apply RX boost and duty cycle from prefs */
+	radio.setRxBoost(prefs->rx_boost != 0);
+	radio.setFemRxEnable(prefs->fem_rxgain != 0);
+	radio.enableRxDutyCycle(prefs->rx_duty_cycle != 0);
+	radio.setCadParams(prefs->cad_auto != 0, prefs->cad_offset,
+				prefs->probe_interval, prefs->cad_busycap,
+				prefs->cad_base);
+	/* Write back the (offset, base) actually in force.  setCadParams() may
+	 * have re-anchored the offset across a base-table change, and the pair
+	 * has to be persisted for the NEXT upgrade to have an anchor of its own.
+	 * Guarded so a node whose base has not moved never writes flash at boot. */
+	if (prefs->cad_base != radio.cadBasePeak() ||
+	    prefs->cad_offset != radio.getCadOffset()) {
+		prefs->cad_offset = radio.getCadOffset();
+		prefs->cad_base = radio.cadBasePeak();
+		callbacks->savePrefs();
+	}
+
+	/* LR2021 side detectors (multi-SF RX) from prefs.  extra_sf is a
+	 * zero-terminated list; a rejected set (SF/BW changed since it was
+	 * saved) just leaves the feature off, and non-LR2021 radios report it
+	 * unsupported. */
+	{
+		uint8_t n = 0;
+		while (n < EXTRA_SF_MAX && prefs->extra_sf[n] != 0) n++;
+		if (n > 0 && !radio.configSideDetectors(prefs->extra_sf, n)) {
+			LOG_WRN("extra.sf %u SFs rejected for current SF/BW — side detectors off", n);
+		}
+	}
 }
 #endif
 
@@ -673,10 +815,13 @@ static void server_event_loop(void)
 		if (server_role && (events & MESH_EVENT_INIT_ADVERT)) {
 			LOG_INF("Sending deferred initial advertisement");
 			server_role->callbacks->sendSelfAdvertisement(500, true);
+			if (server_role->callbacks_b) {
+				server_role->callbacks_b->sendSelfAdvertisement(500, true);
+			}
 		}
 
 		if (server_role && (events & MESH_EVENT_UI_ACTION)) {
-			const atomic_val_t actions = atomic_set(&pending_ui_actions, 0);
+			atomic_val_t actions = atomic_set(&pending_ui_actions, 0);
 			char reply[64];
 
 			if (actions & UI_ACTION_FLOOD_ADVERT) {
@@ -690,10 +835,39 @@ static void server_event_loop(void)
 
 				server_role->handle_command(dfu, reply);
 			}
+			if (actions & UI_ACTION_OTA) {
+				char ota[] = "start ota";
+
+				server_role->handle_command(ota, reply);
+			}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+			if (actions & UI_ACTION_BL_STEP) {
+				NodePrefs *p = server_role->prefs;
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+				uint32_t ms = stepBacklightLevel(*p);
+
+				mc_display_set_backlight_pct(p->bl_brightness);
+#else
+				uint32_t ms = setBacklightEnabled(*p, p->bl_timeout_ms == 0);
+#endif
+				mc_display_set_auto_off_ms(ms);
+				if (ms > 0) {
+					mc_display_on();
+				}
+				server_role->callbacks->savePrefs();
+				ui_request_render();
+			}
+#endif
 #if ZEPHCORE_HAS_GPS
 			char gps_on[] = "gps on";
 			char gps_off[] = "gps off";
 
+#if ZC_HAS_CHARGE_WAIT
+			/* The button and the GPS switch: the wait keeps the GPS off. */
+			if (server_role->prefs->chargewait_active) {
+				actions &= ~(UI_ACTION_GPS_ON | UI_ACTION_GPS_OFF);
+			}
+#endif
 			if (actions & UI_ACTION_GPS_ON) {
 				server_role->handle_command(gps_on, reply);
 			}
@@ -709,6 +883,9 @@ static void server_event_loop(void)
 			const bool enabled = atomic_get(&pending_bridge_enabled) != 0;
 			repeater_bridge_handle_command(enabled ? "bridge on" : "bridge off",
 					       reply, sizeof(reply));
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+			buzzer_play(repeater_bridge_is_enabled() ? MELODY_TOGGLE_ON : MELODY_TOGGLE_OFF);
+#endif
 			refresh_bridge_ui();
 		}
 #endif
@@ -728,6 +905,9 @@ static void server_event_loop(void)
 		 * packet processing, so an inbound frame is handled first. */
 		if (server_role) {
 			server_role->mesh->maintenanceLoop();
+			if (server_role->mesh_b) {
+				server_role->mesh_b->maintenanceLoop();
+			}
 		}
 
 		/* Low-battery auto-shutdown.  Self-throttled to one battery reading
@@ -759,6 +939,15 @@ static void server_event_loop(void)
 				ui_set_timezone_offset_minutes(tz_offset_minutes(server_role->prefs->tz_offset));
 				ui_set_tz(tz_offset_minutes(server_role->prefs->tz_offset));
 			}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+			mc_display_backlight_clock(rtc_clock.getCurrentTime());
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH)
+			mc_display_backlight_breathe(ui_external_power_present());
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+			ui_set_external_power(ui_external_power_present());
+#endif
 
 #ifdef ZEPHCORE_LORA
 			/* Refresh live radio state (noise floor, TX power
@@ -862,12 +1051,15 @@ int server_main(const ServerRole &role)
 	if (gps_is_available()) {
 		gps_set_fix_callback(gps_fix_callback);
 		gps_set_event_callback(gps_event_callback);
+		gps_set_clock_source(rtc_now);
 	}
 #endif
 
 	/* Charge/heartbeat work starts inside ui_init(). */
 	ui_set_battery_provider(get_battery_mv, []() { return zephyr_board.getBattPercent(); });
-	ui_set_power_source_provider([]() { return zephyr_board.isExternalPowered(); });
+	if (zephyr_board.hasUsbPowerDetect()) {
+		ui_set_power_source_provider([]() { return zephyr_board.isExternalPowered(); });
+	}
 
 	/* Initialize UI (display + buttons).  Shows splash screen, then auto-
 	 * transitions to STATUS page.  Display sleeps after auto-off timeout;
@@ -890,7 +1082,13 @@ int server_main(const ServerRole &role)
 	 * constructed: the object lives at file scope (see below) so the link
 	 * needs no thread-safe-init guards. */
 	policy.begin(zephyr_board, *role.prefs,
-		     {power_notify_shutdown, nullptr, nullptr, power_prefs_dirty, power_shutdown_busy});
+		     {power_notify_shutdown, nullptr, nullptr, power_prefs_dirty, power_shutdown_busy,
+#if ZC_HAS_CHARGE_WAIT
+		      power_charge_wait
+#else
+		      nullptr
+#endif
+		     });
 	power_policy = &policy;
 
 	/* Initialize mesh event object BEFORE begin() — radio callbacks post events */
@@ -899,8 +1097,14 @@ int server_main(const ServerRole &role)
 	/* Set LoRa callbacks for event-driven packet processing */
 	lora_radio.setRxCallback(lora_rx_callback, nullptr);
 	lora_radio.setTxDoneCallback(lora_tx_done_callback, nullptr);
-	role.mesh->setTxQueuedCallback(tx_queued_callback, nullptr);
+	role.mesh->setTxQueuedCallback(tx_queued_callback, &tx_drain_work);
 	role.mesh->setWakeCallback(wake_callback, nullptr);
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+	lora_radio_b.setRxCallback(lora_rx_callback, nullptr);
+	lora_radio_b.setTxDoneCallback(lora_tx_done_callback, nullptr);
+	role.mesh_b->setTxQueuedCallback(tx_queued_callback, &tx_drain_work_b);
+	role.mesh_b->setWakeCallback(wake_callback, nullptr);
+#endif
 
 	/* Load or generate identity BEFORE begin(). First-boot keygen runs
 	 * the layered entropy mixer + Ed25519 derive + reserved-prefix
@@ -913,6 +1117,9 @@ int server_main(const ServerRole &role)
 		LOG_INF("New identity saved");
 	}
 	role.mesh->self_id = self_identity;
+	if (role.mesh_b) {
+		role.mesh_b->self_id = self_identity;  /* one node, one identity */
+	}
 
 	/* Log the node ID (first 8 bytes of public key) */
 	LOG_INF("%s ID: %02x%02x%02x%02x%02x%02x%02x%02x...", role.name,
@@ -930,13 +1137,35 @@ int server_main(const ServerRole &role)
 	data_store.loadPrefs(*role.prefs);
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 	mc_display_set_auto_off_ms(role.prefs->bl_timeout_ms);
+	mc_display_set_auto_off_window_ms(backlightWindowMs(*role.prefs));
+	mc_display_set_backlight_pct(role.prefs->bl_brightness);
+	mc_display_set_night_window(role.prefs->night_start_min, role.prefs->night_end_min);
+	mc_display_set_night(role.prefs->night_mode != 0, role.prefs->bl_night);
+	mc_display_set_charge_light(role.prefs->charge_light);
 #endif
 	ui_set_timezone_offset_minutes(tz_offset_minutes(role.prefs->tz_offset));
 	lora_radio.setPrefs(role.prefs);
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+	/* Side b: prefs_b.json over a copy of side a, so a missing file (first
+	 * boot, or a repeater reflashed as a forwarder) starts from side a's
+	 * settings; its name is set below.  Side a's file is authoritative for
+	 * the shared fields: the two files are written one after the other. */
+	*role.prefs_b = *role.prefs;
+	bool prefs_b_loaded = data_store.loadSidePrefs(*role.prefs_b);
+	forwarder::copySharedPrefs(*role.prefs_b, *role.prefs);
+	lora_radio_b.setPrefs(role.prefs_b);
+#endif
 
 	/* LED gate and GPS duty from prefs.  After loadPrefs() and ui_init(),
 	 * before begin() -- see boot_prefs.h. */
 	apply_boot_prefs(role.prefs, true);
+#if ZC_HAS_CHARGE_WAIT
+	/* Rebooted while waiting for charge: the buzzer mode is RAM only. */
+	if (role.prefs->chargewait_active) {
+		atomic_set(&charge_wait_active, 1);
+		zephcore_buzzer_set_mode(ZEPHCORE_BUZZER_OFF, false);
+	}
+#endif
 	/* Until the first fix, the position is the configured one. */
 	sensors.node_lat = role.prefs->node_lat;
 	sensors.node_lon = role.prefs->node_lon;
@@ -966,35 +1195,16 @@ int server_main(const ServerRole &role)
 	/* ESP32 light sleep: `powersaving off` holds a sleep lock. No-op elsewhere. */
 	zc_pm_set_powersaving(prefs->powersaving_enabled != 0);
 
-	/* Apply RX boost and duty cycle from prefs */
-	lora_radio.setRxBoost(prefs->rx_boost != 0);
-	lora_radio.setFemRxEnable(prefs->fem_rxgain != 0);
-	lora_radio.enableRxDutyCycle(prefs->rx_duty_cycle != 0);
-	lora_radio.setCadParams(prefs->cad_auto != 0, prefs->cad_offset,
-				prefs->probe_interval, prefs->cad_busycap,
-				prefs->cad_base);
-	/* Write back the (offset, base) actually in force.  setCadParams() may
-	 * have re-anchored the offset across a base-table change, and the pair
-	 * has to be persisted for the NEXT upgrade to have an anchor of its own.
-	 * Guarded so a node whose base has not moved never writes flash at boot. */
-	if (prefs->cad_base != lora_radio.cadBasePeak() ||
-	    prefs->cad_offset != lora_radio.getCadOffset()) {
-		prefs->cad_offset = lora_radio.getCadOffset();
-		prefs->cad_base = lora_radio.cadBasePeak();
-		role.callbacks->savePrefs();
+	apply_radio_prefs(lora_radio, prefs, role.callbacks);
+#if IS_ENABLED(CONFIG_ZEPHCORE_ROLE_FORWARDER)
+	/* Side b's name: side a's with "-B" until one is set. */
+	if (!prefs_b_loaded) {
+		snprintf(role.prefs_b->node_name, sizeof(role.prefs_b->node_name), "%.29s-B",
+			 prefs->node_name);
+		role.callbacks_b->savePrefs();
 	}
-
-	/* LR2021 side detectors (multi-SF RX) from prefs.  extra_sf is a
-	 * zero-terminated list; a rejected set (SF/BW changed since it was
-	 * saved) just leaves the feature off, and non-LR2021 radios report it
-	 * unsupported. */
-	{
-		uint8_t n = 0;
-		while (n < EXTRA_SF_MAX && prefs->extra_sf[n] != 0) n++;
-		if (n > 0 && !lora_radio.configSideDetectors(prefs->extra_sf, n)) {
-			LOG_WRN("extra.sf %u SFs rejected for current SF/BW — side detectors off", n);
-		}
-	}
+	apply_radio_prefs(lora_radio_b, role.prefs_b, role.callbacks_b);
+#endif
 
 	/* Physical mounting orientation, from prefs.  Both are immediate and
 	 * cheap: the panel rotation is a two-byte SEGMENT_MAP/COM_SCAN remap and

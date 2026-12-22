@@ -14,7 +14,8 @@
  * - Battery ADC on AIN4 (P0.28), 1.75:1 voltage divider
  *   ADC_CTRL enable pin: P0.11 (gpio-hog, always HIGH)
  * - LEDs: RED=P0.12, BLUE=P0.07 (both active-HIGH, LED_STATE_ON=HIGH)
- *   TX LED = BLUE (P_LORA_TX_LED = PIN_LED_BLUE)
+ *   TX LED = BLUE (P_LORA_TX_LED = PIN_LED_BLUE); RED = heartbeat, low
+ *   battery and the charge level on USB
  * - Button on P0.17 (active-low, pull-up)
  * - I2C on P1.09/P0.08 for on-board sensors
  * - No external flash.  The board routes QSPI (SCK=P1.03, CS=P0.23,
@@ -144,6 +145,7 @@
 
 	aliases {
 		led0 = &led_red;
+		low-battery-led = &led_red;
 		led1 = &led_blue;
 		lora-tx-led = &led_blue;
 		sw0 = &user_button;

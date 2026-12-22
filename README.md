@@ -75,6 +75,7 @@ ZephCore — прошивка для LoRa mesh-узлов, совместима�
 | **Companion** | Личный узел: контакты, каналы, offline-очередь сообщений | MeshCore по BLE, USB, а на части ESP32 также по WiFi |
 | **Repeater** | Ретрансляция пакетов сети | USB CLI или удалённая CLI по LoRa |
 | **Room server** | Общая доска сообщений с хранением пропущенных публикаций | CLI репитера и вход пользователей из приложения |
+| **Forwarder** | Один узел на двух радио соединяет две сети с разными настройками радио по заданным правилам, сам не ретранслирует ([FORWARDER.md](docs/FORWARDER.md)) | CLI репитера с суффиксами радио |
 | **Observer** | Только приём эфира и публикация в MQTT через WiFi | Отдельная USB CLI |
 | **KISS modem** | Сырой LoRa-модем для программы на компьютере | KISS-протокол по USB или UART |
 | **Repeater bridge** | Репитер с межчастотным мостом между двумя узлами | USB/LoRa CLI, ESP-NOW или BLE bridge |
@@ -184,7 +185,7 @@ ZephCore — прошивка для LoRa mesh-узлов, совместима�
 <!-- boards:summary -->
 | Платформа | Платы | С опубликованной прошивкой |
 |---|---:|---:|
-| nRF52840 | 22 | 21 |
+| nRF52840 | 23 | 21 |
 | Семейство ESP32 | 17 | 15 |
 | nRF54L | 4 | 3 |
 | EFR32MG24 | 1 | 1 |
@@ -243,6 +244,7 @@ ESP32 sysbuild/MCUboot, дополнительные варианты и пар�
 | [docs/CLI_commands.md](docs/CLI_commands.md) | Описание CLI-команд |
 | [docs/BUILDING.md](docs/BUILDING.md) | Все варианты сборки |
 | [docs/OFFGRID.md](docs/OFFGRID.md) | Off-grid режим и частоты |
+| [docs/FORWARDER.md](docs/FORWARDER.md) | Роль forwarder: два радио, один узел, правила `fwd` |
 | [docs/supported_boards.md](docs/supported_boards.md) | Платы и build-target |
 | [docs/LINUX_NATIVE.md](docs/LINUX_NATIVE.md) | Запуск на Raspberry Pi/Femtofox |
 | [releasenotes/](releasenotes/) | История релизов |
@@ -262,6 +264,3 @@ ESP32 sysbuild/MCUboot, дополнительные варианты и пар�
 MIT, как у авторской ZephCore и MeshCore. См. [LICENSE](LICENSE), где также перечислены
 встроенные компоненты и их лицензии. Логотип: [recrof](https://github.com/recrof),
 [WTFPL](https://en.wikipedia.org/wiki/WTFPL).
-
-Обновление авторской базы до 1.18.1 и результаты проверок:
-[SHADOW_UPDATE_1.18.1.md](releasenotes/SHADOW_UPDATE_1.18.1.md).

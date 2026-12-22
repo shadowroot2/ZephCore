@@ -19,28 +19,48 @@
 
 #include <zephyr_poweroff.h>
 #include "led_gate.h"               /* shared with the LoRa TX LED */
+#include "ui_mesh_actions.h"
 #include <helpers/battery_curve.h>
 
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <zephyr/kernel.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(ui_led, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
 
-void ui_show_dfu_mode(void)
+/* The entry tune of the bootloader about to run: BLE OTA (`ota`) or UF2 DFU,
+ * played to the end before the reset. Every way in calls it (screen, keys,
+ * `start ota`, `start dfu`), so none of them is silent. */
+void ui_play_update_melody(bool ota)
+{
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+	buzzer_play(ota ? MELODY_OTA_ENTER : MELODY_DFU_ENTER);
+	while (buzzer_is_playing()) {
+		k_sleep(K_MSEC(50));
+	}
+	buzzer_stop();
+#else
+	ARG_UNUSED(ota);
+#endif
+}
+
+/* The frame left on screen while the bootloader runs: "DFU MODE" or "OTA MODE". */
+void ui_show_dfu_mode(const char *text)
 {
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY) && defined(CONFIG_SOC_FAMILY_NORDIC_NRF)
 	mc_display_on();
 	mc_display_clear();
-	const char *text = "DFU Mode";
 	int x = ((int)mc_display_width() - (int)strlen(text) * mc_display_font_width()) / 2;
 	int y = ((int)mc_display_height() - mc_display_font_height()) / 2;
 	mc_display_text(x < 0 ? 0 : x, y < 0 ? 0 : y, text, false);
 	mc_display_finalize();
 	mc_display_backlight_off();
+#else
+	(void)text;
 #endif
 }
 
@@ -153,29 +173,22 @@ static inline void heartbeat_led_write(bool on)
 
 /* Optional red low-battery indicator. */
 #if DT_NODE_HAS_PROP(DT_ALIAS(low_battery_led), gpios)
-static const struct gpio_dt_spec s_low_battery_led =
-	GPIO_DT_SPEC_GET(DT_ALIAS(low_battery_led), gpios);
 #define HAS_LOW_BATTERY_LED 1
 #else
 #define HAS_LOW_BATTERY_LED 0
 #endif
 
-#if defined(CONFIG_BOARD_THINKNODE_M3) && \
-	DT_NODE_HAS_PROP(DT_ALIAS(charge_usb_detect), gpios)
-static const struct gpio_dt_spec s_charge_usb_detect =
-	GPIO_DT_SPEC_GET(DT_ALIAS(charge_usb_detect), gpios);
-#define HAS_M3_CHARGE_STATUS 1
+/* The low-battery LED can be the heartbeat LED itself (ThinkNode M6, one red
+ * LED): then the series and the heartbeat share one pin and one write. */
+#if HAS_LOW_BATTERY_LED && HAS_HEARTBEAT_LED && \
+	DT_SAME_NODE(DT_ALIAS(low_battery_led), DT_ALIAS(led0))
+#define HAS_SEPARATE_LOW_BATTERY_LED 0
 #else
-#define HAS_M3_CHARGE_STATUS 0
+#define HAS_SEPARATE_LOW_BATTERY_LED HAS_LOW_BATTERY_LED
 #endif
-
-#if defined(CONFIG_BOARD_XIAO_NRF52840) && defined(ZEPHCORE_REPEATER) && \
-	DT_NODE_HAS_PROP(DT_ALIAS(led1), gpios)
-static const struct gpio_dt_spec s_charge_full_led =
-	GPIO_DT_SPEC_GET(DT_ALIAS(led1), gpios);
-#define HAS_XIAO_CHARGE_STATUS 1
-#else
-#define HAS_XIAO_CHARGE_STATUS 0
+#if HAS_SEPARATE_LOW_BATTERY_LED
+static const struct gpio_dt_spec s_low_battery_led =
+	GPIO_DT_SPEC_GET(DT_ALIAS(low_battery_led), gpios);
 #endif
 
 #if defined(CONFIG_BOARD_LILYGO_TECHO)
@@ -183,8 +196,27 @@ static const struct gpio_dt_spec s_charge_full_led =
 #else
 #define HAS_TECHO_CHARGE_STATUS 0
 #endif
+
+/* A board with a low-battery LED shows the charge level on it in red series
+ * and a full cell in solid heartbeat colour (ThinkNode M3, XIAO nRF52840,
+ * ThinkNode M6). T-ECHO has its own scheme. */
+#if HAS_LOW_BATTERY_LED && !HAS_TECHO_CHARGE_STATUS
+#define HAS_M3_CHARGE_STATUS 1
+#else
+#define HAS_M3_CHARGE_STATUS 0
+#endif
+
+/* USB presence from a charger pin when the board has one, else from the
+ * board's power-source provider. */
+#if HAS_M3_CHARGE_STATUS && DT_NODE_HAS_PROP(DT_ALIAS(charge_usb_detect), gpios)
+static const struct gpio_dt_spec s_charge_usb_detect =
+	GPIO_DT_SPEC_GET(DT_ALIAS(charge_usb_detect), gpios);
+#define HAS_CHARGE_USB_DETECT 1
+#else
+#define HAS_CHARGE_USB_DETECT 0
+#endif
+
 #define HAS_M3_STYLE_CHARGE_STATUS (HAS_M3_CHARGE_STATUS || HAS_TECHO_CHARGE_STATUS)
-#define HAS_RGB_CHARGE_STATUS (HAS_M3_STYLE_CHARGE_STATUS || HAS_XIAO_CHARGE_STATUS)
 
 #if defined(CONFIG_BOARD_T1000_E) && \
 	DT_NODE_HAS_PROP(DT_ALIAS(charge_usb_detect), gpios)
@@ -232,13 +264,13 @@ static const struct gpio_dt_spec s_led_enable =
 #define LED_ON_MS                      20  /* Normal pulse width */
 #define LED_ON_MSG_MS                 200  /* Pulse width when unread messages */
 #define LED_HEARTBEAT_BLINKS            1
-#if defined(CONFIG_BOARD_THINKNODE_M3) || defined(CONFIG_BOARD_LILYGO_TECHO)
+#if HAS_M3_STYLE_CHARGE_STATUS
 #define LED_UNREAD_BLINKS               2
 #else
 #define LED_UNREAD_BLINKS               1
 #endif
 #define LED_HEARTBEAT_BLINK_GAP_MS      80
-#if defined(CONFIG_BOARD_THINKNODE_M3) || defined(CONFIG_BOARD_LILYGO_TECHO)
+#if HAS_M3_STYLE_CHARGE_STATUS
 #define LED_LOW_BATT_THRESHOLD_PCT     20
 #elif defined(ZEPHCORE_REPEATER)
 #define LED_LOW_BATT_THRESHOLD_PCT     15
@@ -258,6 +290,9 @@ static const struct gpio_dt_spec s_led_enable =
 #define LED_MSG_BLINKS      3  /* Number of flashes for one incoming message */
 #endif
 
+/* Charge indication shows even with `leds off`. */
+#define HAS_CHARGE_INDICATION (HAS_M3_STYLE_CHARGE_STATUS || HAS_T1000_CHARGE_STATUS)
+
 #if HAS_ANY_HEARTBEAT_LED
 static struct k_work_delayable s_led_on_work;
 static struct k_work_delayable s_led_off_work;
@@ -266,7 +301,8 @@ static uint8_t s_heartbeat_blinks_total;
 static uint16_t s_heartbeat_on_ms;
 static bool s_heartbeat_low_batt_cycle;
 static bool s_heartbeat_charging_cycle;
-#if HAS_RGB_CHARGE_STATUS || HAS_T1000_CHARGE_STATUS
+static bool s_heartbeat_started;  /* the works are initialised */
+#if HAS_M3_STYLE_CHARGE_STATUS || HAS_T1000_CHARGE_STATUS
 static bool s_heartbeat_charge_percent_cycle;
 #endif
 #if defined(CONFIG_BOARD_T1000_E)
@@ -356,7 +392,7 @@ static bool charge_gpio_is_active(const struct gpio_dt_spec *spec)
 }
 #endif
 
-#if HAS_RGB_CHARGE_STATUS
+#if HAS_M3_STYLE_CHARGE_STATUS
 enum m3_charge_state {
 	M3_CHARGE_NONE,
 	M3_CHARGE_ACTIVE,
@@ -367,7 +403,7 @@ enum m3_charge_state {
 static uint8_t s_m3_charge_pct;
 #endif
 
-#if HAS_M3_CHARGE_STATUS
+#if HAS_CHARGE_USB_DETECT
 static bool m3_gpio_is_active(const struct gpio_dt_spec *spec)
 {
 	int level = gpio_pin_get_dt(spec);
@@ -390,11 +426,11 @@ static enum m3_charge_state m3_charge_state_get(void)
 	static uint32_t last_voltage_sample_ms;
 	static bool full_voltage;
 	static bool voltage_sampled;
-#if HAS_XIAO_CHARGE_STATUS || HAS_TECHO_CHARGE_STATUS
-	bool usb_present_now = s_power_source_provider && s_power_source_provider();
-#else
+#if HAS_CHARGE_USB_DETECT
 	bool usb_present_now = gpio_is_ready_dt(&s_charge_usb_detect) &&
 		m3_gpio_is_active(&s_charge_usb_detect);
+#else
+	bool usb_present_now = s_power_source_provider && s_power_source_provider();
 #endif
 	uint32_t now = k_uptime_get_32();
 
@@ -424,51 +460,6 @@ static uint8_t m3_charge_blink_count(void)
 	return s_m3_charge_pct < 50 ? 1 : (s_m3_charge_pct < 75 ? 2 : 3);
 }
 #endif
-#endif
-
-#if HAS_XIAO_CHARGE_STATUS
-/* Green has its own cycle; red heartbeat and blue TX remain independent. */
-static void xiao_charge_work_handler(struct k_work *work)
-{
-	static uint32_t series_start;
-	static uint8_t blinks;
-	uint32_t now = k_uptime_get_32();
-	enum m3_charge_state state = m3_charge_state_get();
-	bool on = false;
-	uint32_t delay_ms = 1000;
-
-	if (zephcore_leds_disabled() || state == M3_CHARGE_NONE) {
-		blinks = 0;
-	} else if (state == M3_CHARGE_FULL) {
-		blinks = 0;
-		on = true;
-	} else {
-		if (blinks == 0) {
-			blinks = m3_charge_blink_count();
-			series_start = now;
-		}
-		uint32_t step_ms = CHARGE_PERCENT_BLINK_MS + CHARGE_PERCENT_BLINK_GAP_MS;
-		uint32_t burst_ms = blinks * step_ms - CHARGE_PERCENT_BLINK_GAP_MS;
-		uint32_t elapsed = now - series_start;
-		if (elapsed >= burst_ms + CHARGE_PERCENT_SERIES_PAUSE_MS) {
-			blinks = m3_charge_blink_count();
-			series_start = now;
-			elapsed = 0;
-			burst_ms = blinks * step_ms - CHARGE_PERCENT_BLINK_GAP_MS;
-		}
-		on = elapsed < burst_ms && elapsed % step_ms < CHARGE_PERCENT_BLINK_MS;
-		if (elapsed < burst_ms) {
-			uint32_t phase_ms = elapsed % step_ms;
-			delay_ms = on ? CHARGE_PERCENT_BLINK_MS - phase_ms : step_ms - phase_ms;
-		} else {
-			delay_ms = MIN(1000U, burst_ms + CHARGE_PERCENT_SERIES_PAUSE_MS - elapsed);
-		}
-	}
-	/* Recheck the master switch before touching the GPIO. */
-	gpio_pin_set_dt(&s_charge_full_led, on && !zephcore_leds_disabled());
-	k_work_reschedule(k_work_delayable_from_work(work), K_MSEC(delay_ms));
-}
-K_WORK_DELAYABLE_DEFINE(s_xiao_charge_work, xiao_charge_work_handler);
 #endif
 
 #if HAS_T1000_CHARGE_STATUS
@@ -532,7 +523,7 @@ static void heartbeat_sequence_reset(void)
 	s_heartbeat_on_ms = 0;
 	s_heartbeat_low_batt_cycle = false;
 	s_heartbeat_charging_cycle = false;
-#if HAS_RGB_CHARGE_STATUS || HAS_T1000_CHARGE_STATUS
+#if HAS_M3_STYLE_CHARGE_STATUS || HAS_T1000_CHARGE_STATUS
 	s_heartbeat_charge_percent_cycle = false;
 #endif
 }
@@ -543,7 +534,7 @@ static void heartbeat_led_set(bool on)
 		return;
 	}
 	bool use_low_battery_led = on &&
-		(s_heartbeat_low_batt_cycle || s_heartbeat_charging_cycle) && HAS_LOW_BATTERY_LED;
+		(s_heartbeat_low_batt_cycle || s_heartbeat_charging_cycle) && HAS_SEPARATE_LOW_BATTERY_LED;
 
 #if HAS_LED_ENABLE
 	if (on) {
@@ -551,7 +542,7 @@ static void heartbeat_led_set(bool on)
 	}
 #endif
 	heartbeat_led_write(on && !use_low_battery_led);
-#if HAS_LOW_BATTERY_LED
+#if HAS_SEPARATE_LOW_BATTERY_LED
 	gpio_pin_set_dt(&s_low_battery_led, use_low_battery_led ? 1 : 0);
 #endif
 #if HAS_LED_ENABLE
@@ -561,6 +552,30 @@ static void heartbeat_led_set(bool on)
 #endif
 }
 
+
+/* LEDs dark for `leds off`. A board with charge indication keeps the cycle
+ * running unlit, so a USB charge still shows (led_on_work_handler). */
+static void heartbeat_stop(void)
+{
+	k_work_cancel_delayable(&s_led_on_work);
+	k_work_cancel_delayable(&s_led_off_work);
+	heartbeat_sequence_reset();
+	heartbeat_led_write(false);
+#if HAS_SEPARATE_LOW_BATTERY_LED
+	gpio_pin_set_dt(&s_low_battery_led, 0);
+#endif
+#if HAS_MSG_LED
+	gpio_pin_set_dt(&s_msg_led, 0);
+#endif
+#if HAS_BLE_STATUS_LED
+	gpio_pin_set_dt(&s_ble_status_led, 0);
+#endif
+#if HAS_CHARGE_INDICATION
+	if (s_heartbeat_started) {
+		k_work_reschedule(&s_led_on_work, K_NO_WAIT);
+	}
+#endif
+}
 
 static void led_off_work_handler(struct k_work *work)
 {
@@ -595,7 +610,7 @@ static void led_off_work_handler(struct k_work *work)
 		/* Continue the current heartbeat burst after a short dark gap. */
 		uint32_t gap_ms = s_heartbeat_low_batt_cycle ? LED_LOW_BATT_BLINK_MS :
 			LED_HEARTBEAT_BLINK_GAP_MS;
-#if HAS_RGB_CHARGE_STATUS || HAS_T1000_CHARGE_STATUS
+#if HAS_M3_STYLE_CHARGE_STATUS || HAS_T1000_CHARGE_STATUS
 		if (s_heartbeat_charge_percent_cycle) {
 			gap_ms = CHARGE_PERCENT_BLINK_GAP_MS;
 		}
@@ -606,7 +621,7 @@ static void led_off_work_handler(struct k_work *work)
 
 
 	uint32_t delay_ms;
-	#if HAS_RGB_CHARGE_STATUS || HAS_T1000_CHARGE_STATUS
+	#if HAS_M3_STYLE_CHARGE_STATUS || HAS_T1000_CHARGE_STATUS
 	if (s_heartbeat_charge_percent_cycle) {
 		delay_ms = CHARGE_PERCENT_SERIES_PAUSE_MS;
 	} else
@@ -655,10 +670,8 @@ static void led_on_work_handler(struct k_work *work)
 	enum m3_charge_state m3_charge_state = m3_charge_state_get();
 	if (m3_charge_state == M3_CHARGE_FULL) {
 		heartbeat_sequence_reset();
-		if (!zephcore_leds_disabled()) {
-			/* USB attached and cell full: solid green. */
-			heartbeat_led_set(true);
-		}
+		/* USB attached and cell full: solid, even with `leds off`. */
+		heartbeat_led_set(true);
 		k_work_reschedule(&s_led_on_work, K_SECONDS(1));
 		return;
 	}
@@ -684,9 +697,7 @@ static void led_on_work_handler(struct k_work *work)
 		s_heartbeat_on_ms = CHARGE_PERCENT_BLINK_MS;
 #endif
 		s_heartbeat_blinks_left = s_heartbeat_blinks_total;
-		if (!zephcore_leds_disabled()) {
-			heartbeat_led_set(true);
-		}
+		heartbeat_led_set(true);
 		k_work_reschedule(&s_led_off_work, K_MSEC(s_heartbeat_on_ms));
 		return;
 	}
@@ -696,9 +707,7 @@ static void led_on_work_handler(struct k_work *work)
 	enum t1000_charge_state t1000_charge_state = t1000_charge_state_get();
 	if (t1000_charge_state == T1000_CHARGE_FULL) {
 		heartbeat_sequence_reset();
-		if (!zephcore_leds_disabled()) {
-			heartbeat_led_set(true);
-		}
+		heartbeat_led_set(true);
 		k_work_reschedule(&s_led_on_work, K_SECONDS(1));
 		return;
 	}
@@ -709,9 +718,7 @@ static void led_on_work_handler(struct k_work *work)
 		s_heartbeat_blinks_total = t1000_charge_blink_count();
 		s_heartbeat_blinks_left = s_heartbeat_blinks_total;
 		s_heartbeat_on_ms = CHARGE_PERCENT_BLINK_MS;
-		if (!zephcore_leds_disabled()) {
-			heartbeat_led_set(true);
-		}
+		heartbeat_led_set(true);
 		k_work_reschedule(&s_led_off_work, K_MSEC(CHARGE_PERCENT_BLINK_MS));
 		return;
 	}
@@ -771,6 +778,12 @@ static void led_on_work_handler(struct k_work *work)
 		}
 		#endif
 	}
+#if HAS_CHARGE_INDICATION
+	else if (s_heartbeat_charging_cycle) {
+		/* The rest of a charge series under `leds off`. */
+		heartbeat_led_set(true);
+	}
+#endif
 	k_work_reschedule(&s_led_off_work, K_MSEC(s_heartbeat_on_ms));
 }
 
@@ -817,12 +830,6 @@ __attribute__((weak)) void ui_led_on_disabled_changed(bool disabled) { ARG_UNUSE
 
 void ui_led_heartbeat_init(void)
 {
-#if HAS_XIAO_CHARGE_STATUS
-	if (gpio_is_ready_dt(&s_charge_full_led)) {
-		gpio_pin_configure_dt(&s_charge_full_led, GPIO_OUTPUT_INACTIVE);
-		k_work_reschedule(&s_xiao_charge_work, K_NO_WAIT);
-	}
-#endif
 #if HAS_ANY_HEARTBEAT_LED
 	if (heartbeat_led_is_ready()) {
 #if HAS_HEARTBEAT_LED
@@ -832,6 +839,7 @@ void ui_led_heartbeat_init(void)
 #endif
 		k_work_init_delayable(&s_led_on_work, led_on_work_handler);
 		k_work_init_delayable(&s_led_off_work, led_off_work_handler);
+		s_heartbeat_started = true;
 #if defined(CONFIG_BOARD_T1000_E)
 		k_work_init_delayable(&s_msg_blink_work, msg_blink_work_handler);
 		k_work_init_delayable(&s_tx_led_off_work, tx_led_off_work_handler);
@@ -845,13 +853,13 @@ void ui_led_heartbeat_init(void)
 		LOG_INF("msg LED ready");
 	}
 #endif
-#if HAS_LOW_BATTERY_LED
+#if HAS_SEPARATE_LOW_BATTERY_LED
 	if (gpio_is_ready_dt(&s_low_battery_led)) {
 		gpio_pin_configure_dt(&s_low_battery_led, GPIO_OUTPUT_INACTIVE);
 		LOG_INF("low-battery LED ready");
 	}
 #endif
-#if HAS_M3_CHARGE_STATUS
+#if HAS_CHARGE_USB_DETECT
 	if (gpio_is_ready_dt(&s_charge_usb_detect)) {
 		gpio_pin_configure_dt(&s_charge_usb_detect, GPIO_INPUT);
 	}
@@ -877,15 +885,7 @@ void ui_set_heartbeat_led(bool enabled)
 			k_work_reschedule(&s_led_on_work, K_NO_WAIT);
 		}
 	} else {
-		k_work_cancel_delayable(&s_led_on_work);
-		k_work_cancel_delayable(&s_led_off_work);
-		heartbeat_led_write(false);
-#if HAS_MSG_LED
-		gpio_pin_set_dt(&s_msg_led, 0);
-#endif
-#if HAS_BLE_STATUS_LED
-		gpio_pin_set_dt(&s_ble_status_led, 0);
-#endif
+		heartbeat_stop();
 	}
 #else
 	(void)enabled;
@@ -926,7 +926,7 @@ void ui_led_set_ble_enabled(bool enabled)
 
 /*
  * Strong override of the weak hook in led_gate.c: react to a gate change from
- * anywhere (UI toggle, "set leds", boot). Stops or restarts the heartbeat cycle
+ * anywhere (UI toggle, "leds", boot). Stops or restarts the heartbeat cycle
  * and refreshes the UI's LED page. The gate flag itself is already set by the
  * time we get here — do NOT call back into ui_set_leds_disabled() from here.
  */
@@ -934,15 +934,7 @@ void zephcore_leds_ui_sync(bool disabled)
 {
 #if HAS_ANY_HEARTBEAT_LED
 	if (disabled) {
-		k_work_cancel_delayable(&s_led_on_work);
-		k_work_cancel_delayable(&s_led_off_work);
-		heartbeat_led_write(false);
-#if HAS_MSG_LED
-		gpio_pin_set_dt(&s_msg_led, 0);
-#endif
-#if HAS_BLE_STATUS_LED
-		gpio_pin_set_dt(&s_ble_status_led, 0);
-#endif
+		heartbeat_stop();
 	} else if (!k_work_delayable_is_pending(&s_led_on_work) &&
 		   !k_work_delayable_is_pending(&s_led_off_work)) {
 		/* Restart heartbeat only if it was stopped (avoids spurious pulse) */
@@ -954,6 +946,11 @@ void zephcore_leds_ui_sync(bool disabled)
 	(void)disabled;
 #endif
 	ui_led_on_disabled_changed(disabled);
+}
+
+__attribute__((weak)) bool mesh_charge_wait_active(void)
+{
+	return false;
 }
 
 bool ui_leds_disabled(void)
@@ -1050,7 +1047,7 @@ void ui_led_force_tx(void)
 
 /* Flash the heartbeat LED 3 times on shutdown.
  * Used as a visual power-off indicator when the buzzer is muted.
- * Suppressed by "set leds off" — a node the user asked to keep dark stays dark
+ * Suppressed by "leds off" — a node the user asked to keep dark stays dark
  * even at power-off. */
 void ui_led_flash_shutdown(void)
 {
@@ -1113,6 +1110,12 @@ bool ui_external_power_present(void)
 #endif
 }
 
+bool ui_external_power_known(void)
+{
+	return DT_NODE_HAS_PROP(DT_ALIAS(charge_usb_detect), gpios) ||
+	       s_power_source_provider != NULL;
+}
+
 void ui_refresh_battery(void)
 {
 	if (!s_batt_provider) {
@@ -1156,22 +1159,44 @@ void ui_before_power_off(void)
 __attribute__((weak)) bool ui_shutdown_in_progress(void) { return false; }
 __attribute__((weak)) bool ui_request_manual_shutdown(void) { return false; }
 
-#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
-void ui_show_low_battery(bool hold)
+/* Set once a power-off screen is up: the UI must not draw over it. */
+static atomic_t s_power_off_screen;
+
+bool ui_power_off_screen_shown(void)
 {
+	return atomic_get(&s_power_off_screen) != 0;
+}
+
+#ifdef CONFIG_ZEPHCORE_UI_DISPLAY
+/* "<title> 3.2v" / <line2>, uptime at the bottom centre. */
+static void show_power_off_screen(const char *title, const char *line2, bool hold)
+{
+	atomic_set(&s_power_off_screen, 1);
 	/* Wake the panel (OLED may be blanked by auto-off; EPD is always
 	 * visible). Centre two lines; the message persists on e-paper after
 	 * power is cut, so e-paper needs no hold delay. */
 	mc_display_on();
 	mc_display_clear();
 
-	const char *l1 = "Low Battery";
-	const char *l2 = "Shutting Down";
+	char l1[40];
+	const char *l2 = line2;
 	uint16_t w  = mc_display_width();
 	uint8_t  fw = mc_display_font_width();
 	uint8_t  fh = mc_display_font_height();
-	int x1 = (fw && w) ? ((int)w - (int)strlen(l1) * fw) / 2 : 0;
-	int x2 = (fw && w) ? ((int)w - (int)strlen(l2) * fw) / 2 : 0;
+	uint16_t mv = s_batt_provider ? s_batt_provider() : 0;
+
+	/* "<title> 3.2v" when it fits the panel width. */
+	snprintf(l1, sizeof(l1), "%s", title);
+	if (mv != 0) {
+		unsigned dv = ((unsigned)mv + 50U) / 100U;
+
+		snprintf(l1, sizeof(l1), "%s %u.%uВ", title, dv / 10U, dv % 10U);
+		if (fw && w && mc_display_text_cols(l1) * fw > (int)w) {
+			snprintf(l1, sizeof(l1), "%s", title);
+		}
+	}
+	int x1 = (fw && w) ? ((int)w - mc_display_text_cols(l1) * fw) / 2 : 0;
+	int x2 = (fw && w) ? ((int)w - mc_display_text_cols(l2) * fw) / 2 : 0;
 	if (x1 < 0) x1 = 0;
 	if (x2 < 0) x2 = 0;
 	int y1 = (int)mc_display_height() / 2 - (int)fh;
@@ -1179,6 +1204,25 @@ void ui_show_low_battery(bool hold)
 
 	mc_display_text(x1, y1, l1, false);
 	mc_display_text(x2, y1 + fh + 2, l2, false);
+
+	/* Uptime at the bottom centre; e-paper keeps it after power-off. */
+	uint32_t up_min = (uint32_t)(k_uptime_get() / 60000);
+	char up[40];
+
+	snprintf(up, sizeof(up), "Работа %uд %02uч %02uм",
+		 (unsigned)(up_min / 1440), (unsigned)(up_min / 60 % 24), (unsigned)(up_min % 60));
+	const char *up_text = up;
+
+	if (fw && w && mc_display_text_cols(up) * fw > (int)w) {
+		up_text = up + strlen("Работа ");
+	}
+	int x3 = (fw && w) ? ((int)w - mc_display_text_cols(up_text) * fw) / 2 : 0;
+	int y3 = (int)mc_display_height() - (int)fh - 2;
+
+	if (x3 < 0) x3 = 0;
+	if (y3 > y1 + 2 * ((int)fh + 2)) {
+		mc_display_text(x3, y3, up_text, false);
+	}
 	mc_display_finalize();
 	/* The normal EPD auto-off path leaves SSD16xx blanked.  finalize() writes
 	 * its RAM but does not move pixels until blanking is released, so commit
@@ -1195,10 +1239,27 @@ void ui_show_low_battery(bool hold)
 		k_sleep(K_MSEC(3000));
 	}
 }
+
+void ui_show_low_battery(bool hold)
+{
+	show_power_off_screen("Батарея", "Выключение", hold);
+}
+
+/* E-paper only: it keeps the frame after power-off; an OLED goes dark. */
+void ui_show_cli_shutdown(void)
+{
+	if (mc_display_is_epd()) {
+		show_power_off_screen("Батарея", "Удалённое выкл.", false);
+	}
+}
 #else
 void ui_show_low_battery(bool hold)
 {
 	ARG_UNUSED(hold);
+}
+
+void ui_show_cli_shutdown(void)
+{
 }
 #endif
 

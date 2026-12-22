@@ -18,7 +18,8 @@ LoRa CLI, capability оборудования и ограничения опас
 
 Сборка без GPS (`scripts/shadow_build.sh <плата> <роль> nogps`, это
 `CONFIG_ZEPHCORE_NO_GPS`) убирает из прошивки всё, что связано с приёмником:
-команды `gps on|off|sync`, `get gps diag`, `get/set gps duty|standby`, группы
+команды `gps` (статус), `gps on|off|once|sync|fix|fix_stats|period|firstfix`,
+`gps diag [on|off]`, `get gps diag`, `get/set gps duty|standby`, группы
 `nav` и `geo`, команды `tracking` и экраны GPS/NAV/TRACKING. Ручная позиция
 остаётся — `get/set lat`, `get/set lon`, `gps setloc|advert` (приложение
 задаёт координаты ими). Одинаково для companion и repeater/room server.
@@ -67,7 +68,8 @@ get/set nav.telemetry.interval
   (`Join "семья" (key 0f3c…4f60)?`, для публичной — `Join "#семья" (public)?`),
   второй — `tracking join y` — создаёт группу,
   включает `tracking.private` и перезагружает узел (приложение переподключается
-  и видит группу). Маска нужна для сверки голосом; целиком ключ в vContact не
+  и видит группу); после перезагрузки узел присылает слепок группы в vContact
+  (в саму группу ничего не уходит), чтобы его переслали остальным. Маска нужна для сверки голосом; целиком ключ в vContact не
   уходит. Слепок — скрэмбл с фиксированной маской, CRC-16 и base32: утаивание
   и защита от опечаток, не криптографическое шифрование. Только локально.
 - `get/set tracking.group <имя>` — группа отправки. Имя с `#` — публичный канал:
@@ -92,6 +94,29 @@ get/set nav.telemetry.interval
   узел хранит его в канал-таблице. Смена ключа = перевыпуск группы: новый
   ключ нужен всем участникам, старый остаётся у вышедших.
 
+## Группы SOS и оповещений companion (sos, alerts)
+
+```text
+sos join [<token>|y]
+get/set sos.group
+get/set sos.group.key
+get/set sos.private
+alerts join [<token>|y]
+autoshutdown.alert [on|off]
+get/set alerts.group
+get/set alerts.group.key
+get/set alerts.private
+```
+
+- Устроены как группа tracking (`#имя` — публичная, имя без `#` с ключом —
+  приватная, слепок `ZJ1…`, `join y` с перезагрузкой и слепком в vContact после неё).
+- `sos.group` (по умолчанию `#sos`) — SOS, тревога падения и их отмены.
+- `alerts.group` (по умолчанию `#zephcore`) — сообщение `Отключение!` перед
+  автовыключением (`autoshutdown.alert`); имена команд — как `alerts.*` у
+  репитеров.
+- Удалённо по LoRa: `sos join …`, `alerts join …`, `get sos.group`,
+  `get alerts.group`; `set`, `.private` и ключ — только локально.
+
 ## Геозона companion (geo, при GNSS)
 
 ```text
@@ -115,7 +140,7 @@ get/set geo.radius
   (местное время по `tz.offset`; `-` пока событий не было) и статистика дня: `today: outside 2ч15м; in 3, out 3` (до часа — только минуты: `outside 8м`)
   (время вне зоны с начала местных суток, счётчики входов/выходов; всё переживает перезагрузку).
 - `geo save` и `set geo.center` без аргументов — центр с текущего GPS-фикса (как `wp save`), со звуковым подтверждением; доступны и удалённо. `set geo.center 43.241117,76.927301` — задать координаты вручную (тоже со звуком), доступно и удалённо.
-- `set geo.radius <m>` — радиус в метрах (50..50000, по умолчанию 3000),
+- `set geo.radius <m>` — радиус в метрах (50..50000, по умолчанию 300),
   local-only. Подробности — в [cli/companion.md](cli/companion.md).
 
 ## Быстрые ответы companion (reply)
@@ -136,11 +161,15 @@ reply set <n> <text>
   не отправляет. Локально (USB/BLE), сохраняется в prefs.json.
 - `reply get <n>` — `> Иду`; пустой слот — `> `.
 
-## Bluetooth companion (pin)
+## Bluetooth companion (pin, ble.name)
 
 ```text
 get/set pin
+get/set ble.name
 ```
+
+- `get/set ble.name` — своё BLE-имя вместо `MeshCore-<name>`, применяется после
+  перезагрузки (авторская команда 1.18.3). Удалённо по LoRa — только `get ble.name`.
 
 - `get/set pin` — BLE passkey паринга (6 цифр), local-only (USB/BLE).
   `set pin 0` возвращает дефолт 123456 (`CONFIG_ZEPHCORE_BLE_PASSKEY`),
@@ -153,52 +182,64 @@ get/set pin
 ```text
 help
 ├─ id
+│  ├─ get public.key
 │  ├─ get role
 │  ├─ get/set name
 │  ├─ get/set owner.info
-│  ├─ get public.key
 │  └─ set prv.key
 ├─ access
+│  ├─ alerts join [<token>|y]
 │  ├─ password <value>
-│  ├─ get/set guest.password
-│  └─ setperm <permissions> <pubkey>
+│  ├─ setperm <permissions> <pubkey>
+│  ├─ get/set alerts.group.key
+│  ├─ get/set alerts.private
+│  └─ get/set guest.password
+├─ alerts
+│  ├─ bat.alert [on|off]
+│  ├─ bat.stats [on|off]
+│  ├─ shutdown.alert [on|off] (при проверке батареи)
+│  ├─ get/set alerts.group
+│  ├─ get/set bat.alert.interval
+│  └─ get/set bat.alert.threshold
 ├─ rf
 │  ├─ get freq
 │  ├─ get freqerr (LR2021)
+│  ├─ get/set af
+│  ├─ get/set dutycycle
+│  ├─ get/set path.hash.mode
 │  ├─ get/set radio
 │  ├─ get/set tx
-│  ├─ get/set af
-│  ├─ get/set path.hash.mode
-│  ├─ get/set dutycycle
-│  ├─ get/set int.thresh
-│  ├─ get/set radio.rxgain (кроме SX127x)
+│  ├─ tempradio <freq> <bw> <sf> <cr> <minutes>
+│  └─ help rf.adv
+├─ rf.adv (из последней строки help rf, в списке групп нет)
 │  ├─ get/set extra.sf (LR2021)
+│  ├─ get/set int.thresh
 │  ├─ get/set radio.fem.rxgain (при lna-bypass-gpios)
-│  ├─ get/set rxduty (кроме SX127x)
-│  └─ tempradio <freq> <bw> <sf> <cr> <minutes>
+│  ├─ get/set radio.rxgain (кроме SX127x)
+│  └─ get/set rxduty (кроме SX127x)
 ├─ region
 │  ├─ region
 │  ├─ region [def|get|put|remove|list|load|save]
 │  └─ region [allowf|denyf|home|default]
-├─ cad (кроме SX127x)
-│  ├─ get cad
-│  ├─ get cad.stats
-│  ├─ get txdelay
-│  ├─ set cad.reset
-│  ├─ get cad.auto
-│  ├─ get cad.offset
-│  ├─ get probe.interval
-│  ├─ get cad.busycap
-│  └─ set cad.auto|offset|busycap|probe.interval
+├─ cad
+│  ├─ get cad (кроме SX127x)
+│  ├─ get cad.stats (кроме SX127x)
+│  ├─ get txdelay (кроме SX127x)
+│  ├─ set cad.reset (кроме SX127x)
+│  ├─ get/set cad.auto (кроме SX127x)
+│  ├─ get/set cad.busycap (кроме SX127x)
+│  ├─ get/set cad.ceiling
+│  ├─ get/set cad.offset (кроме SX127x)
+│  └─ get/set probe.interval (кроме SX127x)
 ├─ mesh
 │  ├─ advert
 │  ├─ advert.zerohop
-│  ├─ get/set repeat
+│  ├─ meshtimesync [on|off]
 │  ├─ get/set advert.interval
 │  ├─ get/set loop.detect
-│  ├─ get/set meshtimesync
 │  ├─ get/set multi.acks
-│  └─ get/set backoff.multiplier
+│  ├─ get/set repeat
+│  └─ get/set twin.guard
 ├─ flood
 │  ├─ get/set flood.advert.interval
 │  ├─ get/set flood.max
@@ -209,38 +250,46 @@ help
 │  ├─ neighbors
 │  └─ neighbor.remove <pubkey>
 ├─ gps
-│  ├─ gps (при GNSS)
-│  ├─ gps [on|off|sync|setloc|advert] (при GNSS)
+│  ├─ gps [on|off|once|sync|fix|fix_stats|period|firstfix|setloc|advert] (при GNSS)
 │  ├─ gps advert (без GNSS)
-│  ├─ get gps diag (при GNSS)
 │  ├─ get/set gps duty (при GNSS)
 │  ├─ get/set gps standby (при GNSS)
 │  ├─ get/set lat
-│  └─ get/set lon
+│  ├─ get/set lon
+│  └─ help gps.diag (при GNSS)
+├─ gps.diag (при GNSS; в списке групп нет, ссылка — последняя строка gps)
+│  ├─ gps diag [on|off]
+│  └─ get gps diag
 ├─ ui (при светодиодах или дисплее)
-│  ├─ get/set leds (при светодиодах)
+│  ├─ display.rotate [on|off] (при поддержке поворота панели)
+│  ├─ input.rotate [on|off] (при дисплее)
+│  ├─ leds [on|off] (при светодиодах)
 │  ├─ get/set leds.brightness (при светодиодах)
 │  ├─ get/set leds.hb (при heartbeat LED)
-│  ├─ get/set leds.radio (при radio LED)
-│  ├─ get/set display.rotate (при поддержке поворота панели)
-│  ├─ get/set bl.timeout (сек, e-paper frontlight; 0 = off)
-│  ├─ get/set input.rotate (при дисплее)
-│  └─ get/set tz.offset (при дисплее)
+│  ├─ get/set leds.radio (при radio LED; на ThinkNode M8 — вспышка подсветки)
+│  ├─ get/set tz.offset (при дисплее)
+│  └─ help light (при подсветке)
+├─ light (при подсветке; в списке групп нет, ссылка — последняя строка ui)
+│  ├─ nightmode [on|off]
+│  ├─ get/set bl.brightness (1-100 %, при PWM-подсветке)
+│  ├─ get/set bl.night (1-100 %, при PWM-подсветке)
+│  ├─ get/set bl.night_end (Ч:ММ)
+│  ├─ get/set bl.night_start (Ч:ММ)
+│  └─ get/set bl.timeout (сек, e-paper frontlight; 0 = off)
 ├─ power
 │  ├─ power
-│  ├─ powersaving [on|off] (при поддержке)
+│  ├─ powersaving [on|off] (при ESP32 light sleep)
 │  ├─ get pwrmgt.support
 │  ├─ get pwrmgt.source (при поддержке)
 │  ├─ get pwrmgt.bootreason
 │  └─ get pwrmgt.bootmv (при поддержке)
 ├─ bat
 │  ├─ bat
+│  ├─ chargewait [on|off] (repeater, при проверке батареи)
+│  ├─ autoshutdown [on|off] (при проверке батареи)
 │  ├─ get/set adc.multiplier (при battery ADC)
-│  ├─ get/set battery.alert
-│  ├─ get/set battery.alert.interval
-│  ├─ get/set battery.alert.threshold
-│  ├─ get/set battery.stats
-│  └─ get/set messages.group
+│  ├─ get/set autoshutdown.threshold (при проверке батареи)
+│  └─ get/set chargewait.threshold (repeater, при проверке батареи)
 ├─ sensor (при GNSS)
 │  ├─ sensor get <key>
 │  ├─ sensor set <key> <value>
@@ -268,6 +317,7 @@ help
 │  ├─ stats-core
 │  ├─ stats-charge
 │  ├─ clear stats
+│  ├─ get lbt.stats
 │  ├─ get pm (при ESP32 light sleep)
 │  ├─ get mem [<n>]
 │  ├─ get pwr [<n>]
@@ -285,8 +335,10 @@ help
    ├─ get dc.restarts (кроме SX127x)
    ├─ get bootloader.ver
    ├─ start dfu (при поддержке)
+   ├─ start ota (nRF52, ESP32 с WiFi OTA)
+   ├─ stop ota (ESP32 с WiFi OTA)
    ├─ reboot
-   └─ shutdown y (при CONFIG_POWEROFF)
+   └─ shutdown (при CONFIG_POWEROFF)
 ```
 
 Показано полное дерево всех вариантов сборки. На устройстве остаются только
@@ -302,29 +354,34 @@ help
 - SX127x не показывает `cad`, `radio.rxgain`, `rxduty` и `dc.restarts`.
 - LED-команды — при соответствующих светодиодах; `ui` скрыта без LED и дисплея.
   `display.rotate` требует поддержки поворота панели; `bl [on|off]` и
-  `bl.timeout` — отдельной подсветки (`disp_pwr_enable` в devicetree).
-- DFU, powersaving и запросы источника питания/напряжения при загрузке —
-  по Kconfig-возможностям платформы. `shutdown y` — при `CONFIG_POWEROFF`.
-- `get pm` — при ESP32 light sleep; `get mem`, `get pwr`, `get loop.wakes` —
+  `bl.timeout`, `bl.night_start`, `bl.night_end` и группа `light` — отдельной подсветки
+  (`disp_pwr_enable` или `disp_backlight_pwm` в devicetree), `bl.brightness` — PWM-подсветки
+  (`disp_backlight_pwm`);
+  настройки часов (`clock.*`, `date.format`) — только у компаньона-часов (`UI_WATCH`, ThinkNode M1, M5, M8, LilyGo T-Echo),
+  группа `help clock`; у репитера и комнатного сервера их нет, заставка там работает с сохранёнными значениями.
+- DFU и запросы источника питания/напряжения при загрузке — по
+  Kconfig-возможностям платформы. `shutdown` — при `CONFIG_POWEROFF`, выключает сразу, без подтверждения.
+- `powersaving` и `get pm` — при ESP32 light sleep; на nRF и остальных
+  платах команды `powersaving` нет; `get mem`, `get pwr`, `get loop.wakes` —
   при соответствующих диагностических опциях.
 - `log` — при `CONFIG_LOG`. Файла журнала у репиттера нет, поэтому `log erase`
   и выгрузка `log` в help отсутствуют.
 
-`get/set autoshutdown` в дерево не входит (группа `bat` занята на 157/158 байт), но по LoRa работает так же, как по USB. `set repeat` на платах с off-grid режимом тоже выполняется удалённо и сразу переводит узел на off-grid частоту. `leds [on|off]` и `bl [on|off]` работают удалённо, но в `help ui` не перечислены.
+`set repeat` на платах с off-grid режимом тоже выполняется удалённо и сразу переводит узел на off-grid частоту. `bl [on|off]` работает удалённо, но в `help ui` не перечислен.
 
-Максимальный размер группы: 158 байт с NUL. `rf` LR2021 — 149/158,
-`mesh` — 143/158, `flood` — 100/158, `ui` — 153/158, `bat` — 157/158, `bridge` BLE — 88/158, ESP-NOW — 53/158, `bridge.cfg` — 88/158.
+Максимальный размер группы: 158 байт с NUL. `rf` LR2021 — 135/158, `rf.adv` — 97/158,
+`mesh` — 136/158, `cad` — 147/158 (SX127x — 20/158), `stat` — 126/158, список групп — 158/158 (подсказка в конце — `help <grp>`), `flood` — 100/158, `gps` — 142/158, `gps.diag` — 31/158, `ui` — 148/158, `bat` — 129/158, `alerts` — 138/158, `access` — 143/158, `bridge` BLE — 88/158, ESP-NOW — 53/158, `bridge.cfg` — 88/158.
 
 ### Вид `help mesh` и `help flood` на устройстве
 
 ```text
 advert[.zerohop]
-get/set repeat
+meshtimesync [on|off]
 get/set advert.interval
 get/set loop.detect
-get/set meshtimesync
 get/set multi.acks
-get/set backoff.multiplier
+get/set repeat
+get/set twin.guard
 ```
 
 ```text
@@ -339,38 +396,45 @@ get/set flood.max.unscoped
 ### Вид `help ui` на устройстве — максимальная конфигурация
 
 ```text
-get/set leds
+display.rotate [on|off]
+input.rotate [on|off]
+leds [on|off]
 get/set leds.brightness
 get/set leds.hb
 get/set leds.radio
-get/set display.rotate
-get/set bl.timeout
-get/set input.rotate
 get/set tz.offset
+help light
 ```
 
-Ответ занимает 153 байта с NUL при пределе 158.
+Ответ занимает 145 байт с NUL при пределе 158. Настроек часов (`clock.*`) у серверных ролей нет: они только у компаньона-часов. Настройки подсветки вынесены в `help light` (до 83 байт), потому что вместе с ними `ui` не помещалась в 158 байт, а в списке групп нет места для новой.
 
-### help rf — максимальная конфигурация
+### help rf и help rf.adv — максимальная конфигурация
+
+У каждой настройки своя строка `get/set`, как в help компаньона. Целиком группа не
+помещается в 158 байт, поэтому разделена на `rf` и `rf.adv`; `rf.adv` в списке групп
+нет (он занят до 156/158), на него указывает последняя строка `help rf`.
 
 ```text
 get freq
 get freqerr
-get/set:
-radio
-tx
-af
-path.hash.mode
-dutycycle
-int.thresh
-radio.rxgain
-extra.sf
-radio.fem.rxgain
-rxduty
+get/set af
+get/set dutycycle
+get/set path.hash.mode
+get/set radio
+get/set tx
 tempradio f bw sf cr min
+help rf.adv
 ```
 
-Размер с NUL: 149/158 байт.
+```text
+get/set extra.sf
+get/set int.thresh
+get/set radio.fem.rxgain
+get/set radio.rxgain
+get/set rxduty
+```
+
+Размер с NUL: `rf` — 135/158, `rf.adv` — 97/158 байт.
 
 ### help bridge и help bridge.cfg
 

@@ -11,8 +11,10 @@
 #include <adapters/radio/LoRaRadio.h>
 #include "ui_task.h"
 
+/* Only the RADIO and TRAFFIC pages read it: nothing without a display. */
 static inline void ui_push_radio_state(mesh::LoRaRadio &radio)
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	ui_set_radio_params(radio.getActiveFrequencyHz(), radio.getActiveSpreadingFactor(),
 			    radio.getActiveBandwidthKHzX10(), radio.getActiveCodingRate(),
 			    radio.getConfiguredTxPower(), radio.getNoiseFloor());
@@ -21,4 +23,7 @@ static inline void ui_push_radio_state(mesh::LoRaRadio &radio)
 			     radio.isInRecvMode(), radio.isTxActive());
 	ui_set_radio_stats(radio.getPacketsRecv(), radio.getPacketsSent(),
 			   radio.getPacketsRecvErrors());
+#else
+	ARG_UNUSED(radio);
+#endif
 }

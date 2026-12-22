@@ -117,9 +117,11 @@ void ObserverMesh::buildStatusJson(const char *status, char *out, size_t out_siz
 		0u,                                              /* debug_flags */
 		0u,                                              /* queue_len */
 		((LoRaRadio *)_radio)->getNoiseFloor(),
-		0u,                                              /* tx_air_secs */
-		0u,                                              /* rx_air_secs */
+		getTotalAirTime() / 1000,
+		getReceiveAirTime() / 1000,
 		((LoRaRadio *)_radio)->getPacketsRecvErrors(),
+		((LoRaRadio *)_radio)->getPacketsRecv(),
+		((LoRaRadio *)_radio)->getPacketsSent(),
 		false,                                           /* repeat: observer never forwards */
 	};
 	meshcore_build_status_json(out, out_size, &sj);
@@ -158,6 +160,30 @@ void ObserverMesh::logRxRaw(float snr, float rssi, const uint8_t raw[], int len)
 	_last_rssi = rssi;
 	_last_raw_len = (len <= (int)sizeof(_last_raw)) ? len : (int)sizeof(_last_raw);
 	memcpy(_last_raw, raw, _last_raw_len);
+#if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_LOGGING)
+	/* Same RAW line as the repeater (app/RepeaterMesh.cpp) */
+	static char hex_buf[MAX_TRANS_UNIT * 2 + 1];
+
+	Utils::toHex(hex_buf, raw, len);
+	zc_console_line_start();
+	printk("%s RAW: %s\n", getLogDateTime(), hex_buf);
+#endif
+	(void)snr;
+}
+
+const char *ObserverMesh::getLogDateTime()
+{
+	static char tmp[48];
+	time_t t = (time_t)_rtc->getCurrentTime();
+	struct tm *tm = gmtime(&t);
+
+	if (tm) {
+		snprintf(tmp, sizeof(tmp), "%02d:%02d:%02d - %d/%d/%d U", tm->tm_hour, tm->tm_min,
+			 tm->tm_sec, tm->tm_mday, tm->tm_mon + 1, tm->tm_year + 1900);
+	} else {
+		snprintf(tmp, sizeof(tmp), "%u U", (unsigned)t);
+	}
+	return tmp;
 }
 
 void ObserverMesh::logRx(Packet *packet, int len, float score)
@@ -297,6 +323,21 @@ bool ObserverMesh::handleCLI(const char *command, char *reply, int reply_size)
 		return true;  /* caller prints the banner */
 	}
 
+	/* ---- meshtimesync [on|off]: bare, the consensus state ---- */
+	if (strcmp(command, "meshtimesync") == 0) {
+		_timesync.formatStatus(reply, reply_size,
+				       _rtc ? _rtc->getCurrentTime() : 0,
+				       (uint32_t)(k_uptime_get() / 1000),
+				       _prefs.meshtimesync != 0);
+		return true;
+	}
+	if (strcmp(command, "meshtimesync on") == 0 || strcmp(command, "meshtimesync off") == 0) {
+		_prefs.meshtimesync = strcmp(command, "meshtimesync on") == 0 ? 1 : 0;
+		_store->savePrefs(_prefs);
+		snprintf(reply, reply_size, "meshtimesync=%s", _prefs.meshtimesync ? "on" : "off");
+		return true;
+	}
+
 	/* ---- get commands ---- */
 	if (memcmp(command, "get ", 4) == 0) {
 		const char *key = command + 4;
@@ -352,12 +393,6 @@ bool ObserverMesh::handleCLI(const char *command, char *reply, int reply_size)
 		} else if (strcmp(key, "mqtt.port") == 0) {
 			snprintf(reply, reply_size, "%u",
 				 (_creds) ? (unsigned)_creds->mqtt_port : 8883u);
-
-		} else if (strcmp(key, "meshtimesync") == 0) {
-			_timesync.formatStatus(reply, reply_size,
-					       _rtc ? _rtc->getCurrentTime() : 0,
-					       (uint32_t)(k_uptime_get() / 1000),
-					       _prefs.meshtimesync != 0);
 
 		} else if (strcmp(key, "mqtt.tls") == 0) {
 			snprintf(reply, reply_size, "%u",
@@ -447,7 +482,7 @@ bool ObserverMesh::handleCLI(const char *command, char *reply, int reply_size)
 			 * case above for why the CLI must not accept what it will reject.
 			 * Shared definition in NodePrefs.h; the upper bound is 1000 on
 			 * LR2021 builds, which are the only ones with the wide set. */
-			if (bw >= ZC_RADIO_BW_MIN_KHZ && bw <= ZC_RADIO_BW_MAX_KHZ) {
+			if (zcRadioBwValid(bw)) {
 				_prefs.bw = bw;
 				_store->savePrefs(_prefs);
 				((LoRaRadio *)_radio)->reconfigure();
@@ -465,19 +500,6 @@ bool ObserverMesh::handleCLI(const char *command, char *reply, int reply_size)
 				snprintf(reply, reply_size, "cr=%u", _prefs.cr);
 			} else {
 				snprintf(reply, reply_size, "ERR cr must be 5-8");
-			}
-
-		} else if ((val = find_val(rest, "meshtimesync")) != nullptr) {
-			if (strcmp(val, "on") == 0) {
-				_prefs.meshtimesync = 1;
-				_store->savePrefs(_prefs);
-				snprintf(reply, reply_size, "meshtimesync=on");
-			} else if (strcmp(val, "off") == 0) {
-				_prefs.meshtimesync = 0;
-				_store->savePrefs(_prefs);
-				snprintf(reply, reply_size, "meshtimesync=off");
-			} else {
-				snprintf(reply, reply_size, "ERR must be on or off");
 			}
 
 		} else if (!_creds) {

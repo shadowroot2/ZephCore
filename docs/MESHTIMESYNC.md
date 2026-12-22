@@ -11,12 +11,14 @@ ignored by every node that already knows it. On the live mesh today, almost
 half of all repeaters are more than an hour off; this feature fixes that
 class of problem automatically.
 
-Default is **OFF**. Nothing changes unless you enable it.
+Default is **ON** on a node without GPS (no GNSS receiver in its devicetree, or a
+`no_gps` build) and **OFF** on a node with one. Only a new node takes the default; a
+saved setting is kept.
 
 ## How to switch it on
 
 ```
-set meshtimesync on
+meshtimesync on
 ```
 
 over the USB serial CLI or remote admin (repeaters, room servers, observers).
@@ -26,7 +28,7 @@ the same command on the USB text CLI.
 Check what it is doing with:
 
 ```
-get meshtimesync
+meshtimesync
 ```
 
 This shows a live view even while the feature is off — how many trustworthy
@@ -47,7 +49,7 @@ worth watching that dry-run output for a day before (and after) enabling.
   reboot needs only 3 agreeing senders to recover).
 - Room servers and companions never step backward (that would break message
   ordering / get their messages dropped as replays); a backward verdict is
-  only reported in `get meshtimesync`.
+  only reported in `meshtimesync`.
 
 ## Drawbacks and honest limitations
 
@@ -57,20 +59,26 @@ worth watching that dry-run output for a day before (and after) enabling.
 - If most nodes around you share the SAME wrong time (it happens — one
   region of the live mesh has a 60+ node island that is 28 hours fast), your
   node may step toward them. The damage is bounded to 4 hours per day and
-  every step is visible in the logs and in `get meshtimesync`.
-- A backward step mutes this node's own adverts at peers for a window equal
-  to the step size. It self-heals as their clocks pass the old mark, or
-  delete + re-add the contact in the app to recover instantly.
+  every step is visible in the logs and in `meshtimesync`.
+- A backward correction is not a step: the clock runs at 11/12 speed until
+  it reaches the mesh time (an hour takes 12 hours), so it never goes back
+  and nothing is muted. `meshtimesync` counts it as a step all the same.
 - Worst case — a coordinated wrong majority around you: turn it off
-  (`set meshtimesync off`) and set the clock manually, which also arms the
+  (`meshtimesync off`) and set the clock manually, which also arms the
   7-day protection.
 
 ## Recovery recipe
 
-If the clock ends up ahead of true time, `time` refuses to move it backward.
-On a board with GPS, `gps on` and `gps sync` request a fresh fix; a validated
-GPS fix can correct the clock. A board without GPS has no CLI command for a
-backward correction.
+If the clock ever ends up AHEAD of true time, set the correct time:
+
+```
+time <correct epoch>
+```
+
+(or `clock sync` from the app). It slews the clock back at 1/12 of real time
+instead of stepping it, so nothing is locked out on the way, and arms the
+7-day protection like any manual set. A time before the firmware's build day
+is still refused.
 
 For the design details (consensus algorithm, security model, why the limits
 are what they are), see [ARCHITECTURE.md](ARCHITECTURE.md) section 4.9.

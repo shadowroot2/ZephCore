@@ -1,0 +1,61 @@
+diff --git a/lib/sdk11/components/libraries/bootloader_dfu/bootloader.c b/lib/sdk11/components/libraries/bootloader_dfu/bootloader.c
+index 875ab6c..58d5b9c 100644
+--- a/lib/sdk11/components/libraries/bootloader_dfu/bootloader.c
++++ b/lib/sdk11/components/libraries/bootloader_dfu/bootloader.c
+@@ -131,6 +131,30 @@ static void wait_for_events(void)
+     {
+       tud_task();
+       tud_cdc_write_flush();
++
++      // Leave the USB DFU for the application, skipping the button check on
++      // the way: the drive ejected (with a valid application to go to), or
++      // the charger plugged in again (VBUS off -> on) with the DFU button
++      // held. The button counts only once it has been up in this DFU: it is
++      // still down from the hold that asked for the DFU.
++      extern volatile bool uf2_ejected;
++      static int8_t vbus_prev = -1;
++      static bool dfu_button_was_up;
++      bool const vbus = (NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk) != 0;
++      bool const dfu_button = button_pressed(BUTTON_DFU);
++      bool const replug = (vbus_prev == 0) && vbus && dfu_button && dfu_button_was_up;
++
++      if ( !dfu_button )
++      {
++        dfu_button_was_up = true;
++      }
++      vbus_prev = vbus ? 1 : 0;
++      if ( (uf2_ejected && bootloader_app_is_valid()) || replug )
++      {
++        NRF_POWER->GPREGRET = 0x6d; // DFU_MAGIC_SKIP (main.c)
++        NVIC_SystemReset();
++      }
++      uf2_ejected = false;
+     }
+ #endif
+ 
+diff --git a/src/usb/msc_uf2.c b/src/usb/msc_uf2.c
+index 4b6817f..bb44977 100644
+--- a/src/usb/msc_uf2.c
++++ b/src/usb/msc_uf2.c
+@@ -246,6 +246,10 @@ void tud_msc_capacity_cb(uint8_t lun, uint32_t* block_count, uint16_t* block_siz
+ // Invoked when received Start Stop Unit command
+ // - Start = 0 : stopped power mode, if load_eject = 1 : unload disk storage
+ // - Start = 1 : active mode, if load_eject = 1 : load disk storage
++// Set by an eject; the DFU event loop leaves for the application once the
++// command has been answered (bootloader.c).
++volatile bool uf2_ejected = false;
++
+ bool tud_msc_start_stop_cb(uint8_t lun, uint8_t power_condition, bool start, bool load_eject)
+ {
+   (void) lun;
+@@ -258,7 +262,9 @@ bool tud_msc_start_stop_cb(uint8_t lun, uint8_t power_condition, bool start, boo
+       // load disk storage
+     }else
+     {
+-      // unload disk storage
++      // unload disk storage: the host ejected us, as the Meshtastic
++      // bootloader 2.6 treats it: done here, boot a valid application.
++      uf2_ejected = true;
+     }
+   }
+ 

@@ -41,6 +41,9 @@ LOG_MODULE_REGISTER(zephcore_usbd, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
 #elif defined(ZEPHCORE_OBSERVER)
 #define ZEPHCORE_USB_PID         0x0005
 #define ZEPHCORE_USB_PRODUCT     "ZephCore Observer"
+#elif defined(ZEPHCORE_ROOM_SERVER)
+#define ZEPHCORE_USB_PID         0x0007
+#define ZEPHCORE_USB_PRODUCT     "ZephCore Room Server"
 #else
 #define ZEPHCORE_USB_PID         0x0006
 #define ZEPHCORE_USB_PRODUCT     "ZephCore Companion"

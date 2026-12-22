@@ -16,6 +16,8 @@
 
 #include "display.h"
 #include "display_charset.h"
+#include "ui_timezone.h"
+#include "led_gate.h"
 #include <zephyr/sys/iterable_sections.h>
 #include "doom_game.h"
 #include "pm_sleep_guard.h"
@@ -29,6 +31,9 @@ TYPE_SECTION_START_EXTERN(struct cfb_font, cfb_font);
 TYPE_SECTION_END_EXTERN(struct cfb_font, cfb_font);
 #include <zephyr/drivers/display.h>
 #include <zephyr/drivers/regulator.h>
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+#include <zephyr/drivers/pwm.h>
+#endif
 #include <zephyr/kernel.h>
 #include <zephyr/sys/byteorder.h>
 #include <string.h>
@@ -83,10 +88,10 @@ static int large_font_idx;
 static int active_font_idx;
 static bool     is_epd;       /* true for e-paper displays */
 
+const uint8_t *zephcore_font_6x8_glyph(uint8_t c);
+
 #if MC_DISPLAY_COLOR_PANEL
 static bool     has_color;    /* true when a raw RGB565 TFT is available */
-
-const uint8_t *zephcore_font_6x8_glyph(uint8_t c);
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_DISPLAY_LARGE_FONT)
 #define COLOR_FONT_SCALE_NUM 3
@@ -143,6 +148,30 @@ static const struct device *backlight_reg;
 
 static bool backlight_on;
 
+/* Night mode ("nightmode", "bl.night_start" .. "bl.night_end", local time):
+ * at night the backlight lights at night_pct and nothing blinks. Off while
+ * the clock is not set. */
+static bool night_mode;
+static bool night;
+static uint16_t night_start;
+static uint16_t night_end;
+static uint32_t backlight_clock_utc;
+
+/* Optional PWM backlight: lit at backlight_pct of full duty, night_pct at
+ * night. */
+#define CHARGE_BREATH (MC_DISPLAY_HAS_BACKLIGHT_PWM && IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH))
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+static const struct pwm_dt_spec backlight_pwm =
+	PWM_DT_SPEC_GET(DT_NODELABEL(disp_backlight_pwm));
+static uint8_t backlight_pct = 100;
+static uint8_t night_pct = 10;
+
+static uint8_t lit_pct(void)
+{
+	return night ? night_pct : backlight_pct;
+}
+#endif
+
 /* Optional TFT panel VDD regulator (e.g. T114 P0.03).
  * Enabled once before CFB init and never disabled => panel VDD must stay on.
  * Screenless builds omit display.c entirely so this is never called. */
@@ -183,8 +212,26 @@ static inline void epd_hash_u32(uint32_t v)
 	epd_hash_bytes(&v, sizeof(v));
 }
 
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+static void backlight_pwm_write(bool on)
+{
+	uint32_t pulse = on ? (uint32_t)((uint64_t)backlight_pwm.period * lit_pct() / 100U) : 0U;
+	int err = pwm_set_pulse_dt(&backlight_pwm, pulse);
+
+	if (err) {
+		LOG_WRN("backlight PWM: %d", err);
+	}
+}
+#endif
+
 static inline void backlight_set(bool on)
 {
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	if (on != backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
+		backlight_pwm_write(on);
+		backlight_on = on;
+	}
+#endif
 	if (backlight_reg && device_is_ready(backlight_reg) && on != backlight_on) {
 		if (on) {
 			regulator_enable(backlight_reg);
@@ -199,11 +246,18 @@ static inline void backlight_set(bool on)
  * number of toggles per blink, so the backlight ends where it started. */
 static struct k_work_delayable backlight_blink_work;
 static uint8_t backlight_blink_toggles_left;
+static bool backlight_blink_past_night;
 
 static void backlight_blink_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
 	if (backlight_blink_toggles_left == 0 || mc_display_get_auto_off_ms() == 0) {
+		return;
+	}
+	if (night && !backlight_blink_past_night) {
+		/* Cut short where the display wants it. */
+		backlight_blink_toggles_left = 0;
+		backlight_set(disp_on);
 		return;
 	}
 	backlight_blink_toggles_left--;
@@ -213,13 +267,168 @@ static void backlight_blink_handler(struct k_work *work)
 	}
 }
 
-void mc_display_backlight_blink(uint8_t times)
+void mc_display_backlight_blink(uint8_t times, bool past_night)
 {
-	if (!disp_initialized || mc_display_get_auto_off_ms() == 0 || backlight_blink_toggles_left > 0) {
+	if (!disp_initialized || mc_display_get_auto_off_ms() == 0 ||
+	    (night && !past_night) || backlight_blink_toggles_left > 0) {
 		return;
 	}
+	backlight_blink_past_night = past_night;
 	backlight_blink_toggles_left = (uint8_t)(times * 2U);
 	k_work_reschedule(&backlight_blink_work, K_MSEC(150));
+}
+
+#if CHARGE_BREATH
+/* Charge light: while requested and the display is off, the PWM backlight
+ * breathes, stays lit or stays dark — breath_mode, set by
+ * mc_display_set_charge_light(). Never while the backlight is switched off
+ * or at night. breath_lock orders these writes against
+ * the display coming on. */
+#define BREATH_STEP_MS  40
+#define BREATH_STEPS    60	/* per fade: 2.4 s in, 2.4 s out */
+#define BREATH_PAUSE_MS 1000	/* dark between a fade-out and the next fade-in */
+#define BREATH_HOLD_MS  1000	/* lit at the top before the fade-out */
+static struct k_work_delayable breath_work;
+static K_MUTEX_DEFINE(breath_lock);
+static bool breath_requested;
+static uint8_t breath_phase;
+static uint8_t breath_mode = MC_CHARGE_LIGHT_FADE;
+
+static bool breath_may_run(void)
+{
+	return breath_requested && !disp_on && !backlight_on && !night &&
+	       mc_display_get_auto_off_ms() > 0 && pwm_is_ready_dt(&backlight_pwm);
+}
+
+static void breath_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	k_mutex_lock(&breath_lock, K_FOREVER);
+	if (!breath_may_run()) {
+		if (!backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
+			(void)pwm_set_pulse_dt(&backlight_pwm, 0);
+		}
+		k_mutex_unlock(&breath_lock);
+		return;
+	}
+	if (breath_mode != MC_CHARGE_LIGHT_FADE) {
+		backlight_pwm_write(breath_mode == MC_CHARGE_LIGHT_ON);
+		k_mutex_unlock(&breath_lock);
+		return;
+	}
+	/* Smoothstep s = 3t^2 - 2t^3 (t = i/N, s scaled by N^3), squared for the
+	 * eye: slow out of the dark, easing into the top. */
+	uint64_t i = breath_phase < BREATH_STEPS ? breath_phase : 2U * BREATH_STEPS - breath_phase;
+	uint64_t n3 = (uint64_t)BREATH_STEPS * BREATH_STEPS * BREATH_STEPS;
+	uint64_t s = 3U * BREATH_STEPS * i * i - 2U * i * i * i;
+	uint32_t pulse = (uint32_t)((uint64_t)backlight_pwm.period * lit_pct() / 100U *
+				    s / n3 * s / n3);
+
+	(void)pwm_set_pulse_dt(&backlight_pwm, pulse);
+	k_work_reschedule(&breath_work, K_MSEC(i == 0 ? BREATH_PAUSE_MS :
+					       i == BREATH_STEPS ? BREATH_HOLD_MS : BREATH_STEP_MS));
+	breath_phase = (uint8_t)((breath_phase + 1U) % (2U * BREATH_STEPS));
+	k_mutex_unlock(&breath_lock);
+}
+
+/* Starts the breath if it may run and is not already running. */
+static void breath_kick(void)
+{
+	if (disp_initialized && breath_may_run() &&
+	    !k_work_delayable_is_pending(&breath_work)) {
+		breath_phase = 0;
+		k_work_reschedule(&breath_work, K_NO_WAIT);
+	}
+}
+
+/* Ends the charge light with the backlight dark; request cleared. */
+static void breath_stop(void)
+{
+	k_mutex_lock(&breath_lock, K_FOREVER);
+	breath_requested = false;
+	k_work_cancel_delayable(&breath_work);
+	if (!backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
+		(void)pwm_set_pulse_dt(&backlight_pwm, 0);
+	}
+	k_mutex_unlock(&breath_lock);
+}
+#else
+static inline void breath_kick(void) { }
+static inline void breath_stop(void) { }
+#endif
+
+/* Radio activity on the frontlight of a board without an LED (the board's
+ * lora-tx-pwm-led alias names disp_backlight_pwm): lit for the transmit
+ * whatever the backlight setting, since it answers to `leds` and night mode
+ * (checked by the caller) alone; it only stays out of the way while the backlight or a
+ * lit charge light holds the PWM. */
+void ui_radio_flash(bool on)
+{
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	if (!disp_initialized || backlight_on || !pwm_is_ready_dt(&backlight_pwm)) {
+		return;
+	}
+#if CHARGE_BREATH
+	if (breath_may_run() && breath_mode != MC_CHARGE_LIGHT_OFF) {
+		return;
+	}
+#endif
+	backlight_pwm_write(on);
+#else
+	ARG_UNUSED(on);
+#endif
+}
+
+void mc_display_backlight_breathe(bool on)
+{
+#if CHARGE_BREATH
+	if (!on) {
+		if (breath_requested) {
+			breath_stop();
+		}
+		return;
+	}
+	breath_requested = true;
+	breath_kick();
+#else
+	ARG_UNUSED(on);
+#endif
+}
+
+void mc_display_set_charge_light(uint8_t mode)
+{
+#if CHARGE_BREATH
+	if (mode > MC_CHARGE_LIGHT_OFF) {
+		mode = MC_CHARGE_LIGHT_FADE;
+	}
+	k_mutex_lock(&breath_lock, K_FOREVER);
+	breath_mode = mode;
+	breath_phase = 0;
+	if (disp_initialized && breath_requested) {
+		k_work_reschedule(&breath_work, K_NO_WAIT);
+	}
+	k_mutex_unlock(&breath_lock);
+#else
+	ARG_UNUSED(mode);
+#endif
+}
+
+uint8_t mc_display_get_charge_light(void)
+{
+#if CHARGE_BREATH
+	return breath_mode;
+#else
+	return MC_CHARGE_LIGHT_FADE;
+#endif
+}
+
+bool mc_display_charge_light_active(void)
+{
+#if CHARGE_BREATH
+	return disp_initialized && breath_requested;
+#else
+	return false;
+#endif
 }
 
 static inline void panel_vdd_enable(void)
@@ -416,6 +625,17 @@ static void color_flush_ops(void)
 static struct k_work_delayable auto_off_work;
 static bool auto_off_hold;
 
+/* E-paper off: the controller goes to deep sleep (the image stays); the
+ * driver wakes it on the next draw. LLD 11. */
+static void epd_sleep(void)
+{
+#if ZEPHCORE_DISPLAY_HAS_SSD16XX
+	if (is_epd) {
+		ssd16xx_deep_sleep(disp_dev);
+	}
+#endif
+}
+
 static void auto_off_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -431,6 +651,8 @@ static void auto_off_handler(struct k_work *work)
 	if (is_epd) {
 		backlight_set(false);
 		disp_set_on(false);
+		epd_sleep();
+		breath_kick();
 		return;
 	}
 	if (disp_on) {
@@ -656,6 +878,9 @@ int mc_display_init(void)
 	/* Set up auto-off timer and schedule initial timeout */
 	k_work_init_delayable(&auto_off_work, auto_off_handler);
 	k_work_init_delayable(&backlight_blink_work, backlight_blink_handler);
+#if CHARGE_BREATH
+	k_work_init_delayable(&breath_work, breath_handler);
+#endif
 	mc_display_reset_auto_off();
 
 	LOG_INF("display initialized (%ux%u, font %ux%u)",
@@ -707,6 +932,10 @@ void mc_display_on(void)
 	k_work_cancel_delayable(&backlight_blink_work);
 	backlight_blink_toggles_left = 0;
 
+#if CHARGE_BREATH
+	k_mutex_lock(&breath_lock, K_FOREVER);
+	k_work_cancel_delayable(&breath_work);
+#endif
 	if (!disp_on) {
 		/* EPD: content persists (bistable) — no need to unblank,
 		 * just restore backlight.  OLED: actually unblank. */
@@ -715,8 +944,17 @@ void mc_display_on(void)
 		}
 		disp_set_on(true);
 	}
-	/* A 0 policy keeps the backlight dark forever. */
+	/* A 0 policy keeps the backlight dark forever. The breath left the
+	 * PWM at some duty with backlight_on false: write the level. */
+#if CHARGE_BREATH
+	if (!backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
+		backlight_pwm_write(false);
+	}
+#endif
 	backlight_set(mc_display_get_auto_off_ms() > 0);
+#if CHARGE_BREATH
+	k_mutex_unlock(&breath_lock);
+#endif
 
 	mc_display_reset_auto_off();
 }
@@ -724,6 +962,7 @@ void mc_display_on(void)
 void mc_display_backlight_off(void)
 {
 	if (disp_initialized) {
+		breath_stop();
 		backlight_set(false);
 	}
 }
@@ -734,6 +973,7 @@ void mc_display_off(void)
 		return;
 	}
 	k_work_cancel_delayable(&backlight_blink_work);
+	breath_stop();
 
 	if (disp_on) {
 		display_blanking_on(disp_dev);
@@ -754,7 +994,103 @@ bool mc_display_is_epd(void)
 
 bool mc_display_has_backlight(void)
 {
-	return backlight_reg != NULL;
+	return backlight_reg != NULL || MC_DISPLAY_HAS_BACKLIGHT_PWM;
+}
+
+void mc_display_set_backlight_pct(uint8_t pct)
+{
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	backlight_pct = CLAMP(pct, 1U, 100U);
+	if (backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
+		backlight_pwm_write(true);
+	}
+#else
+	ARG_UNUSED(pct);
+#endif
+}
+
+static void night_apply(void)
+{
+	bool now = false;
+
+	if (night_mode && night_start != night_end && backlight_clock_utc > 1735689600U) {
+		uint16_t minute = (uint16_t)(ui_local_day_seconds(backlight_clock_utc) / 60U);
+
+		now = ui_minute_in_window(minute, night_start, night_end);
+	}
+	if (now == night) {
+		return;
+	}
+	night = now;
+	zephcore_night_set(now);
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	if (backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
+		backlight_pwm_write(true);
+	}
+#endif
+#if CHARGE_BREATH
+	if (now && disp_initialized) {
+		/* The handler darkens a running charge light. */
+		k_work_reschedule(&breath_work, K_NO_WAIT);
+	}
+#endif
+	breath_kick();
+}
+
+void mc_display_set_night(bool enabled, uint8_t pct)
+{
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	night_pct = CLAMP(pct, 1U, 100U);
+	if (night && backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
+		backlight_pwm_write(true);
+	}
+#else
+	ARG_UNUSED(pct);
+#endif
+	night_mode = enabled;
+	night_apply();
+}
+
+bool mc_display_get_night_mode(void)
+{
+	return night_mode;
+}
+
+uint8_t mc_display_get_night_pct(void)
+{
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	return night_pct;
+#else
+	return 100;
+#endif
+}
+
+void mc_display_get_night_window(uint16_t *start_min, uint16_t *end_min)
+{
+	*start_min = night_start;
+	*end_min = night_end;
+}
+
+void mc_display_set_night_window(uint16_t start_min, uint16_t end_min)
+{
+	night_start = start_min;
+	night_end = end_min;
+	night_apply();
+}
+
+void mc_display_backlight_clock(uint32_t utc_epoch)
+{
+	backlight_clock_utc = utc_epoch;
+	night_apply();
+}
+
+uint8_t mc_display_get_backlight_pct(void)
+{
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	return backlight_pct;
+#else
+	return 100;
+#endif
 }
 
 int mc_display_set_rotated(bool rotated)
@@ -773,9 +1109,11 @@ int mc_display_set_rotated(bool rotated)
 	/* Panel-level remap: the driver rewrites SEGMENT_MAP + COM_OUTPUT_SCAN
 	 * and the existing framebuffer contents come back out mirrored on both
 	 * axes.  Nothing to redraw, and no cost on subsequent frames. */
+	/* Relative to the panel's mounting (the devicetree rotation, in 90-degree
+	 * steps: enum display_orientation). */
+	const int base = DT_PROP_OR(MC_DISPLAY_NODE, rotation, 0) / 90;
 	int ret = display_set_orientation(disp_dev,
-					  rotated ? DISPLAY_ORIENTATION_ROTATED_180
-						  : DISPLAY_ORIENTATION_NORMAL);
+					  (enum display_orientation)((base + (rotated ? 2 : 0)) % 4));
 
 	if (ret) {
 		LOG_WRN("display rotate %s failed: %d",
@@ -784,6 +1122,13 @@ int mc_display_set_rotated(bool rotated)
 	}
 
 	disp_rotated = rotated;
+	if (is_epd) {
+		/* The panel's old-frame RAM is in the previous order: send the
+		 * next frame whatever its hash, through a full refresh. */
+		epd_last_frame_hash = UINT_MAX;
+		epd_partial_count = CONFIG_ZEPHCORE_DISPLAY_EPD_FULL_REFRESH_INTERVAL > 0 ?
+			CONFIG_ZEPHCORE_DISPLAY_EPD_FULL_REFRESH_INTERVAL - 1 : 0;
+	}
 	LOG_INF("display rotated %s", rotated ? "180" : "normal");
 	return 0;
 #endif
@@ -1047,6 +1392,50 @@ void mc_display_xbm(int x, int y, const uint8_t *data, int w, int h)
 	}
 }
 
+int mc_display_text_cols(const char *text)
+{
+	int n = 0;
+
+	for (const char *p = text; p && *p; p++) {
+		n += ((unsigned char)*p & 0xC0) != 0x80;
+	}
+	return n;
+}
+
+void mc_display_text_scaled(int x, int y, const char *text, int scale)
+{
+	char slots[64];
+
+	if (!disp_initialized || !text || scale < 1) {
+		return;
+	}
+	/* UTF-8 to the 8-bit slots the 6x8 master carries (Cyrillic too). */
+	utf8_to_display(slots, text, sizeof(slots));
+
+	for (const char *p = slots; *p; p++, x += 6 * scale) {
+		const uint8_t *glyph = zephcore_font_6x8_glyph((uint8_t)*p);
+
+		for (int col = 0; col < 6; col++) {
+			int row = 0;
+
+			/* One rectangle per vertical run of set pixels. */
+			while (row < 8) {
+				if (!((glyph[col] >> row) & 0x01)) {
+					row++;
+					continue;
+				}
+				int start = row;
+
+				while (row < 8 && ((glyph[col] >> row) & 0x01)) {
+					row++;
+				}
+				mc_display_fill_rect(x + col * scale, y + start * scale,
+						     scale, (row - start) * scale);
+			}
+		}
+	}
+}
+
 void mc_display_finalize(void)
 {
 	if (!disp_initialized) {
@@ -1076,6 +1465,9 @@ void mc_display_finalize(void)
 		cfb_framebuffer_finalize(disp_dev);
 		epd_partial_count = 0;
 		epd_last_frame_hash = epd_frame_hash;
+		if (!disp_on) {
+			epd_sleep();
+		}
 		return;
 	}
 
@@ -1084,16 +1476,37 @@ void mc_display_finalize(void)
 
 	if (is_epd) {
 		epd_last_frame_hash = epd_frame_hash;
+		/* Drawn while off (e.g. a clock tick): back to sleep. */
+		if (!disp_on) {
+			epd_sleep();
+		}
 	}
 }
 
 static uint32_t auto_off_ms_override;
 static bool auto_off_override_set;	/* 0 is a real value: never light */
 
+/* The lit window "bl on" brings back: the last non-zero auto-off, or what
+ * mc_display_set_auto_off_window_ms() says while the backlight is off. */
+static uint32_t auto_off_window_ms;
+
+void mc_display_set_auto_off_window_ms(uint32_t ms)
+{
+	auto_off_window_ms = ms;
+}
+
+uint32_t mc_display_get_auto_off_window_ms(void)
+{
+	return auto_off_window_ms != 0 ? auto_off_window_ms : mc_display_get_auto_off_ms();
+}
+
 void mc_display_set_auto_off_ms(uint32_t ms)
 {
 	auto_off_ms_override = ms;
 	auto_off_override_set = true;
+	if (ms != 0) {
+		auto_off_window_ms = ms;
+	}
 	if (ms == 0) {
 		/* The backlight never lights again. */
 		k_work_cancel_delayable(&backlight_blink_work);

@@ -6,6 +6,8 @@
 #include "PowerPolicy.h"
 
 #include <adapters/board/zephyr_poweroff.h>
+#include <helpers/ChargeWaitPolicy.h>
+#include <helpers/battery_curve.h>
 #include <helpers/ui/ui_task.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_BLE_OTA)
 #include "ble_ota.h"
@@ -68,12 +70,16 @@ void PowerPolicy::tick()
 		/* No battery (or no battery ADC): nothing to protect, nothing to say. */
 		_alert_low = 0;
 		_shutdown_low = 0;
+		_charge_wait_count = 0;
 		return;
 	}
 	bool on_battery = !_board->isExternalPowered();
 
 	checkAlert(mv, on_battery);
 	checkShutdown(mv, on_battery);
+	if (!_shutting_down) {
+		checkChargeWait(mv, on_battery);
+	}
 }
 
 uint16_t PowerPolicy::alertThresholdMv() const
@@ -170,62 +176,222 @@ void PowerPolicy::checkShutdown(uint16_t mv, bool on_battery)
 #endif
 }
 
+/* Starts on battery after three readings under the threshold; ends after
+ * three readings CHARGE_WAIT_RESUME_PCT points above the threshold's charge,
+ * on battery or on a charger. */
+void PowerPolicy::checkChargeWait(uint16_t mv, bool on_battery)
+{
+#if ZC_HAS_CHARGE_WAIT
+	if (!_prefs->chargewait_on || !_hooks.charge_wait) {
+		_charge_wait_count = 0;
+		return;
+	}
+	const uint16_t thresh = _prefs->chargewait_mv;
+	bool crossed;
+
+	if (_prefs->chargewait_active) {
+		const uint8_t resume = mesh::chargeWaitResumePct(
+			battery_curve_lookup(&battery_curve_default, thresh));
+		crossed = battery_curve_lookup(&battery_curve_default, mv) >= resume;
+	} else {
+		crossed = on_battery && mv < thresh;
+	}
+	if (!crossed) {
+		_charge_wait_count = 0;
+		return;
+	}
+	if (++_charge_wait_count < CONFIRM_COUNT) {
+		return;
+	}
+	_charge_wait_count = 0;
+	const bool enter = !_prefs->chargewait_active;
+
+	LOG_WRN("chargewait: %s at %u mV (threshold %u mV)", enter ? "start" : "end", mv, thresh);
+	_hooks.charge_wait(enter);
+#else
+	ARG_UNUSED(mv);
+	ARG_UNUSED(on_battery);
+#endif
+}
+
+#if ZC_HAS_CHARGE_WAIT || HAS_AUTO_SHUTDOWN
+/* True if only whitespace is left. */
+static bool cw_rest_blank(const char *p)
+{
+	while (*p == ' ' || *p == '\r' || *p == '\n' || *p == '\t') {
+		p++;
+	}
+	return *p == '\0';
+}
+
+static bool cw_arg_is(const char *arg, const char *word)
+{
+	const size_t n = strlen(word);
+
+	return strncmp(arg, word, n) == 0 && cw_rest_blank(arg + n);
+}
+#endif
+
+/* `chargewait [on|off]`, `get|set chargewait.threshold <mV>`; while the wait is on,
+ * refuses the settings it parks. */
+bool PowerPolicy::handleChargeWaitCommand(const char *line, char *reply, size_t cap)
+{
+#if ZC_HAS_CHARGE_WAIT
+	if (_prefs->chargewait_active && mesh::chargeWaitParksCommand(line)) {
+		snprintf(reply, cap, "Error: chargewait active");
+		return true;
+	}
+	if (cw_arg_is(line, "chargewait")) {
+		char state[48];
+
+		mesh::chargeWaitStatus(state, sizeof(state), *_prefs, mesh::chargeWaitResumePct(
+			battery_curve_lookup(&battery_curve_default, _prefs->chargewait_mv)));
+		snprintf(reply, cap, "chargewait: %s", state);
+		return true;
+	}
+	if (strcmp(line, "get chargewait.threshold") == 0) {
+		snprintf(reply, cap, "chargewait.threshold: %u mV", _prefs->chargewait_mv);
+		return true;
+	}
+	if (strncmp(line, "chargewait ", 11) == 0) {
+		const char *arg = line + 11;
+		bool on;
+
+		if (cw_arg_is(arg, "on")) {
+			on = true;
+		} else if (cw_arg_is(arg, "off")) {
+			on = false;
+		} else {
+			snprintf(reply, cap, "ERROR: on or off");
+			return true;
+		}
+		_charge_wait_count = 0;
+		if (!on && _prefs->chargewait_active && _hooks.charge_wait) {
+			_hooks.charge_wait(false);  /* put everything back now */
+		}
+		_prefs->chargewait_on = on ? 1 : 0;
+		if (_hooks.prefs_dirty) {
+			_hooks.prefs_dirty();
+		}
+		snprintf(reply, cap, "OK - chargewait %s", on ? "on" : "off");
+		return true;
+	}
+	if (strncmp(line, "set chargewait.threshold ", 25) == 0) {
+		const char *arg = line + 25;
+		char *end = NULL;
+		long v = strtol(arg, &end, 10);
+
+		if (arg[0] < '0' || arg[0] > '9' || !cw_rest_blank(end) ||
+		    v < AUTO_SHUTDOWN_MIN_MV || v > 4200) {
+			snprintf(reply, cap, "ERROR: %u-4200 mV", AUTO_SHUTDOWN_MIN_MV);
+			return true;
+		}
+		_prefs->chargewait_mv = (uint16_t)v;
+		_charge_wait_count = 0;
+		if (_hooks.prefs_dirty) {
+			_hooks.prefs_dirty();
+		}
+		snprintf(reply, cap, "OK - chargewait.threshold %ld mV", v);
+		return true;
+	}
+#else
+	ARG_UNUSED(line);
+	ARG_UNUSED(reply);
+	ARG_UNUSED(cap);
+#endif
+	return false;
+}
+
 bool PowerPolicy::handleCommand(const char *line, char *reply, size_t cap)
 {
+	if (handleChargeWaitCommand(line, reply, cap)) {
+		return true;
+	}
 #if HAS_AUTO_SHUTDOWN
-	if (strcmp(line, "get autoshutdown") == 0) {
-		uint16_t mv = _prefs->auto_shutdown_mv;
+#if !defined(CONFIG_ZEPHCORE_ROLE_COMPANION)
+	/* The server roles' `Отключение!` notice in alerts.group (the companion has
+	 * its own `autoshutdown.alert` over the same pref). */
+	if (cw_arg_is(line, "shutdown.alert")) {
+		snprintf(reply, cap, "shutdown.alert: %s",
+			 _prefs->auto_shutdown_emergency ? "on" : "off");
+		return true;
+	}
+	if (strncmp(line, "shutdown.alert ", 15) == 0) {
+		const char *arg = line + 15;
 
-		if (mv == 0) {
-			snprintf(reply, cap, "autoshutdown: off");
+		if (cw_arg_is(arg, "on")) {
+			_prefs->auto_shutdown_emergency = 1;
+		} else if (cw_arg_is(arg, "off")) {
+			_prefs->auto_shutdown_emergency = 0;
 		} else {
-			snprintf(reply, cap, "autoshutdown: %u mV", mv);
+			snprintf(reply, cap, "ERROR: on or off");
+			return true;
+		}
+		if (_hooks.prefs_dirty) {
+			_hooks.prefs_dirty();
+		}
+		snprintf(reply, cap, "OK - shutdown.alert %s",
+			 _prefs->auto_shutdown_emergency ? "on" : "off");
+		return true;
+	}
+#endif
+	if (cw_arg_is(line, "autoshutdown")) {
+		if (_prefs->auto_shutdown_mv == 0) {
+			snprintf(reply, cap, "autoshutdown: off (%u mV)", _prefs->auto_shutdown_threshold_mv);
+		} else {
+			snprintf(reply, cap, "autoshutdown: on, %u mV", _prefs->auto_shutdown_mv);
 		}
 		return true;
 	}
-	if (strncmp(line, "set autoshutdown ", 17) == 0) {
-		const char *arg = line + 17;
+	if (strncmp(line, "autoshutdown ", 13) == 0) {
+		const char *arg = line + 13;
+		bool on;
 
-		while (*arg == ' ') {
-			arg++;
-		}
-		/* on, off, or digits; then nothing but whitespace. */
-		char *end = NULL;
-		long v;
-
-		if (strncmp(arg, "on", 2) == 0) {
-			v = AUTO_SHUTDOWN_ON_MV;
-			end = (char *)arg + 2;
-		} else if (strncmp(arg, "off", 3) == 0) {
-			v = 0;
-			end = (char *)arg + 3;
+		if (cw_arg_is(arg, "on")) {
+			on = true;
+		} else if (cw_arg_is(arg, "off")) {
+			on = false;
 		} else {
-			v = strtol(arg, &end, 10);
-		}
-		while (*end == ' ' || *end == '\r' || *end == '\n' || *end == '\t') {
-			end++;
-		}
-		const bool word = arg[0] == 'o';
-
-		if ((!word && (arg[0] < '0' || arg[0] > '9')) || *end != '\0') {
-			snprintf(reply, cap, "ERROR: on, off or 1-5000 mV");
+			snprintf(reply, cap, "ERROR: on or off");
 			return true;
 		}
-		if (v > 5000) {
-			snprintf(reply, cap, "ERROR: on, off or 1-5000 mV");
-			return true;
-		}
-		_prefs->auto_shutdown_mv = (uint16_t)v;
+		_prefs->auto_shutdown_mv = on ? _prefs->auto_shutdown_threshold_mv : 0;
 		_prefs->auto_shutdown_set = 1;
 		if (_hooks.prefs_dirty) {
 			_hooks.prefs_dirty();
 		}
 		_shutdown_low = 0;
-		if (v == 0) {
-			snprintf(reply, cap, "OK - autoshutdown off");
+		if (on) {
+			snprintf(reply, cap, "OK - autoshutdown on, %u mV", _prefs->auto_shutdown_mv);
 		} else {
-			snprintf(reply, cap, "OK - autoshutdown %ld mV", v);
+			snprintf(reply, cap, "OK - autoshutdown off");
 		}
+		return true;
+	}
+	if (strcmp(line, "get autoshutdown.threshold") == 0) {
+		snprintf(reply, cap, "autoshutdown.threshold: %u mV", _prefs->auto_shutdown_threshold_mv);
+		return true;
+	}
+	if (strncmp(line, "set autoshutdown.threshold ", 27) == 0) {
+		const char *arg = line + 27;
+		char *end = NULL;
+		long v = strtol(arg, &end, 10);
+
+		if (arg[0] < '0' || arg[0] > '9' || !cw_rest_blank(end) ||
+		    v < AUTO_SHUTDOWN_FLOOR_MV || v > 4200) {
+			snprintf(reply, cap, "ERROR: %u-4200 mV", AUTO_SHUTDOWN_FLOOR_MV);
+			return true;
+		}
+		_prefs->auto_shutdown_threshold_mv = (uint16_t)v;
+		if (_prefs->auto_shutdown_mv != 0) {
+			_prefs->auto_shutdown_mv = (uint16_t)v;  /* on: applies now */
+		}
+		_prefs->auto_shutdown_set = 1;
+		if (_hooks.prefs_dirty) {
+			_hooks.prefs_dirty();
+		}
+		_shutdown_low = 0;
+		snprintf(reply, cap, "OK - autoshutdown.threshold %ld mV", v);
 		return true;
 	}
 #else

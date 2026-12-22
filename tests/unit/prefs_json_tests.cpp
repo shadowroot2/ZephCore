@@ -1,10 +1,12 @@
 // prefs.json (helpers/PrefsJson.cpp over upstream's ConfigSerializer).
 #include "test.h"
 #include "PrefsJson.h"
-#include "PrefsCodec.h"
+#include "prefs_layout.h"
 
 #include <cstring>
 #include <string>
+
+using namespace prefs_layout;
 
 namespace {
 
@@ -19,57 +21,13 @@ public:
     int peek() override { return pos < data.size() ? (uint8_t)data[pos] : -1; }
 };
 
-NodePrefs defaults() { NodePrefs p; initNodePrefs(&p); return p; }
-
-// Same field values as the codec tests: every serialized field off its default.
-NodePrefs sample() {
-    NodePrefs p = defaults();
-    p.airtime_factor = 3.5f; strcpy(p.node_name, "Node-Test");
-    p.node_lat = 47.5; p.node_lon = 19.04;
-    strcpy(p.password, "adminpw"); strcpy(p.guest_password, "guestpw");
-    p.freq = 869.525f; p.sf = 9; p.cr = 6; p.bw = 125.0f; p.tx_power_dbm = 14;
-    p.disable_fwd = 1; p.advert_interval = 30; p.flood_advert_interval = 12;
-    p.rx_delay_base = 1.5f; p.tx_delay_factor = 0.7f; p.direct_tx_delay_factor = 0.4f;
-    p.backoff_multiplier = 0.6f; p.allow_read_only = 1; p.multi_acks = 1;
-    p.flood_max = 20; p.flood_max_unscoped = 10; p.flood_max_advert = 4;
-    p.interference_threshold = 7; p.leds_disabled = 1; p.leds_radio_mode = LEDS_RADIO_RX;
-    p.leds_hb_mode = LEDS_HB_UNREAD; p.led_brightness = 42; p.powersaving_enabled = 1; p.gps_enabled = 1;
-    p.gps_interval = 600; p.advert_loc_policy = ADVERT_LOC_SHARE; p.discovery_mod_timestamp = 123456;
-    p.adc_multiplier = 1.25f; strcpy(p.owner_info, "owner info");
-    p.rx_boost = 0; p.fem_rxgain = 0; p.rx_duty_cycle = 1;
-    p.meshtimesync = 1; p.cad_auto = 0; p.cad_offset = -3; p.probe_interval = 30; p.cad_busycap = 40;
-    p.extra_sf[0] = 10; p.extra_sf[1] = 11; p.extra_sf[2] = 0;
-    p.display_rotate = 1; p.input_rotate = 1; p.tz_offset = -5; p.cad_base = 21;
-    p.manual_add_contacts = 1; p.telemetry_mode_base = 1; p.telemetry_mode_loc = 2;
-    p.telemetry_mode_env = 1; p.ble_pin = 123456; p.buzzer_quiet = 1; p.autoadd_config = 0x1E;
-    p.client_repeat = 1; p.path_hash_mode = 2; p.autoadd_max_hops = 5; p.loop_detect = 3;
-    strcpy(p.default_scope_name, "#hu");
-    for (int i = 0; i < 16; i++) p.default_scope_key[i] = (uint8_t)(i + 1);
-    p.ble_disabled = 1; p.display_brightness = 50; p.wake_on_msg = 0; p.screen_off_secs = 60;
-    p.auto_shutdown_mv = 3300; p.v_contact_enabled = 0; p.v_battery_alert_mv = 3500;
-    p.v_contact_flags = 0x81; p.wifi_enabled = 0; p.offgrid_home_freq = 869.618f;
-    strcpy(p.wifi_ssid, "MyNet"); strcpy(p.wifi_pwd, "secret");
-    p.geo_lat_e7 = 475000000; p.geo_lon_e7 = -192500000;
-    p.geo_saved = 1; p.geo_radius_m = 1500; p.geo_on = 1;
-    p.geo_last_in_utc = 1166803462; p.geo_last_out_utc = 1166803803;
-    return p;
-}
-
-std::string companionBytes(const NodePrefs &p) {
-    uint8_t b[COMPANION_PREFS_SIZE];
-    companionPrefsEncode(p, b, sizeof(b));
-    return std::string((const char *)b, sizeof(b));
-}
-std::string serverBytes(const NodePrefs &p) {
-    uint8_t b[SERVER_PREFS_SIZE];
-    serverPrefsEncode(p, b, sizeof(b));
-    return std::string((const char *)b, sizeof(b));
-}
-
 }  // namespace
 
 TEST(pjson_companion_roundtrip, "UNIT-PJSON-001", "Companion prefs survive prefs.json field for field") {
     NodePrefs p = sample();
+    p.geo_lat_e7 = 475000000; p.geo_lon_e7 = -192500000;
+    p.geo_saved = 1; p.geo_radius_m = 1500; p.geo_on = 1;
+    p.geo_last_in_utc = 1166803462; p.geo_last_out_utc = 1166803803;
     MemStream s;
     CHECK(companionPrefsToJson(p, s));
     // The geo point is signed: a west/south coordinate must not serialize wrapped.
@@ -78,10 +36,13 @@ TEST(pjson_companion_roundtrip, "UNIT-PJSON-001", "Companion prefs survive prefs
     NodePrefs q = defaults();
     CHECK(companionPrefsFromJson(q, s));
     // Every field of the binary layout, as a legacy file migrated to JSON.
-    CHECK(companionBytes(q) == companionBytes(p));
+    checkCompanion(q, p);
     // prefs.json only: not in the binary layout.
     CHECK(q.led_brightness == 42);
     CHECK(q.offgrid_home_freq == 869.618f);
+    CHECK(q.gps_first_fix == 1800);
+    CHECK(std::strcmp(q.ble_name, "My Radio") == 0);
+    CHECK(q.cad_ceiling == 42);
     CHECK(q.geo_lat_e7 == 475000000 && q.geo_lon_e7 == -192500000);
     CHECK(q.geo_saved == 1 && q.geo_radius_m == 1500 && q.geo_on == 1);
     CHECK(q.geo_last_in_utc == 1166803462 && q.geo_last_out_utc == 1166803803);
@@ -93,10 +54,40 @@ TEST(pjson_server_roundtrip, "UNIT-PJSON-002", "Server prefs survive prefs.json 
     CHECK(serverPrefsToJson(p, s));
     NodePrefs q = defaults();
     CHECK(serverPrefsFromJson(q, s));
-    CHECK(serverBytes(q) == serverBytes(p));
+    checkServer(q, p);
     CHECK(q.led_brightness == 42);
+    CHECK(q.gps_first_fix == 1800);
+    CHECK(q.cad_ceiling == 42);
+    CHECK(q.twin_guard == 0);
+    // Out of range in the file: the default, not a boundary.
+    MemStream bad("{zc:{cad_ceil:200}}");
+    NodePrefs r = defaults();
+    CHECK(serverPrefsFromJson(r, bad) && r.cad_ceiling == CAD_CEILING_DEFAULT_S);
     // Low-battery auto-shutdown is a server setting too, not companion-only.
     CHECK(q.auto_shutdown_mv == 3300);
+    // A file from before autoshutdown.threshold: an on cutoff becomes the threshold.
+    CHECK(q.auto_shutdown_threshold_mv == 3300);
+    MemStream thr("{zc:{auto_off_mv:0,aoff_set:1,aoff_thr:3600}}");
+    NodePrefs t2 = defaults();
+    CHECK(serverPrefsFromJson(t2, thr) && t2.auto_shutdown_mv == 0 && t2.auto_shutdown_threshold_mv == 3600);
+    MemStream badthr("{zc:{auto_off_mv:0,aoff_set:1,aoff_thr:100}}");
+    NodePrefs t3 = defaults();
+    // Under the floor it rises to it: 2500 mV on the server roles, any cell profile.
+    CHECK(serverPrefsFromJson(t3, badthr) && t3.auto_shutdown_threshold_mv == 2500);
+    // A wait for charge survives a reboot with what it has to restore.
+    NodePrefs w = defaults();
+    w.chargewait_on = 1; w.chargewait_mv = 3550; w.chargewait_active = 1;
+    w.chargewait_saved = 0x0B; w.chargewait_buzzer = 3; w.chargewait_since = 1765000000;
+    MemStream ws;
+    CHECK(serverPrefsToJson(w, ws));
+    NodePrefs wq = defaults();
+    CHECK(serverPrefsFromJson(wq, ws));
+    CHECK(wq.chargewait_on == 1 && wq.chargewait_mv == 3550 && wq.chargewait_active == 1);
+    CHECK(wq.chargewait_saved == 0x0B && wq.chargewait_buzzer == 3 && wq.chargewait_since == 1765000000);
+    // An out-of-range threshold in the file falls back to the default.
+    MemStream badcw("{zc:{cw_mv:100}}");
+    NodePrefs c = defaults();
+    CHECK(serverPrefsFromJson(c, badcw) && c.chargewait_mv == CHARGE_WAIT_DEFAULT_MV);
 }
 
 TEST(pjson_backlight, "UNIT-PJSON-016", "Backlight off preserves its timeout across reloads") {
@@ -163,9 +154,13 @@ TEST(pjson_upstream_file, "UNIT-PJSON-003", "A companion prefs.json as upstream 
     CHECK(q.autoadd_max_hops == 3 && q.buzzer_quiet == 1 && q.tz_offset == 2);
     CHECK(q.default_scope_key[15] == 0x0F);
     CHECK(std::strcmp(q.wifi_ssid, "x") == 0 && std::strcmp(q.wifi_pwd, "y") == 0);
+    // Keys upstream added after v1.17 (gps.ffix, comp.ble_name) keep their defaults when absent.
+    CHECK(q.gps_first_fix == -1 && q.ble_name[0] == 0);
     // No "zc" object: ZephCore's own fields keep their defaults.
     NodePrefs d = defaults();
     CHECK(q.cad_auto == d.cad_auto && q.probe_interval == d.probe_interval && q.wake_on_msg == d.wake_on_msg);
+    CHECK(q.cad_ceiling == 15);
+    CHECK(q.twin_guard == 1);
 }
 
 TEST(pjson_legacy_geo_wrap, "UNIT-PJSON-013",
@@ -189,16 +184,14 @@ TEST(pjson_parse_errors, "UNIT-PJSON-004", "A broken prefs.json leaves prefs unt
     const char *broken[] = { "{name:\"x\"", "{radio:{sf:9}", "name:\"x\"}", "{na-me:1}" };
     for (const char *text : broken) {
         NodePrefs q = sample();
-        std::string before = companionBytes(q);
         MemStream s(text);
         if (companionPrefsFromJson(q, s)) throw std::runtime_error(std::string("accepted: ") + text);
-        CHECK(companionBytes(q) == before);
+        checkCompanion(q, sample());
     }
     NodePrefs q = sample();
-    std::string before = serverBytes(q);
     MemStream s("{}");
     CHECK(serverPrefsFromJson(q, s));
-    CHECK(serverBytes(q) == before);
+    checkServer(q, sample());
 }
 
 TEST(pjson_strings, "UNIT-PJSON-005", "Quotes, backslashes, newlines and UTF-8 in strings round trip") {
@@ -330,10 +323,10 @@ TEST(pjson_shadow_tz_migration, "UNIT-PJSON-010", "ShadoW minute timezones migra
 
 TEST(pjson_geo_radius_guard, "UNIT-PJSON-011", "geo.radius 0 on flash means unset and out-of-range clamps") {
     NodePrefs p = defaults();
-    CHECK(p.geo_radius_m == 3000);
+    CHECK(p.geo_radius_m == 300);
     p.geo_radius_m = 0;
     sanitizeNodePrefs(&p);
-    CHECK(p.geo_radius_m == 3000);
+    CHECK(p.geo_radius_m == 300);
     p.geo_radius_m = 10;
     sanitizeNodePrefs(&p);
     CHECK(p.geo_radius_m == 50);
@@ -356,7 +349,7 @@ TEST(pjson_geo_defaults, "UNIT-PJSON-012", "initNodePrefs puts the Almaty defaul
     NodePrefs p = defaults();
     CHECK(p.home_lat[0] == 43.241117 && p.home_lon[0] == 76.927301);
     CHECK(p.geo_lat_e7 == 432411170 && p.geo_lon_e7 == 769273010);
-    CHECK(p.geo_saved == 0 && p.geo_radius_m == 3000 && p.geo_on == 0);
+    CHECK(p.geo_saved == 0 && p.geo_radius_m == 300 && p.geo_on == 0);
     CHECK(p.geo_last_in_utc == 0 && p.geo_last_out_utc == 0);
 }
 
@@ -390,4 +383,315 @@ TEST(pjson_quick_reply, "UNIT-PJSON-015",
     memset(q.quick_reply[2], 'x', sizeof(q.quick_reply[2]));
     sanitizeNodePrefs(&q);
     CHECK(q.quick_reply[2][sizeof(q.quick_reply[2]) - 1] == '\0');
+}
+
+TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to off, survives prefs.json, is capped at 3600") {
+	NodePrefs p = defaults();
+	CHECK(p.clock_timeout_s == 0);
+
+	p.clock_timeout_s = 45;
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.clock_timeout_s == 45 && repeater.clock_timeout_s == 45);
+
+	MemStream missing("{zc:{}}");
+	NodePrefs m = defaults();
+	CHECK(companionPrefsFromJson(m, missing));
+	CHECK(m.clock_timeout_s == 0);
+
+	MemStream big("{zc:{clock_to:9999}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, big));
+	CHECK(b.clock_timeout_s == 3600);
+}
+
+TEST(pjson_backlight_level, "UNIT-PJSON-019", "Backlight brightness and day/night window: defaults, prefs.json, range") {
+	NodePrefs p = defaults();
+	CHECK(p.bl_brightness == 100 && p.night_start_min == 1380 && p.night_end_min == 480);
+
+	p.bl_brightness = 40; p.night_start_min = 1320; p.night_end_min = 450;
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.bl_brightness == 40 && client.night_start_min == 1320 && client.night_end_min == 450);
+	CHECK(repeater.bl_brightness == 40 && repeater.night_start_min == 1320 && repeater.night_end_min == 450);
+
+	MemStream bad("{zc:{bl_bright:0,night_start:2000,night_end:1440}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.bl_brightness == 100 && b.night_start_min == 1439 && b.night_end_min == 1439);
+}
+
+TEST(pjson_night_mode, "UNIT-PJSON-028", "Night mode and its brightness: defaults, prefs.json, range, CLOCK page steps") {
+	NodePrefs p = defaults();
+	CHECK(p.night_mode == 0 && p.bl_night == 10);
+
+	p.night_mode = 1; p.bl_night = 7;
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.night_mode == 1 && client.bl_night == 7);
+	CHECK(repeater.night_mode == 1 && repeater.bl_night == 7);
+
+	MemStream bad("{zc:{night:5,bl_night:0}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.night_mode == 0 && b.bl_night == 10);
+
+	// 5 -> 10 -> 20 -> 30 -> 50 -> 5; a level set by bl.night goes up a step.
+	p.bl_night = 5;
+	for (uint8_t level : { 10, 20, 30, 50, 5 }) {
+		CHECK(stepNightLevel(p) == level && p.bl_night == level);
+	}
+	p.bl_night = 12;
+	CHECK(stepNightLevel(p) == 20);
+	p.bl_night = 100;
+	CHECK(stepNightLevel(p) == 5);
+}
+
+TEST(pjson_alarm_name, "UNIT-PJSON-029", "Alarm names: empty by default, kept in prefs.json, terminated on load") {
+	NodePrefs p = defaults();
+	for (int i = 0; i < ALARM_COUNT; i++) {
+		CHECK(p.alarm_name[i][0] == '\0');
+	}
+
+	strcpy(p.alarm_name[0], "Покормить кота");
+	strcpy(p.alarm_name[4], "a \"b\"");
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, out));
+	CHECK(strcmp(back.alarm_name[0], "Покормить кота") == 0);
+	CHECK(strcmp(back.alarm_name[4], "a \"b\"") == 0);
+	CHECK(back.alarm_name[1][0] == '\0');
+
+	MemStream long_name("{zc:{alarm2_name:\"0123456789012345678901234567890123456789\"}}");
+	NodePrefs l = defaults();
+	CHECK(companionPrefsFromJson(l, long_name));
+	CHECK(strlen(l.alarm_name[1]) == ALARM_NAME_SIZE - 1);
+}
+
+TEST(pjson_backlight_step, "UNIT-PJSON-020", "The PWM BACKLIGHT page steps off, 10, 20 ... 100 %, off") {
+	NodePrefs p = defaults();
+	p.bl_timeout_ms = 5000;
+	p.bl_brightness = 100;
+
+	CHECK(stepBacklightLevel(p) == 0 && p.bl_timeout_ms == 0);
+	for (uint8_t level = 10; level <= 100; level += 10) {
+		CHECK(stepBacklightLevel(p) == 5000 && p.bl_brightness == level);
+	}
+	CHECK(stepBacklightLevel(p) == 0 && p.bl_window_ms == 5000);
+
+	// A level set by bl.brightness goes to the next step above it.
+	CHECK(stepBacklightLevel(p) == 5000 && p.bl_brightness == 10);
+	p.bl_brightness = 45;
+	CHECK(stepBacklightLevel(p) == 5000 && p.bl_brightness == 50);
+	p.bl_brightness = 1;
+	CHECK(stepBacklightLevel(p) == 5000 && p.bl_brightness == 10);
+}
+
+TEST(pjson_backlight_window_step, "UNIT-PJSON-021", "Backlight Timeout steps 3, 5, 10, 15, 20, 30, 60 s and round") {
+	NodePrefs p = defaults();
+	p.bl_timeout_ms = 3000;
+
+	static const uint32_t expect[] = { 5, 10, 15, 20, 30, 60, 3 };
+	for (uint32_t s : expect) {
+		CHECK(stepBacklightWindow(p) == s * 1000U);
+		CHECK(p.bl_timeout_ms == s * 1000U && p.bl_window_ms == s * 1000U);
+	}
+	// Off: only the kept window moves, the backlight stays off.
+	setBacklightEnabled(p, false);
+	CHECK(stepBacklightWindow(p) == 5000U && p.bl_timeout_ms == 0 && p.bl_window_ms == 5000U);
+	CHECK(setBacklightEnabled(p, true) == 5000U);
+	// A window between steps goes to the next step above it.
+	p.bl_timeout_ms = 25000;
+	CHECK(stepBacklightWindow(p) == 30000U);
+	p.bl_timeout_ms = 120000;
+	CHECK(stepBacklightWindow(p) == 3000U);
+}
+
+TEST(pjson_backlight_timeout_step, "UNIT-PJSON-026", "The BACKLIGHT page without PWM steps off, 3, 5 ... 60 s, off") {
+	NodePrefs p = defaults();
+	setBacklightEnabled(p, false);
+
+	static const uint32_t expect[] = { 3, 5, 10, 15, 20, 30, 60 };
+	for (uint32_t s : expect) {
+		CHECK(stepBacklightTimeout(p) == s * 1000U);
+		CHECK(p.bl_timeout_ms == s * 1000U && p.bl_window_ms == s * 1000U);
+	}
+	// Past the last preset: off, the 60 s window kept for "bl on".
+	CHECK(stepBacklightTimeout(p) == 0 && p.bl_timeout_ms == 0 && p.bl_window_ms == 60000U);
+	CHECK(stepBacklightTimeout(p) == 3000U);
+	// A window set by "bl.timeout" between presets goes to the next one above.
+	p.bl_timeout_ms = 25000;
+	CHECK(stepBacklightTimeout(p) == 30000U);
+	p.bl_timeout_ms = 120000;
+	CHECK(stepBacklightTimeout(p) == 0 && p.bl_timeout_ms == 0);
+}
+
+TEST(pjson_clock_face_step, "UNIT-PJSON-025", "Watchface Timeout steps off, 5, 10, 15, 20, 30, 45, 60, 120, 300 s and round") {
+	NodePrefs p = defaults();
+	p.clock_timeout_s = 5;
+
+	static const uint16_t expect[] = { 10, 15, 20, 30, 45, 60, 120, 300, 0, 5 };
+	for (uint16_t s : expect) {
+		CHECK(stepClockFaceTimeout(p) == s && p.clock_timeout_s == s);
+	}
+	p.clock_timeout_s = 0;		// off
+	CHECK(stepClockFaceTimeout(p) == 5);
+	p.clock_timeout_s = 25;		// between steps
+	CHECK(stepClockFaceTimeout(p) == 30);
+	p.clock_timeout_s = 3600;
+	CHECK(stepClockFaceTimeout(p) == 0);
+}
+
+TEST(pjson_charge_light, "UNIT-PJSON-022", "clock.charge: default fade, prefs.json, out of range back to fade") {
+	NodePrefs p = defaults();
+	CHECK(p.charge_light == CHARGE_LIGHT_FADE);
+
+	p.charge_light = CHARGE_LIGHT_OFF;
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.charge_light == CHARGE_LIGHT_OFF && repeater.charge_light == CHARGE_LIGHT_OFF);
+
+	MemStream bad("{zc:{chg_light:7}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.charge_light == CHARGE_LIGHT_FADE);
+}
+
+TEST(pjson_clock_format, "UNIT-PJSON-023", "clock.format: default 24-hour, prefs.json, a bad byte back to 24") {
+	NodePrefs p = defaults();
+	CHECK(p.clock_12h == 0);
+
+	p.clock_12h = 1;
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.clock_12h == 1 && repeater.clock_12h == 1);
+
+	MemStream bad("{zc:{clock_12h:5}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.clock_12h == 0);
+}
+
+TEST(pjson_date_format, "UNIT-PJSON-024", "date.format: default DD.MM.YYYY, prefs.json, a bad byte back to it") {
+	NodePrefs p = defaults();
+	CHECK(p.date_iso == 0);
+
+	p.date_iso = 1;
+	MemStream companion, server;
+	CHECK(companionPrefsToJson(p, companion));
+	CHECK(serverPrefsToJson(p, server));
+	NodePrefs client = defaults(), repeater = defaults();
+	CHECK(companionPrefsFromJson(client, companion));
+	CHECK(serverPrefsFromJson(repeater, server));
+	CHECK(client.date_iso == 1 && repeater.date_iso == 1);
+
+	MemStream bad("{zc:{date_iso:3}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.date_iso == 0);
+}
+
+TEST(pjson_sos_alerts_groups, "UNIT-PJSON-027", "sos and alerts groups: defaults #sos / #zephcore, prefs.json, a bad name back to the default") {
+	NodePrefs p = defaults();
+	CHECK(std::strcmp(p.sos_group_name, "#sos") == 0 && p.sos_private == 0);
+	CHECK(std::strcmp(p.alerts_group_name, "#zephcore") == 0 && p.alerts_private == 0);
+	CHECK(p.group_announce == 0);
+
+	std::strcpy(p.sos_group_name, "family");
+	p.sos_private = 1;
+	std::strcpy(p.sos_group_key_hex, "00112233445566778899aabbccddeeff");
+	std::strcpy(p.alerts_group_name, "#base");
+	p.group_announce = GROUP_ANNOUNCE_SOS | GROUP_ANNOUNCE_TRACKING;
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs q = defaults();
+	CHECK(companionPrefsFromJson(q, out));
+	CHECK(std::strcmp(q.sos_group_name, "family") == 0 && q.sos_private == 1);
+	CHECK(std::strcmp(q.sos_group_key_hex, "00112233445566778899aabbccddeeff") == 0);
+	CHECK(std::strcmp(q.alerts_group_name, "#base") == 0 && q.alerts_private == 0);
+	CHECK(q.group_announce == (GROUP_ANNOUNCE_SOS | GROUP_ANNOUNCE_TRACKING));
+
+	MemStream bad("{zc:{sos_group:\"#\",sos_priv:1,alr_group:\"\",alr_priv:5,grp_ann:255}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(std::strcmp(b.sos_group_name, "#sos") == 0 && b.sos_private == 0);
+	CHECK(std::strcmp(b.alerts_group_name, "#zephcore") == 0 && b.alerts_private == 0);
+	CHECK(b.group_announce == GROUP_ANNOUNCE_ALL);
+}
+
+TEST(pjson_chime, "UNIT-PJSON-030", "chime: off by default, kept in prefs.json, a bad byte back to off") {
+	NodePrefs p = defaults();
+	CHECK(p.chime == 0);
+
+	p.chime = 1;
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, out));
+	CHECK(back.chime == 1);
+
+	MemStream bad("{zc:{chime:7}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.chime == 0);
+}
+
+TEST(pjson_steps, "UNIT-PJSON-031", "steps: off by default, kept in prefs.json, a bad byte back to off") {
+	NodePrefs p = defaults();
+	CHECK(p.steps == 0);
+
+	p.steps = 1;
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, out));
+	CHECK(back.steps == 1);
+
+	MemStream bad("{zc:{steps:7}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.steps == 0);
+}
+
+TEST(pjson_sun, "UNIT-PJSON-032", "sunset: on by default and in an old prefs.json, kept off, a bad byte back to on") {
+	NodePrefs p = defaults();
+	CHECK(p.sun_notice == 1);
+
+	MemStream old("{zc:{steps:1}}");
+	NodePrefs o = defaults();
+	CHECK(companionPrefsFromJson(o, old));
+	CHECK(o.sun_notice == 1);
+
+	p.sun_notice = 0;
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, out));
+	CHECK(back.sun_notice == 0);
+
+	MemStream bad("{zc:{sunset:7}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.sun_notice == 1);
 }

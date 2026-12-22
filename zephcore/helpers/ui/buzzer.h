@@ -22,6 +22,13 @@ extern "C" {
 #define MELODY_SHUTDOWN    "Shutdown:d=4,o=5,b=100:8g5,16e5,16c5"
 /* Rising arpeggio: DFU entry must not sound like the falling shutdown. */
 #define MELODY_DFU_ENTER   "dfu:d=4,o=5,b=140:8c5,8e5,8g5"
+/* The hourly chime: two short high notes. */
+#define MELODY_CHIME       "chime:d=16,o=6,b=180:e7,p,e7"
+/* The stopwatch's full minute and the start or pause of a watch's stopwatch
+ * or timer: one short beep. */
+#define MELODY_PIK         "pik:d=32,o=7,b=200:e"
+/* BLE OTA: the DFU rise an octave higher and quicker. */
+#define MELODY_OTA_ENTER   "ota:d=16,o=6,b=180:c6,e6,8g6"
 /* Tone contour mimicking the word "Navigation": Nav-i-ga-tion.
  * The tail repeats the buzz/leds-style rising and falling ending. */
 #define MELODY_NAV_ON      "NAVon:d=32,o=6,b=320:16c6,16e6,16g6,16c7,8e7"
@@ -37,13 +44,21 @@ extern "C" {
 #define MELODY_BUZZER_ON   "bon:d=16,o=7,b=200:c,p,c,p,c,p,p,8e"
 #define MELODY_BUZZER_OFF  "bof:d=16,o=7,b=200:c,p,c,p,c,p,p,8g5"
 /* Beep counts distinguish the toggle actions on every board: two for
- * Tracking, three for Navigate, four for LEDs, five for GPS — the T1000-E/M3 multi-tap counts. */
+ * Tracking, three for Navigate, four for LEDs, five for GPS — the T1000-E/M3 multi-tap counts —
+ * six for Geo and seven for OFFGRID. */
 #define MELODY_TRACKING_ON  "ton:d=16,o=7,b=200:c,p,c,p,p,8e"
 #define MELODY_TRACKING_OFF "tof:d=16,o=7,b=200:c,p,c,p,p,8g5"
 #define MELODY_GPS_ON       "gon:d=16,o=7,b=200:c,p,c,p,c,p,c,p,c,p,p,8e"
 #define MELODY_GPS_OFF      "gof:d=16,o=7,b=200:c,p,c,p,c,p,c,p,c,p,p,8g5"
 #define MELODY_LED_ON       "lon:d=16,o=7,b=200:c,p,c,p,c,p,c,p,p,8e"
 #define MELODY_LED_OFF      "lof:d=16,o=7,b=200:c,p,c,p,c,p,c,p,p,8g5"
+#define MELODY_GEO_ON       "geon:d=16,o=7,b=200:c,p,c,p,c,p,c,p,c,p,c,p,p,8e"
+#define MELODY_GEO_OFF      "geof:d=16,o=7,b=200:c,p,c,p,c,p,c,p,c,p,c,p,p,8g5"
+#define MELODY_OFFGRID_ON   "ogon:d=16,o=7,b=200:c,p,c,p,c,p,c,p,c,p,c,p,c,p,p,8e"
+#define MELODY_OFFGRID_OFF  "ogof:d=16,o=7,b=200:c,p,c,p,c,p,c,p,c,p,c,p,c,p,p,8g5"
+/* Any other on/off (a settings row, an alarm): the ending alone. */
+#define MELODY_TOGGLE_ON    "tgon:d=16,o=7,b=200:8e"
+#define MELODY_TOGGLE_OFF   "tgof:d=16,o=7,b=200:8g5"
 /* Short Morse "TR" (- .-.), played after a location is queued. */
 #define MELODY_TRACKING_SENT "TR:d=32,o=6,b=120:" \
 	"16c6.,p,p,p,"                         /* T - */ \
@@ -99,7 +114,7 @@ void buzzer_stop(void);
  */
 void buzzer_set_quiet(bool quiet);
 
-/** @return true if muted */
+/** @return true if muted: by the user, for low battery or at night */
 bool buzzer_is_quiet(void);
 
 /** @return true if the user preference is muted, ignoring automatic overrides. */

@@ -15,8 +15,10 @@ LOG_MODULE_REGISTER(zephcore_repeater_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #endif
 
 #ifdef ZEPHCORE_LORA
-/* RepeaterMesh requires: board, radio, ms_clock, rng, rtc, tables */
-static RepeaterMesh repeater_mesh(zephyr_board, lora_radio, ms_clock, zephyr_rng, rtc_clock, mesh_tables);
+static RepeaterShared repeater_shared;
+static StaticPoolPacketManager repeater_packets;
+static RepeaterMesh repeater_mesh(zephyr_board, lora_radio, ms_clock, zephyr_rng, rtc_clock, mesh_tables,
+				  repeater_shared, repeater_packets);
 #endif
 
 static const ServerRole repeater_role = {
@@ -38,6 +40,11 @@ static const ServerRole repeater_role = {
 	.handle_command = [](char *command, char *reply) { repeater_mesh.handleCommand(0, command, reply); },
 	.note_gps_time_sync = [] { repeater_mesh.noteGPSTimeSync(); },
 	.send_shutdown_notice = [](uint16_t mv) { return repeater_mesh.sendShutdownNotice(mv); },
+#if ZC_HAS_CHARGE_WAIT
+	.send_charge_wait_notice = [](bool enter, uint16_t mv, const char *states) {
+		return repeater_mesh.sendChargeWaitNotice(enter, mv, states);
+	},
+#endif
 	.tx_pending = [] { return repeater_mesh.txPending(); },
 #endif
 };

@@ -1,7 +1,8 @@
 #pragma once
 
 #include <mesh/Dispatcher.h>
-#include <mesh/ContentionTracker.h>  // ZEPHCORE: adaptive contention window
+#include <mesh/ContentionTracker.h>  // ZEPHCORE: contention estimate, LBT window
+#include <mesh/MacFailThrottle.h>    // ZEPHCORE: failed peer datagrams per source hash
 
 namespace mesh {
 
@@ -30,19 +31,28 @@ class Mesh : public Dispatcher {
   RNG* _rng;         // ZEPHCORE: declared in constructor-init order (-Wreorder);
   RTCClock* _rtc;    // upstream declares _rtc first
   MeshTables* _tables;
+  MacFailThrottle _mac_fails;   // ZEPHCORE: no decryption for a source hash over its failure budget (LLD 02 §31)
 
   void removeSelfFromPath(Packet* packet);
-  void routeDirectRecvAcks(Packet* packet, uint32_t delay_millis);
   //void routeRecvAcks(Packet* packet, uint32_t delay_millis);
   DispatcherAction forwardMultipartDirect(Packet* pkt, uint32_t delay_millis);
 
 protected:
-  // ZEPHCORE: adaptive contention window — dupe tracking, reactive backoff,
-  // adaptive retransmit jitter (docs: ADAPTIVE contention, LLD 02).
+  // ZEPHCORE: virtual and protected (was private): it builds the forwarded ACKs
+  // and sends them with sendPacket(), so the forwarder role sends them on the
+  // other radio instead.
+  virtual void routeDirectRecvAcks(Packet* packet, uint32_t delay_millis);
+  // ZEPHCORE: the node's failed-datagram budget. Virtual so the forwarder
+  // role's two Meshes (one node, two radios) spend one budget.
+  virtual MacFailThrottle& macFails() { return _mac_fails; }
+
+  // ZEPHCORE: contention window — counted dupes size the LBT slot window that
+  // forwards and post-busy retries draw from (ADR 0007, LLD 02 §21).
   ContentionTracker _contention;
-  void extendPendingRetransmit(uint32_t hash32);
-  uint32_t computeAdaptiveFloodDelay(const Packet* packet);
-  uint32_t computeAdaptiveDirectDelay(const Packet* packet);
+  // Delay for any forward, flood or direct: one slot draw from the reception end.
+  uint32_t computeForwardDelay();
+  // Slots in the LBT window for the current contention estimate.
+  uint32_t lbtWindowSlots() const;
   // Track heard floods we don't forward, so the EMA warms on non-relaying nodes.
   virtual bool passivelyTrackFloods() const { return false; }
   // Added to the caller's delay on every sendFlood(); companions spread their

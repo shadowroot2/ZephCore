@@ -12,6 +12,7 @@
 
 #include <zephyr/kernel.h>
 #include <mesh/Packet.h>
+#include <mesh/Dispatcher.h>
 #include <mesh/Utils.h>
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_PACKET_LOGGING)
@@ -73,9 +74,75 @@ static inline void packet_log_tx(const char *datetime, const mesh::Packet *pkt)
 	}
 }
 
+/* A flood the twin guard did not forward (helpers/TwinGuard.h): its hash and
+ * how many bits it differs from the copy already forwarded. Starts with
+ * "TWIN " and holds neither "U: " nor "-> ", like the LBT lines. */
+static inline void packet_log_twin(const mesh::Packet *pkt, int bits)
+{
+	static uint8_t packet_hash[MAX_HASH_SIZE];
+	static char hash_hex[MAX_HASH_SIZE * 2 + 1];
+
+	zc_console_line_start();
+	pkt->calculatePacketHash(packet_hash);
+	mesh::Utils::toHex(hash_hex, packet_hash, MAX_HASH_SIZE);
+	printk("TWIN t=%u hash=%s type=%d len=%d bits=%d\n", k_uptime_get_32(), hash_hex,
+	       pkt->getPayloadType(), pkt->payload_len, bits);
+}
+
 #else
 
 static inline void packet_log_rx(const char *, const mesh::Packet *, float, float, uint32_t) {}
 static inline void packet_log_tx(const char *, const mesh::Packet *) {}
+static inline void packet_log_twin(const mesh::Packet *, int) {}
+
+#endif
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_LBT_LOGGING)
+
+/* One listen-before-talk outcome (Dispatcher::logTxAttempt()). Starts with
+ * "LBT " and never contains "U: " or "-> ", so mctomqtt neither parses it as a
+ * packet nor mistakes it for a CLI reply. t is uptime in ms; ref the LBT
+ * refusals before this attempt; retry the backoff picked (0 = none); q the ms
+ * since the packet was first queued and d the delay it was queued with
+ * (q - d = time held by LBT, the duty budget and the queue); nf the
+ * noise-floor estimate. Then the send queue, without the packet on the line:
+ * qn packets queued, qa ms since the oldest of them was first queued (0 when
+ * empty), free the unused pool slots, pfail the allocations since boot that
+ * found the pool empty (each one a packet lost). Fields: docs/ARCHITECTURE.md,
+ * LLD 03 §17, LLD 02 §28. */
+static inline void packet_log_lbt(const char *outcome, const mesh::Packet *pkt,
+				  unsigned ref, uint32_t retry_ms, int noise_floor,
+				  mesh::PacketManager *mgr)
+{
+	uint32_t now = k_uptime_get_32();
+	int qn = mgr->getOutboundTotal();
+	uint32_t qa = 0;
+
+	for (int i = 0; i < qn; i++) {
+		const mesh::Packet *q = mgr->getOutboundByIdx(i);
+
+		if (q && now - q->_zc_queued_ms > qa) {
+			qa = now - q->_zc_queued_ms;
+		}
+	}
+	zc_console_line_start();
+	if (pkt) {
+		printk("LBT t=%u %s ref=%u retry=%u len=%d type=%d route=%s q=%u d=%u nf=%d"
+		       " qn=%d qa=%u free=%d pfail=%u\n",
+			now, outcome, ref, retry_ms, pkt->getRawLength(),
+			pkt->getPayloadType(), pkt->isRouteDirect() ? "D" : "F",
+			now - pkt->_zc_queued_ms, pkt->_zc_queue_delay_ms, noise_floor,
+			qn, qa, mgr->getFreeCount(), mgr->getAllocFails());
+	} else {
+		printk("LBT t=%u %s ref=%u retry=%u nf=%d qn=%d qa=%u free=%d pfail=%u\n",
+			now, outcome, ref, retry_ms, noise_floor,
+			qn, qa, mgr->getFreeCount(), mgr->getAllocFails());
+	}
+}
+
+#else
+
+static inline void packet_log_lbt(const char *, const mesh::Packet *, unsigned, uint32_t, int,
+				  mesh::PacketManager *) {}
 
 #endif

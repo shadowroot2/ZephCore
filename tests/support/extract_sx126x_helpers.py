@@ -1,0 +1,54 @@
+"""Compile the actual driver code without a Zephyr/kernel substitute.
+
+Usage: extract_sx126x_helpers.py <0003 patch> <helpers.inc> <lora_radio_zc.c> <zc.inc>
+                                 <sx126x_zc.c> <sx126x_zc.inc>
+
+The chip helpers come from the added lines of patch 0003; the ZephCore
+operation layer from lora_radio_zc.c and the SX126x watchdog from sx126x_zc.c,
+which are copied into the tree whole.
+"""
+import re
+import sys
+from pathlib import Path
+
+HELPERS = ("sx126x_retention_debug_check", "sx126x_apply_heltec_rx_patch", "sx126x_install_retention_list")
+ZC = ("op_is_rx", "zc_reset_rx_busy", "zc_now_stamp", "zc_cad_rx_note", "zc_cad_rx_resolve",
+      "lora_radio_zc_rx_reset", "lora_radio_zc_count_dc_restart", "lora_radio_zc_irq_note",
+      "zc_bus_allowed", "zc_release_gate", "lora_radio_zc_is_receiving", "lora_radio_zc_dc_restarts",
+      "zc_claim", "zc_leave_rx", "zc_release", "zc_cad_run", "lora_radio_zc_irq_other", "zc_cad",
+      "lora_radio_zc_cad_probe", "lora_radio_zc_cad_rx_outcome", "lora_radio_zc_send_async",
+      "zc_rx_cancel", "lora_radio_zc_recv_async", "lora_radio_zc_recv_duty_cycle_async")
+SX126X_ZC = ("zc_dc_watchdog_ms", "zc_dc_watchdog_handler")
+
+
+def functions(source, names):
+    found = []
+    for name in names:
+        start = re.search(r"^(?:static )?(?:inline )?[a-z_0-9]+ " + name + r"\(", source, re.M)
+        if start is None:
+            raise ValueError("Driver function missing: " + name)
+        opening = source.index("{", start.start())
+        depth = 0
+        for end in range(opening, len(source)):
+            depth += (source[end] == "{") - (source[end] == "}")
+            if depth == 0:
+                found.append(source[start.start():end + 1])
+                break
+        else:
+            raise ValueError("Incomplete driver function: " + name)
+    return "\n\n".join(found) + "\n"
+
+
+def extract(patch, names=HELPERS):
+    section = patch.split("diff --git a/drivers/lora/native/sx126x/sx126x.c ", 1)[1]
+    section = section.split("\ndiff --git ", 1)[0]
+    source = "\n".join(line[1:] for line in section.splitlines()
+                       if line.startswith(("+", " ")) and not line.startswith("+++"))
+    return functions(source, names)
+
+
+if __name__ == "__main__":
+    patch = Path(sys.argv[1]).read_text()
+    Path(sys.argv[2]).write_text(extract(patch), encoding="utf-8")
+    Path(sys.argv[4]).write_text(functions(Path(sys.argv[3]).read_text(), ZC), encoding="utf-8")
+    Path(sys.argv[6]).write_text(functions(Path(sys.argv[5]).read_text(), SX126X_ZC), encoding="utf-8")

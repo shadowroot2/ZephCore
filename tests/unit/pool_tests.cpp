@@ -29,17 +29,48 @@ TEST(pool_priority, "UNIT-POOL-002", "Only due packets dispatch in priority and 
     CHECK(pool.getNextOutbound(101) == c); pool.free(c);
     CHECK(pool.getOutboundTotal() == 0 && pool.getFreeCount() == 32);
 }
-TEST(pool_reschedule, "UNIT-POOL-003", "Reschedule remove and dispatch across clock wrap") {
+TEST(pool_reschedule, "UNIT-POOL-003", "Remove and dispatch across clock wrap") {
     StaticPoolPacketManager pool;
-    auto p = pool.allocNew(); pool.queueOutbound(p, 0, 0xFFFFFFF0u);
-    CHECK(pool.getOutboundByIdx(0) == p);
-    CHECK(pool.rescheduleOutbound(0, 0x10u)); CHECK(pool.getOutboundSchedule(0) == 0x10u);
+    auto p = pool.allocNew(); pool.queueOutbound(p, 0, 0x10u);
+    CHECK(pool.getOutboundByIdx(0) == p); CHECK(pool.getOutboundSchedule(0) == 0x10u);
     CHECK(pool.getNextOutbound(0xFFFFFFF0u) == nullptr);
     CHECK(pool.getNextOutbound(0x0Fu) == nullptr);
     CHECK(pool.getNextOutbound(0x10u) == p); pool.free(p);
     p = pool.allocNew(); pool.queueOutbound(p, 2, 500);
     CHECK(pool.removeOutboundByIdx(0) == p); pool.free(p);
-    CHECK(!pool.rescheduleOutbound(0, 1)); CHECK(pool.removeOutboundByIdx(0) == nullptr);
+    CHECK(pool.removeOutboundByIdx(0) == nullptr);
+    CHECK(pool.getFreeCount() == 32);
+}
+TEST(pool_requeue_front, "UNIT-POOL-005", "Requeued packet goes first among equal priorities only") {
+    StaticPoolPacketManager pool;
+    auto a = pool.allocNew(), b = pool.allocNew(), c = pool.allocNew();
+    pool.queueOutbound(a, 2, 100); pool.queueOutbound(b, 2, 100); pool.queueOutbound(c, 1, 100);
+    CHECK(pool.getNextOutbound(100) == c);
+    pool.requeueOutbound(c, 1, 100);
+    CHECK(pool.getOutboundByIdx(0) == c && pool.getOutboundSchedule(0) == 100);
+    CHECK(pool.getNextOutbound(100) == c); pool.free(c);
+    CHECK(pool.getNextOutbound(100) == a);
+    pool.requeueOutbound(a, 2, 100);
+    CHECK(pool.getNextOutbound(100) == a); pool.free(a);  // not behind b
+    c = pool.allocNew(); pool.queueOutbound(c, 1, 100);
+    CHECK(pool.getNextOutbound(100) == c);
+    pool.requeueOutbound(c, 3, 100);                     // priority still beats position
+    CHECK(pool.getNextOutbound(100) == b); pool.free(b);
+    CHECK(pool.getNextOutbound(100) == c); pool.free(c);
+    CHECK(pool.getOutboundTotal() == 0 && pool.getFreeCount() == 32);
+}
+TEST(pool_alloc_fails, "UNIT-POOL-006", "Allocations from an empty pool are counted, others are not") {
+    StaticPoolPacketManager pool;
+    uint32_t before = pool.getAllocFails();   // process-global pool: count the difference
+    std::vector<Packet*> held;
+    for (int i = 0; i < 32; ++i) held.push_back(pool.allocNew());
+    CHECK(pool.getAllocFails() == before);
+    CHECK(pool.allocNew() == nullptr && pool.allocNew() == nullptr);
+    CHECK(pool.getAllocFails() == before + 2);
+    pool.free(held.back()); held.pop_back();
+    held.push_back(pool.allocNew());
+    CHECK(held.back() != nullptr && pool.getAllocFails() == before + 2);
+    for (auto p : held) pool.free(p);
     CHECK(pool.getFreeCount() == 32);
 }
 TEST(pool_sequence, "UNIT-POOL-004", "Seeded pool ownership conservation") {
@@ -62,4 +93,16 @@ TEST(pool_sequence, "UNIT-POOL-004", "Seeded pool ownership conservation") {
     for (auto p : held) pool.free(p);
     while (auto p = pool.getNextOutbound(0)) pool.free(p);
     CHECK(pool.getFreeCount() == 32);
+}
+TEST(pool_two_managers, "UNIT-POOL-007", "Managers share one pool but keep their own send queues") {
+    StaticPoolPacketManager a, b;
+    auto pa = a.allocNew(), pb = b.allocNew();
+    CHECK(pa != nullptr && pb != nullptr && pa != pb);
+    CHECK(a.getFreeCount() == 30 && b.getFreeCount() == 30);
+    a.queueOutbound(pa, 1, 0); b.queueOutbound(pb, 1, 0);
+    CHECK(a.getOutboundTotal() == 1 && b.getOutboundTotal() == 1);
+    CHECK(a.getNextOutbound(0) == pa && a.getNextOutbound(0) == nullptr);
+    CHECK(b.getNextOutbound(0) == pb);
+    b.free(pa); a.free(pb);  // freed by the other manager: back in the one pool
+    CHECK(a.getFreeCount() == 32 && b.getFreeCount() == 32);
 }

@@ -619,6 +619,9 @@ void JoystickUITask::begin(BaseChatMesh *mesh, mesh::ZephyrRTCClock *rtc, NodePr
 	_stopwatch = new StopwatchScreen(this);
 	_countdown = new CountdownScreen(this);
 	_snake = new SnakeScreen(this);
+#if ZEPHCORE_HAS_GPS
+	_geo = new GeoScreen(this);
+#endif
 #ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
 	_doom = new DoomScreen(this);
 #endif
@@ -685,6 +688,9 @@ void JoystickUITask::setWifi(uint8_t state, const char *ssid, const char *ip, ui
 void JoystickUITask::gotoStopwatchScreen()    { setCurrScreen(_stopwatch); }
 void JoystickUITask::gotoCountdownScreen()    { setCurrScreen(_countdown); }
 void JoystickUITask::gotoSnakeScreen()        { setCurrScreen(_snake); }
+#if ZEPHCORE_HAS_GPS
+void JoystickUITask::gotoGeoScreen()          { setCurrScreen(_geo); }
+#endif
 #ifdef CONFIG_ZEPHCORE_EASTER_EGG_DOOM
 void JoystickUITask::gotoDoomScreen()         { setCurrScreen(_doom); }
 #endif
@@ -845,7 +851,7 @@ void JoystickUITask::renderLockOverlay()
 /* ===== loop() ===== */
 void JoystickUITask::loop()
 {
-	if (!_initialized) return;
+	if (!_initialized || ui_power_off_screen_shown()) return;
 
 	uint32_t now = k_uptime_get_32();
 
@@ -1132,15 +1138,16 @@ void JoystickUITask::toggleLeds()
 void JoystickUITask::rebootToDFU()
 {
 	LOG_INF("joystick update action: %s", UI_DFU_ACTION_LABEL);
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	buzzer_play(MELODY_DFU_ENTER);
-	while (buzzer_is_playing()) {
-		k_sleep(K_MSEC(50));
-	}
-	buzzer_stop();
-#endif
 #if UI_UPDATE_DFU
 	mesh_reboot_to_dfu();
+#endif
+}
+
+void JoystickUITask::rebootToOTA()
+{
+	LOG_INF("joystick update action: BLE OTA");
+#if UI_UPDATE_OTA
+	mesh_reboot_to_ota_dfu();
 #endif
 }
 

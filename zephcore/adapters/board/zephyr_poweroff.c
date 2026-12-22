@@ -32,6 +32,9 @@
 #include <zephyr/sys/poweroff.h>
 #include <zephyr/sys/reboot.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/drivers/hwinfo.h>
+#include <zephyr/init.h>
+#include "boot_info.h"
 
 #if defined(CONFIG_SOC_FAMILY_NORDIC_NRF)
 #include <hal/nrf_gpio.h>
@@ -119,6 +122,10 @@ static void power_regulators_off(void)
 #endif
 }
 
+/* Steps 3..6: the part that needs no subsystem, also run before any is up
+ * (power_on_hold_check()). */
+static FUNC_NORETURN void power_off_hw(void);
+
 void zephcore_power_off(void)
 {
 	LOG_INF("Powering off");
@@ -133,6 +140,11 @@ void zephcore_power_off(void)
 	gps_power_off_for_shutdown();
 	power_regulators_off();
 
+	power_off_hw();
+}
+
+static void power_off_hw(void)
+{
 	/* 3. Hold LoRa radio in HW reset.
 	 * SX126x/LR11xx duty-cycle mode would otherwise keep the radio cycling
 	 * autonomously (mA) while the SoC is in System OFF.  nRF52 output
@@ -184,6 +196,23 @@ void zephcore_power_off(void)
 	}
 #endif
 
+	/* 4b. A key marked zephcore,no-wake-after-poweroff may still carry a
+	 * GPIO SENSE armed by its driver (sense-edge-mask): clear it and any
+	 * latched detect, or System OFF wakes on that key. */
+#if defined(CONFIG_SOC_FAMILY_NORDIC_NRF)
+#define _NOWAKE_KEY(node)                                                          \
+	IF_ENABLED(DT_PROP_OR(node, zephcore_no_wake_after_poweroff, 0), ({             \
+		uint32_t pin = NRF_GPIO_PIN_MAP(                                        \
+			DT_PROP(DT_GPIO_CTLR(node, gpios), port), DT_GPIO_PIN(node, gpios)); \
+		nrf_gpio_cfg_sense_set(pin, NRF_GPIO_PIN_NOSENSE);                      \
+		nrf_gpio_pin_latch_clear(pin);                                          \
+	}))
+#define _NOWAKE_KEYS(node) DT_FOREACH_CHILD_STATUS_OKAY(node, _NOWAKE_KEY)
+	DT_FOREACH_STATUS_OKAY(gpio_keys, _NOWAKE_KEYS)
+#undef _NOWAKE_KEYS
+#undef _NOWAKE_KEY
+#endif
+
 	/* 5. Release the board power latch, dead last: loads are already off and
 	 * step 4 has seen the button released (it is also the power-on input). On
 	 * battery this does not return; on USB we fall through to System OFF. */
@@ -211,3 +240,72 @@ void zephcore_power_off(void)
 #endif
 	CODE_UNREACHABLE;
 }
+
+/* A wake from System OFF by sw0 counts only once the wake keys are held
+ * together for CONFIG_ZEPHCORE_POWER_ON_HOLD_MS: sw0, and the wake-key2 alias
+ * where the board has one. They get POWER_ON_GRACE_MS to come down together;
+ * after it, let go (three apart samples in a row, so contact bounce is not a
+ * release) and the node goes back off before any subsystem starts. Runs right
+ * after boot_info.c has the reset cause (POST_KERNEL 40), ahead of the
+ * display, radio and sensor drivers. A USB plug-in (VBUS, RESET_POR) is not
+ * such a wake and boots as before. */
+#if defined(CONFIG_SOC_FAMILY_NORDIC_NRF) && DT_NODE_EXISTS(DT_ALIAS(sw0)) && \
+	CONFIG_ZEPHCORE_POWER_ON_HOLD_MS > 0
+#define POWER_ON_GRACE_MS 500
+
+static const struct gpio_dt_spec wake_key = GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
+#if DT_NODE_EXISTS(DT_ALIAS(wake_key2))
+static const struct gpio_dt_spec wake_key2 = GPIO_DT_SPEC_GET(DT_ALIAS(wake_key2), gpios);
+#endif
+
+static bool wake_keys_held(void)
+{
+	bool held = gpio_pin_get_dt(&wake_key) > 0;
+
+#if DT_NODE_EXISTS(DT_ALIAS(wake_key2))
+	held = held && gpio_pin_get_dt(&wake_key2) > 0;
+#endif
+	return held;
+}
+
+static int power_on_hold_check(void)
+{
+	uint32_t cause;
+
+	if (!zephcore_boot_reset_cause(&cause) || !(cause & RESET_LOW_POWER_WAKE) ||
+	    gpio_pin_configure_dt(&wake_key, GPIO_INPUT) != 0) {
+		return 0;
+	}
+#if DT_NODE_EXISTS(DT_ALIAS(wake_key2))
+	if (gpio_pin_configure_dt(&wake_key2, GPIO_INPUT) != 0) {
+		return 0;
+	}
+#endif
+	int64_t start = k_uptime_get();
+	int64_t held_since = -1;
+	int apart = 0;
+
+	for (;; k_msleep(10)) {
+		int64_t now = k_uptime_get();
+
+		if (wake_keys_held()) {
+			apart = 0;
+			if (held_since < 0) {
+				held_since = now;
+			}
+			if (now - held_since >= CONFIG_ZEPHCORE_POWER_ON_HOLD_MS) {
+				return 0;
+			}
+		} else {
+			held_since = -1;
+			if (now - start >= POWER_ON_GRACE_MS && ++apart >= 3) {
+				LOG_INF("Wake keys not held %d ms: back off",
+					CONFIG_ZEPHCORE_POWER_ON_HOLD_MS);
+				power_off_hw();
+			}
+		}
+	}
+}
+
+SYS_INIT(power_on_hold_check, POST_KERNEL, 41);
+#endif

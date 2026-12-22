@@ -13,6 +13,7 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/pm/device.h>
 #include <math.h>
 #include <string.h>
 
@@ -49,7 +50,6 @@ bool env_charge_power_read(float *power_w)
 #if IS_ENABLED(CONFIG_SENSOR)
 #define HAS_ENV_SENSORS 1
 #include <zephyr/drivers/sensor.h>
-#include <zephyr/drivers/i2c.h>
 #else
 #define HAS_ENV_SENSORS 0
 #endif
@@ -63,7 +63,7 @@ bool env_charge_power_read(float *power_w)
 
 /* What a part measures, which decides the channels read. */
 enum sensor_kind {
-	KIND_TEMP_HUMIDITY,  /* SHTC3, AHT20, SHT4x, SHT3xD */
+	KIND_TEMP_HUMIDITY,  /* SHTC3, AHT10, AHT20, SHT4x, SHT3xD */
 	KIND_TEMP_HUM_PRESS, /* BME280, BME680 (+ altitude) */
 	KIND_PRESSURE,       /* LPS22HB, BMP388, SPA06: pressure + die temperature */
 	KIND_PRESSURE_ALT,   /* BMP280: pressure + temperature + altitude, as upstream */
@@ -147,110 +147,35 @@ static bool channel_float(const struct device *dev, enum sensor_channel chan, fl
 	return true;
 }
 
-#endif /* HAS_ENV_SENSORS */
-
-/* ThinkNode M3 carries an AHT10, not an AHT20. They share address 0x38 and
- * the measurement frame, but AHT10 needs the 0xE1 calibration command. */
-#if HAS_ENV_SENSORS && defined(CONFIG_BOARD_THINKNODE_M3) && DT_NODE_EXISTS(DT_NODELABEL(i2c0))
-#define HAS_THINKNODE_M3_AHT10 1
-static const struct i2c_dt_spec m3_aht10 = {
-	.bus = DEVICE_DT_GET(DT_NODELABEL(i2c0)),
-	.addr = 0x38,
-};
-static bool m3_aht10_available;
-static bool m3_aht10_power_settled;
-
-static int m3_aht10_init(void)
+/* Runs a PM action on a power monitor; other sensors are left alone. A driver
+ * without PM, or a part already in that state, counts as success. */
+static int power_monitor_pm(const struct sensor_entry *e, enum pm_device_action action)
 {
-	uint8_t reset = 0xBA;
-	uint8_t init[] = { 0xE1, 0x08, 0x00 };
-	uint8_t status;
+#ifdef CONFIG_PM_DEVICE
+	if (e->kind == KIND_POWER || e->kind == KIND_POWER_3221) {
+		int rc = pm_device_action_run(e->dev, action);
 
-	if (m3_aht10_available) {
-		return 0;
-	}
-	if (!i2c_is_ready_dt(&m3_aht10)) {
-		LOG_WRN("AHT10 I2C bus is not ready");
-		return -EIO;
-	}
-
-	/* Match Meshtastic's Adafruit_AHTX0 sequence: settle, soft-reset, wait for
-	 * idle, calibrate, then verify the calibrated bit. */
-	if (!m3_aht10_power_settled) {
-		k_msleep(20);
-		m3_aht10_power_settled = true;
-	}
-
-	for (int attempt = 0; attempt < 3; ++attempt) {
-		if (i2c_write_dt(&m3_aht10, &reset, sizeof(reset)) < 0) {
-			k_msleep(20);
-			continue;
-		}
-		k_msleep(20);
-		for (int busy_retry = 0; busy_retry < 10; ++busy_retry) {
-			if (i2c_read_dt(&m3_aht10, &status, sizeof(status)) == 0 &&
-			    !(status & BIT(7))) {
-				break;
-			}
-			k_msleep(10);
-		}
-		/* Adafruit permits a failed calibration write for newer AHT20s. */
-		i2c_write_dt(&m3_aht10, init, sizeof(init));
-		for (int busy_retry = 0; busy_retry < 10; ++busy_retry) {
-			if (i2c_read_dt(&m3_aht10, &status, sizeof(status)) == 0 &&
-			    !(status & BIT(7))) {
-				if (status & BIT(3)) {
-					m3_aht10_available = true;
-					LOG_INF("Found temp/humidity sensor: AHT10, offset=%d mC",
-						CONFIG_ZEPHCORE_AHT_TEMP_OFFSET_MILLIC);
-					return 0;
-				}
-				break;
-			}
-			k_msleep(10);
-		}
-		k_msleep(20);
-	}
-	LOG_WRN("AHT10 init failed");
-	return -EIO;
-}
-
-static int m3_aht10_read(struct env_data *data)
-{
-	uint8_t trigger[] = { 0xAC, 0x33, 0x00 };
-	uint8_t sample[6];
-
-	/* Retry initialization on a later telemetry request if boot-time sensor
-	 * power-up was slow. */
-	if ((!m3_aht10_available && m3_aht10_init() < 0) ||
-	    i2c_write_dt(&m3_aht10, trigger, sizeof(trigger)) < 0) {
-		return -EIO;
-	}
-	for (int attempt = 0; attempt < 10; ++attempt) {
-		uint8_t status;
-		k_msleep(10);
-		if (i2c_read_dt(&m3_aht10, &status, sizeof(status)) == 0 && !(status & BIT(7))) {
-			if (i2c_read_dt(&m3_aht10, sample, sizeof(sample)) < 0) {
-				return -EIO;
-			}
-			uint32_t humidity_raw = ((uint32_t)sample[1] << 12) |
-				((uint32_t)sample[2] << 4) | (sample[3] >> 4);
-			uint32_t temperature_raw = ((uint32_t)(sample[3] & 0x0F) << 16) |
-				((uint32_t)sample[4] << 8) | sample[5];
-
-			data->humidity_pct = (float)humidity_raw * 100.0f / 1048576.0f;
-			data->temperature_c = (float)temperature_raw * 200.0f / 1048576.0f - 50.0f +
-				(float)CONFIG_ZEPHCORE_AHT_TEMP_OFFSET_MILLIC / 1000.0f;
-			data->has_temperature = true;
-			data->has_humidity = true;
-			return 0;
+		if (rc != -ENOSYS && rc != -EALREADY) {
+			return rc;
 		}
 	}
-	return -EIO;
-}
 #else
-#define HAS_THINKNODE_M3_AHT10 0
+	ARG_UNUSED(e);
+	ARG_UNUSED(action);
 #endif
+	return 0;
+}
+
+static void power_monitor_suspend(const struct sensor_entry *e)
+{
+	int rc = power_monitor_pm(e, PM_DEVICE_ACTION_SUSPEND);
+
+	if (rc != 0) {
+		LOG_WRN("%s: suspend failed (%d)", e->dev->name, rc);
+	}
+}
+
+#endif /* HAS_ENV_SENSORS */
 
 int env_sensors_init(void)
 {
@@ -264,6 +189,7 @@ int env_sensors_init(void)
 	probe(NODE_DEV(shtc3), KIND_TEMP_HUMIDITY, "SHTC3");
 	probe(first_ready(NODE_DEV(aht20), NODE_DEV(dht20), NODE_DEV(am2301b)),
 	      KIND_TEMP_HUMIDITY, "AHT20/DHT20");
+	probe(NODE_DEV(aht10), KIND_TEMP_HUMIDITY, "AHT10");
 	probe(NODE_DEV(sht4x), KIND_TEMP_HUMIDITY, "SHT4x");
 	probe(NODE_DEV(sht3xd), KIND_TEMP_HUMIDITY, "SHT3xD");
 	/* bosch,bme280 also drives the BMP280 (no humidity channel). */
@@ -297,6 +223,10 @@ int env_sensors_init(void)
 	}
 	probe(ina2xx, KIND_POWER, "ina2xx");
 
+	for (uint8_t i = 0; i < s_count; i++) {
+		power_monitor_suspend(&s_sensors[i]);
+	}
+
 	if (s_count == 0) {
 		LOG_INF("No environment sensors found");
 	}
@@ -323,15 +253,9 @@ bool env_sensor_is_board_local(int index)
 #endif
 }
 
-int env_sensor_read(int index, struct env_sensor_reading *r)
-{
-	memset(r, 0, sizeof(*r));
 #if HAS_ENV_SENSORS
-	if (index < 0 || index >= s_count) {
-		return -EINVAL;
-	}
-	const struct sensor_entry *e = &s_sensors[index];
-
+static int read_entry(const struct sensor_entry *e, struct env_sensor_reading *r)
+{
 	if (e->kind == KIND_POWER_3221) {
 		struct sensor_value sel = { .val1 = e->sub, .val2 = 0 };
 
@@ -390,6 +314,25 @@ int env_sensor_read(int index, struct env_sensor_reading *r)
 		break;
 	}
 	return 0;
+}
+#endif /* HAS_ENV_SENSORS */
+
+int env_sensor_read(int index, struct env_sensor_reading *r)
+{
+	memset(r, 0, sizeof(*r));
+#if HAS_ENV_SENSORS
+	if (index < 0 || index >= s_count) {
+		return -EINVAL;
+	}
+	const struct sensor_entry *e = &s_sensors[index];
+
+	int rc = power_monitor_pm(e, PM_DEVICE_ACTION_RESUME);
+
+	if (rc == 0) {
+		rc = read_entry(e, r);
+	}
+	power_monitor_suspend(e);
+	return rc;
 #else
 	ARG_UNUSED(index);
 	return -ENOTSUP;

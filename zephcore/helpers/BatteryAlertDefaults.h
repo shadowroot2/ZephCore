@@ -1,10 +1,19 @@
 /* SPDX-License-Identifier: MIT */
 #pragma once
 
-/* Repeater alert defaults. nRF52 uses the requested 3250 mV threshold.
- * Other platforms retain 3500 mV. This does not enable auto-shutdown. */
-#if defined(CONFIG_SOC_SERIES_NRF52)
-#define ZEPHCORE_BATTERY_ALERT_DEFAULT_MV 3250
-#else
-#define ZEPHCORE_BATTERY_ALERT_DEFAULT_MV 3500
-#endif
+#include <stdint.h>
+
+#include "battery_curve.h"
+
+/* The range of the server roles' `bat.alert.threshold`. */
+#define BATTERY_ALERT_MIN_MV 2800
+#define BATTERY_ALERT_MAX_MV 4200
+
+/* The default: the battery's empty voltage (the 0% point of the board's
+ * discharge curve) plus 10%. */
+static inline uint16_t battery_alert_default_mv(const battery_curve_t *curve)
+{
+	const uint32_t empty_mv = (uint32_t)curve->ocv_mv[curve->num_points - 1] * curve->num_cells;
+
+	return (uint16_t)((empty_mv * 110U + 50U) / 100U);
+}

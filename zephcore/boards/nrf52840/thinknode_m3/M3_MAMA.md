@@ -1,32 +1,30 @@
 # ThinkNode M3-MAMA
 
-M3-MAMA is a personal local profile of `thinknode_m3`, not a copied board. Every
-hardware fix and common behaviour change made for ThinkNode M3 must therefore
-also apply to M3-MAMA.
+M3-MAMA — личный локальный профиль `thinknode_m3`, а не скопированная плата. Поэтому каждое исправление
+железа и каждое изменение общего поведения для ThinkNode M3 должно действовать и на M3-MAMA.
 
-Do not include this profile in public release matrices, firmware assets or
-release announcements. Build it separately only at the user's request.
+Не включайте этот профиль в публичные матрицы релизов, файлы прошивок и анонсы. Собирайте его отдельно и только
+по просьбе пользователя.
 
-Allowed differences are recorded only in `mama.conf` and `mama.overlay`.
-Current difference:
+Допустимые отличия записываются только в `mama.conf` и `mama.overlay`.
+Текущее отличие:
 
-- one short press: Tracking after the SOS hold window;
-- one short press followed by a hold: SOS;
-- two short presses: Advert;
-- three short presses: buzzer mode;
-- four short presses: LEDs;
-- five short presses: GPS.
+- одно короткое нажатие: Tracking после окна удержания SOS;
+- одно короткое нажатие и удержание: SOS;
+- два коротких нажатия: Advert;
+- три коротких нажатия: режим зуммера;
+- четыре коротких нажатия: светодиоды;
+- пять коротких нажатий: GPS.
 
-Power on/off notices on the tracking group (`CONFIG_ZEPHCORE_POWER_ANNOUNCE`):
-`🚀 Устройство включилось!` right after the boot advert, `📴 Устройство
-выключается!` just before a manual power-off. A low-battery power-off sends the
-family the statistics notice (`Отключение!` + charge/temperature/uptime/GPS)
-instead of the bare line.
+Уведомления о включении и выключении в группу tracking (`CONFIG_ZEPHCORE_POWER_ANNOUNCE`):
+`🚀 Устройство включилось!` сразу после загрузочного адверта, `📴 Устройство
+выключается!` перед ручным выключением. При выключении из-за низкого заряда семья получает уведомление
+со статистикой (`Отключение!` + заряд/температура/время работы/GPS) вместо простой строки.
 
-The single-tap delayed action and the two-tap action are swapped relative to M3.
-The SOS gesture and the Tracking/Advert feedback sounds are unchanged.
+Отложенное действие одного нажатия и действие двух нажатий поменяны местами относительно M3.
+Жест SOS и звуки подтверждения Tracking/Advert не изменились.
 
-Build locally with:
+Локальная сборка:
 
 ```sh
 scripts/shadow_build.sh thinknode_m3_mama companion

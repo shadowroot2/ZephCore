@@ -99,6 +99,13 @@ void haptic_pulse(void)
 	(void)haptics_start_output(haptic_dev);
 }
 
+void haptic_alert(void)
+{
+	if (haptic_dev) {
+		(void)haptics_start_output(haptic_dev);
+	}
+}
+
 void haptic_set_enabled(bool enabled)
 {
 	haptic_enabled = enabled;
@@ -117,6 +124,7 @@ bool haptic_available(void)
 
 int haptic_init(void) { return -ENODEV; }
 void haptic_pulse(void) { }
+void haptic_alert(void) { }
 void haptic_set_enabled(bool enabled) { ARG_UNUSED(enabled); }
 bool haptic_available(void) { return false; }
 

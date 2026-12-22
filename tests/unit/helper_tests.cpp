@@ -1,6 +1,9 @@
 #include "test.h"
 #include <TxtDataHelpers.h>
+#include <ReplyEchoGuard.h>
 #include <battery_curve.h>
+#include <cli_short_setting.h>
+#include <MeshcoreJson.h>
 #include <mesh/MeshCore.h>
 #include <algorithm>
 #include <cstring>
@@ -10,7 +13,6 @@
 #define CONFIG_POWEROFF 1
 #define CONFIG_ZEPHCORE_CLI_DFU 1
 #define CONFIG_ZEPHCORE_CLI_PWRMGT 1
-#define CONFIG_ZEPHCORE_CLI_POWERSAVING 1
 #define CONFIG_ZEPHCORE_REPEATER_UPLINK 1
 #define CONFIG_MQTT_LIB 1
 #define CONFIG_ZEPHCORE_RADIO_LR2021 1
@@ -33,6 +35,8 @@
 #include <SendFeedbackIndex.h>
 #include <TrackingMessage.h>
 #include <JoinToken.h>
+#include <AlertGroup.h>
+#include <RoomPosts.h>
 #include <GeoFence.h>
 #include <RepeaterCLIHelp.h>
 #undef CONFIG_ZEPHCORE_ROLE_REPEATER_BRIDGE
@@ -40,7 +44,6 @@
 #undef CONFIG_POWEROFF
 #undef CONFIG_ZEPHCORE_CLI_DFU
 #undef CONFIG_ZEPHCORE_CLI_PWRMGT
-#undef CONFIG_ZEPHCORE_CLI_POWERSAVING
 #undef CONFIG_ZEPHCORE_REPEATER_UPLINK
 #undef CONFIG_MQTT_LIB
 #undef CONFIG_ZEPHCORE_RADIO_LR2021
@@ -80,6 +83,164 @@ TEST(string_normalization, "UNIT-STRING-002", "Decimal trimming and blank classi
     CHECK(StrHelper::isBlank(nullptr) && StrHelper::isBlank("") && StrHelper::isBlank(" \t\r\n"));
     CHECK(!StrHelper::isBlank(" a ") && !StrHelper::isBlank("0"));
 }
+TEST(text_then_padding, "UNIT-STRING-003", "A received text is printable characters followed only by zero padding") {
+    auto ok = [](std::vector<uint8_t> bytes, size_t pad = 0) {
+        bytes.insert(bytes.end(), pad, 0);
+        return StrHelper::isTextThenPadding(bytes.data(), bytes.size());
+    };
+    auto text = [](const char *s) { return std::vector<uint8_t>(s, s + std::strlen(s)); };
+    CHECK(ok(text("get name"), 3));
+    CHECK(ok(text("exactly-11!")));                       // fills the block: no terminator, no padding
+    CHECK(ok(text("set name K\xC3\xA9kes \xF0\x9F\x93\xA1"), 5));   // UTF-8
+    CHECK(ok(text("two\nlines\r\n\tindented"), 2));
+    CHECK(ok({}, 11) && ok({}));                           // empty text
+    CHECK(!ok(text("get name\x01"), 2));                   // control character inside the text
+    CHECK(!ok(text("get name\x1B[0m"), 2));
+    CHECK(!ok(text("get name\xFF"), 2));
+    std::vector<uint8_t> tail = text("get name");          // bytes after the terminator
+    tail.insert(tail.end(), {0, 0x01, 0x11, 0x22});
+    CHECK(!ok(tail, 4));
+    tail = text("get name");
+    tail.insert(tail.end(), {0, 0, 0, 0xFF});
+    CHECK(!ok(tail));
+    CHECK(!ok({0, 0x01}, 9));                              // empty text, then data
+    // A plain text may carry its attempt number (4 and up) right after the terminator.
+    auto plain = [](std::vector<uint8_t> bytes, size_t pad = 0) {
+        bytes.insert(bytes.end(), pad, 0);
+        return StrHelper::isTextThenPadding(bytes.data(), bytes.size(), true);
+    };
+    std::vector<uint8_t> retry = text("hello");
+    retry.insert(retry.end(), {0, 4});
+    CHECK(plain(retry, 9) && plain(retry) && !ok(retry, 9));
+    retry.back() = 254;
+    CHECK(plain(retry, 9));
+    for (uint8_t bad : {uint8_t(1), uint8_t(3), uint8_t(0xFF)}) {   // not attempt numbers
+        retry.back() = bad;
+        CHECK(!plain(retry, 9));
+    }
+    retry.back() = 7;
+    retry.push_back(0x55);                                 // anything after the attempt number
+    CHECK(!plain(retry, 8));
+    CHECK(plain(text("hello"), 11) && !plain(text("hello\x01"), 2));
+    // The padding hint of zcpfs builds: NUL, attempt number or zero, 0x5A, then zeros.
+    std::vector<uint8_t> hint = text("hello");
+    hint.insert(hint.end(), {0, 0, 0x5A});
+    CHECK(plain(hint) && plain(hint, 8) && !ok(hint, 8));
+    hint[hint.size() - 2] = 9;                             // a late retry with the hint
+    CHECK(plain(hint, 8));
+    for (uint8_t bad : {uint8_t(1), uint8_t(3), uint8_t(0xFF)}) {
+        hint[hint.size() - 2] = bad;
+        CHECK(!plain(hint, 8));
+    }
+    hint[hint.size() - 2] = 0;
+    hint.push_back(0x01);                                  // anything after the hint
+    CHECK(!plain(hint, 7));
+    std::vector<uint8_t> not_hint = text("hello");
+    not_hint.insert(not_hint.end(), {0, 0, 0x5B});
+    CHECK(!plain(not_hint, 8));
+    not_hint = text("hello");
+    not_hint.insert(not_hint.end(), {0, 0x5A});            // the hint byte where the attempt number goes: an attempt number
+    CHECK(plain(not_hint, 8));
+}
+TEST(login_password_field, "UNIT-STRING-004", "A path return whose path reaches the password field is not a login") {
+    // A login is [timestamp 4][password] (repeater) or [timestamp 4][sync_since 4][password] (room),
+    // zero padded to the AES block. Genuine ones pass.
+    auto login = [](std::vector<uint8_t> head, const char *pw) {
+        std::vector<uint8_t> pt = head;
+        pt.insert(pt.end(), pw, pw + std::strlen(pw));
+        pt.resize((pt.size() + 15) / 16 * 16, 0);
+        return pt;
+    };
+    for (const char *pw : {"", "password", "fifteen-chars!!"}) {
+        auto rep = login({1, 2, 3, 0x6A}, pw);
+        auto room = login({1, 2, 3, 0x6A, 9, 9, 9, 9}, pw);
+        CHECK(StrHelper::isTextThenPadding(&rep[4], rep.size() - 4));
+        CHECK(StrHelper::isTextThenPadding(&room[8], room.size() - 8));
+    }
+    // A path return is [path_len][path][extra_type][extra]. Whatever the attacker writes into the
+    // echoed path, the non-zero extra_type lands in or after the password field and fails it.
+    for (size_t offset : {size_t(4), size_t(8)}) {
+        for (size_t n = offset - 1; n <= 63; ++n) {
+            for (uint8_t extra_type : {uint8_t(0x01), uint8_t(0x03), uint8_t(0xFF)}) {
+                for (size_t nul = offset; nul <= 1 + n; ++nul) {   // where the attacker ends the password
+                    std::vector<uint8_t> pt(1 + n, 'a');
+                    pt[0] = uint8_t(n);
+                    for (size_t i = nul; i < pt.size(); ++i) pt[i] = 0;
+                    pt.push_back(extra_type);
+                    pt.insert(pt.end(), 4, 0);                     // extra: worst case all zero
+                    pt.resize((pt.size() + 15) / 16 * 16, 0);
+                    CHECK(!StrHelper::isTextThenPadding(&pt[offset], pt.size() - offset));
+                }
+            }
+        }
+    }
+    // A shorter path is not caught here: with a 4-byte extra (a reciprocal path, an ACK) the
+    // plaintext ends before the room's password field, which then reads as a blank password.
+    // The room's blank re-login therefore must not move last_timestamp (LLD 07 section 28).
+    for (size_t n = 0; n <= 2; ++n) {
+        std::vector<uint8_t> pt(1 + n, 0xEE);
+        pt[0] = uint8_t(n);
+        pt.push_back(0xFF);
+        pt.insert(pt.end(), 4, 0xA5);
+        pt.resize(16, 0);
+        CHECK(StrHelper::isTextThenPadding(&pt[8], pt.size() - 8));
+    }
+}
+TEST(keep_alive_padding, "UNIT-STRING-005", "A room keep-alive is 9 bytes, then zero padding") {
+    // Genuine: [timestamp 4][0x02][sync_since 4], zero padded to the AES block.
+    std::vector<uint8_t> ka = {1, 2, 3, 0x6A, 0x02, 9, 9, 9, 9};
+    ka.resize(16, 0);
+    CHECK(StrHelper::isZeroPadding(&ka[9], ka.size() - 9));
+    CHECK(StrHelper::isZeroPadding(ka.data(), 0));
+    // A path return read as a keep-alive: once the path reaches byte 4 (the request type) the
+    // extra_type, or the extra after it, lands at byte 9 or later.
+    for (size_t n = 8; n <= 63; ++n) {
+        for (uint8_t extra_type : {uint8_t(0x01), uint8_t(0x03), uint8_t(0xFF)}) {
+            std::vector<uint8_t> pt(1 + n, 0);
+            pt[0] = uint8_t(n);
+            pt[4] = 0x02;
+            pt.push_back(extra_type);
+            pt.insert(pt.end(), 4, 0);                         // extra: worst case all zero
+            pt.resize((pt.size() + 15) / 16 * 16, 0);
+            CHECK(!StrHelper::isZeroPadding(&pt[9], pt.size() - 9));
+        }
+    }
+    for (size_t n = 4; n <= 7; ++n) {                          // shorter: the extra's bytes land there
+        std::vector<uint8_t> pt(1 + n, 0);
+        pt[0] = uint8_t(n);
+        pt[4] = 0x02;
+        pt.push_back(0xFF);
+        pt.insert(pt.end(), 4, 0xA5);
+        pt.resize(16, 0);
+        CHECK(!StrHelper::isZeroPadding(&pt[9], pt.size() - 9));
+    }
+}
+TEST(reply_echo_guard, "UNIT-STRING-006", "A server's own CLI reply is recognised when it comes back") {
+    ReplyEchoGuard guard;
+    auto reply = [](uint32_t ts, const char *text) {
+        std::vector<uint8_t> pt(5);
+        std::memcpy(pt.data(), &ts, 4);
+        pt[4] = 1 << 2;                                        // TXT_TYPE_CLI_DATA
+        pt.insert(pt.end(), text, text + std::strlen(text));
+        return pt;
+    };
+    auto first = reply(1000, "password now: hunter2");
+    CHECK(!guard.matches(first.data(), first.size()));         // nothing sent yet
+    guard.note(first.data(), first.size());
+    CHECK(guard.matches(first.data(), first.size()));
+    auto other_time = reply(1001, "password now: hunter2");    // the admin typing the same text
+    auto other_text = reply(1000, "password now: hunter3");
+    CHECK(!guard.matches(other_time.data(), other_time.size()));
+    CHECK(!guard.matches(other_text.data(), other_text.size()));
+    for (uint32_t i = 0; i < ReplyEchoGuard::SLOTS - 1; ++i) { // still held with the table full
+        auto r = reply(2000 + i, "OK");
+        guard.note(r.data(), r.size());
+    }
+    CHECK(guard.matches(first.data(), first.size()));
+    auto last = reply(3000, "OK");
+    guard.note(last.data(), last.size());                      // the oldest is replaced
+    CHECK(!guard.matches(first.data(), first.size()) && guard.matches(last.data(), last.size()));
+}
 TEST(rtc_unique, "UNIT-RTC-001", "Unique timestamps survive repeated and backward wall time") {
     struct RTC : mesh::RTCClock {
         uint32_t now = 100;
@@ -92,9 +253,9 @@ TEST(rtc_unique, "UNIT-RTC-001", "Unique timestamps survive repeated and backwar
 }
 TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized and packet bounded") {
     const char *commands[] = {
-        "help", "?", "help id", "help rf", "help cad",
+        "help", "?", "help id", "help rf", "help rf.adv", "help cad",
         "help mesh", "help flood", "help find", "help region", "help access", "help gps",
-		"help ui", "help power", "help bat", "help sensor", "help stat",
+		"help ui", "help power", "help bat", "help alerts", "help sensor", "help stat",
 		"help log", "help sys", "help bridge", "help bridge.cfg", "help uplink"
     };
     for (const char *command : commands) {
@@ -103,10 +264,6 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
         CHECK(std::strlen(reply) < 158);
     }
     CHECK(repeater_remote_cli_help("help unknown") == nullptr);
-	CHECK(repeater_cli_ota_command("start ota"));
-	CHECK(repeater_cli_ota_command("stop ota"));
-	CHECK(repeater_cli_ota_command("start ota now"));
-	CHECK(!repeater_cli_ota_command("start dfu"));
 	CHECK(std::strstr(repeater_remote_cli_help("help"), "| bridge | bridge.cfg |") != nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help bridge"), "get bridge.mac") != nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help bridge"), "set bridge.key") == nullptr);
@@ -122,6 +279,8 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
     CHECK(std::strstr(repeater_remote_cli_help("help"), "uplink") != nullptr);
 	const char *groups_help = repeater_remote_cli_help("help");
 	CHECK(std::strstr(groups_help, "id") < std::strstr(groups_help, "access"));
+	CHECK(std::strstr(groups_help, "id | access | alerts | rf | ") == groups_help);
+	CHECK(std::strstr(groups_help, "\nhelp <grp>") != nullptr);
 	CHECK(std::strstr(groups_help, "access") < std::strstr(groups_help, "rf"));
 	CHECK(std::strstr(groups_help, "rf") < std::strstr(groups_help, "region"));
 	CHECK(std::strstr(groups_help, "region") < std::strstr(groups_help, "cad"));
@@ -138,22 +297,34 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(std::strstr(access_help, "get/set guest.password") != nullptr);
 	CHECK(std::strstr(access_help, "setperm") != nullptr);
 	CHECK(std::strcmp(repeater_remote_cli_help("help ui"),
-	                  "get/set leds\nget/set leds.brightness\nget/set leds.hb\nget/set leds.radio\n"
-	                  "get/set display.rotate\nget/set bl.timeout\nget/set input.rotate\n"
-	                  "get/set tz.offset") == 0);
+	                  "display.rotate [on|off]\ninput.rotate [on|off]\nleds [on|off]\n"
+	                  "get/set leds.brightness\nget/set leds.hb\nget/set leds.radio\n"
+	                  "get/set tz.offset\nhelp light") == 0);
+	CHECK(std::strcmp(repeater_remote_cli_help("help light"),
+	                  "nightmode [on|off]\nget/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout") == 0);
 	const char *gps_help = repeater_remote_cli_help("help gps");
-	CHECK(std::strstr(gps_help, "gps [on|off|sync|setloc|advert]\n") != nullptr);
+	CHECK(std::strstr(gps_help, "gps [on|off|once|sync|fix|fix_stats|period|firstfix|setloc|advert]\n") ==
+	      gps_help);
 	CHECK(std::strstr(gps_help, "\nget gps\n") == nullptr);
 	CHECK(std::strcmp(repeater_remote_cli_help("help log"), "log start\nlog stop") == 0);
     CHECK(std::strstr(repeater_remote_cli_help("help rf"), "set freq") == nullptr);
-    CHECK(std::strstr(repeater_remote_cli_help("help rf"), "radio.rxgain") != nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help rf"), "tempradio") != nullptr);
 	const char *rf_help = repeater_remote_cli_help("help rf");
-	CHECK(std::strstr(rf_help, "get freq\nget freqerr\n") == rf_help);
+	CHECK(std::strstr(rf_help, "get freq\nget freqerr\nget/set af\nget/set dutycycle\n"
+				   "get/set path.hash.mode\nget/set radio\nget/set tx\n") == rf_help);
+	CHECK(std::strstr(rf_help, "get/set:") == nullptr);
+	CHECK(std::strstr(rf_help, "\nhelp rf.adv") != nullptr);
+	CHECK(std::strcmp(repeater_remote_cli_help("help rf.adv"),
+	                  "get/set extra.sf\nget/set int.thresh\nget/set radio.fem.rxgain\n"
+	                  "get/set radio.rxgain\nget/set rxduty") == 0);
 	const char *cad_help = repeater_remote_cli_help("help cad");
-	CHECK(std::strstr(cad_help, "get cad.stats\nget txdelay\nset cad.reset\n") != nullptr);
-	CHECK(std::strstr(cad_help, "set cad.reset") < std::strstr(cad_help, "get cad.auto"));
-	CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "advert[.zerohop]\nget/set repeat\n") ==
+	CHECK(std::strcmp(cad_help,
+	                  "get cad\nget cad.stats\nget txdelay\nset cad.reset\n"
+	                  "get/set cad.auto\nget/set cad.busycap\nget/set cad.ceiling\n"
+	                  "get/set cad.offset\nget/set probe.interval") == 0);
+	CHECK(std::strstr(repeater_remote_cli_help("help stat"), "clear stats\nget lbt.stats") != nullptr);
+	CHECK(repeater_remote_cli_help("help lbt") == nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "advert[.zerohop]\nmeshtimesync [on|off]\n") ==
 	      repeater_remote_cli_help("help mesh"));
 	CHECK(std::strcmp(repeater_remote_cli_help("help flood"),
 	                  "get/set flood.advert.interval\nget/set flood.max\n"
@@ -166,27 +337,38 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
     CHECK(repeater_remote_cli_help("help radio") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help id"), "guest.password") == nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "flood.") == nullptr);
-    CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "backoff.multiplier") != nullptr);
+    CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "backoff.multiplier") == nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help mesh"), "get/set twin.guard") != nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help find"), "discover.neighbors") != nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help find"), "flood.") == nullptr);
     CHECK(repeater_remote_cli_help("help mesh.2") == nullptr);
     CHECK(std::strstr(repeater_remote_cli_help("help access"), "setperm") != nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "start ota") == nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "stop ota") == nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "start ota") != nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help"), "| bat |") != nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help"), "batt") == nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help power"), "battery.alert.threshold") == nullptr);
-	CHECK(std::strstr(repeater_remote_cli_help("help bat"), "battery.alert.threshold") != nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help power"), "bat.alert.threshold") == nullptr);
+	CHECK(std::strcmp(repeater_remote_cli_help("help bat"),
+	                  "bat\nchargewait [on|off]\nautoshutdown [on|off]\nget/set adc.multiplier\n"
+	                  "get/set autoshutdown.threshold\nget/set chargewait.threshold") == 0);
+	CHECK(std::strcmp(repeater_remote_cli_help("help alerts"),
+	                  "bat.alert [on|off]\nbat.stats [on|off]\nshutdown.alert [on|off]\n"
+	                  "get/set alerts.group\nget/set bat.alert.interval\nget/set bat.alert.threshold") == 0);
+	CHECK(std::strcmp(repeater_remote_cli_help("help access"),
+	                  "alerts join [<token>|y]\npassword <value>\nsetperm <permissions> <pubkey>\n"
+	                  "get/set alerts.group.key\nget/set alerts.private\nget/set guest.password") == 0);
+	CHECK(std::strstr(repeater_remote_cli_help("help power"), "chargewait") == nullptr);
 	CHECK(repeater_remote_cli_help("help batt") == nullptr);
 	CHECK(repeater_remote_cli_help("help battery") == nullptr);
 	CHECK(repeater_remote_cli_help("help power.2") == nullptr);
-    CHECK(std::strstr(repeater_remote_cli_help("help sys"), "shutdown y") != nullptr);
+    CHECK(std::strstr(repeater_remote_cli_help("help sys"), "\nshutdown") != nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "shutdown y") == nullptr);
 	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "clkreboot") == nullptr);
 }
 TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are categorized and frame bounded") {
     const char *app_commands[] = {
         "help", "?", "help id", "help rf", "help cad", "help mesh", "help gps",
-        "help wifi", "help nav", "help geo", "help extra", "help ui", "help power", "help stat", "help sys"
+        "help wifi", "help nav", "help geo", "help sos", "help alerts", "help extra", "help ui",
+        "help light", "help power", "help stat", "help sys"
     };
     for (const char *command : app_commands) {
         const char *reply = companion_app_cli_help(command);
@@ -199,8 +381,12 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		CHECK(reply != nullptr);
 		CHECK(std::strlen(reply) < 158);
 	}
-	CHECK(std::strstr(companion_app_cli_help("help ui"), "buzz [on|off]\nleds [on|off]\nbl [on|off]\n") ==
-	      companion_app_cli_help("help ui"));
+	const char *app_ui = companion_app_cli_help("help ui");
+	CHECK(std::strstr(app_ui, "buzz [on|off]\n") == app_ui);
+	CHECK(std::strstr(app_ui, "leds [on|off]\n") != nullptr);
+	CHECK(std::strstr(app_ui, "leds [on|off]\n") < std::strstr(app_ui, "get/set"));
+	CHECK(std::strcmp(companion_app_cli_help("help light"),
+	                  "bl [on|off]\nnightmode [on|off]\nget/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout") == 0);
 	CHECK(!companion_remote_cli_command_allowed("set tracking.interval 10"));
 	CHECK(companion_remote_cli_command_allowed("get tracking.interval"));
 	CHECK(std::strcmp(companion_remote_cli_help("help cad"),
@@ -208,10 +394,10 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	                  "set cad.reset\nset probe.interval") == 0);
 	CHECK(std::strstr(companion_remote_cli_help("help stat"), "stats-core\nget dc.restarts") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help sys"), "dc.restarts") == nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help sys"), "tz\nget/set meshtimesync\nreboot") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help sys"), "tz\nmeshtimesync [on|off]\nreboot") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help advert"), "meshtimesync") == nullptr);
-	CHECK(companion_remote_cli_command_allowed("get meshtimesync"));
-	CHECK(companion_remote_cli_command_allowed("set meshtimesync 1"));
+	CHECK(companion_remote_cli_command_allowed("meshtimesync"));
+	CHECK(companion_remote_cli_command_allowed("meshtimesync on"));
 	CHECK(std::strstr(companion_remote_cli_help("help sys"), "bootloader") == nullptr);
 	CHECK(std::strlen(companion_remote_cli_help("help rf.adv")) < 158);
 	CHECK(std::strstr(companion_remote_cli_help("help rf"), "get/set:") == nullptr);
@@ -223,8 +409,14 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(std::strlen(companion_remote_cli_help("help flood")) < 158);
 	CHECK(std::strstr(companion_remote_cli_help("help advert"), "flood") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help"), "advert | flood | gps") != nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help ui"), "leds [on|off]\nbl [on|off]\n") != nullptr);
-	CHECK(std::strstr(companion_app_cli_help("help ui"), "get/set bl.timeout\n") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help light"), "bl [on|off]\n") == companion_remote_cli_help("help light"));
+	CHECK(std::strstr(companion_app_cli_help("help light"), "get/set bl.timeout") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help"), "| ui | light | clock | power") != nullptr);
+	CHECK(std::strcmp(companion_remote_cli_help("help clock"), "sunset [on|off]") == 0);
+	CHECK(std::strstr(companion_app_cli_help("help"), "| ui | light | clock | power") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help clock"), "clock sync\nsunset [on|off]\ntime <epoch>\ntz\n") ==
+	      companion_app_cli_help("help clock"));
+	CHECK(std::strstr(companion_app_cli_help("help sys"), "tz") == nullptr);
 	CHECK(!companion_remote_cli_command_allowed("bl on extra"));
 	CHECK(!companion_remote_cli_command_allowed("bl offline"));
 	CHECK(std::strstr(companion_app_cli_help("help"), "| mesh | quick-reply | gps") != nullptr);
@@ -236,8 +428,12 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(std::strstr(companion_remote_cli_help("help extra"), "v.contact") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help ui"), "rotate") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help wifi"), "set wifi.enabled") == nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help power"), "set autoshutdown.emergency") == nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help power"), "get autoshutdown.emergency") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help alerts"), "autoshutdown.alert [on|off]") == nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help alerts"), "autoshutdown.alert") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help alerts"), "autoshutdown.alert [on|off]") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help power"), "autoshutdown.alert") == nullptr);
+	CHECK(std::strcmp(companion_remote_cli_help("help sys"),
+	                  "ver\nboard\nuptime\ntz\nmeshtimesync [on|off]\nreboot\nshutdown y") == 0);
 	CHECK(std::strstr(companion_remote_cli_help("help extra"), "offgrid") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help wifi"), "wifi.ssid") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help stat"), "clear stats") == nullptr);
@@ -250,14 +446,15 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	const char *local_only[] = {
 		"get wifi.pwd", "set wifi.pwd secret", "set wifi.ssid network", "set wifi.clear",
 		"set pin 123456", "get pin", "set freq 869.525", "set radio 869.525,125,9,5",
-		"set tx 22", "set adc.multiplier 1.0", "set autoshutdown 3200",
-		"shutdown", "shutdown y", "poweroff", "offgrid on", "offgrid off", "wp clear", "wp 1", "nav start", "nav stop",
+		"set tx 22", "set adc.multiplier 1.0", "autoshutdown on", "autoshutdown off",
+		"set autoshutdown.threshold 3000",
+		"shutdown", "poweroff", "offgrid on", "offgrid off", "wp clear", "wp 1", "nav start", "nav stop",
 		"wp save", "wp save 2", "wp save 2 Base", "wp name 2 TEST", "wp name TEST",
 		"nav telemetry", "nav telemetry on", "nav telemetry off",
 		"get nav.telemetry.interval", "set nav.telemetry.interval 10",
 		"get nav.interval", "set nav.interval 2",
-		"set autoshutdown.emergency 1", "get display.rotate", "set display.rotate 1",
-		"get input.rotate", "set input.rotate 1", "get v.contact", "set v.contact on",
+		"autoshutdown.alert on", "autoshutdown.alert off", "display.rotate", "display.rotate on",
+		"input.rotate", "input.rotate on", "get v.contact", "set v.contact on",
 		"set wifi.enabled 0", "get bootloader.ver", "clock sync", "time 1700000000", "get tz.offset", "set tz.offset 5",
 		"get v.batteryalert", "set v.batteryalert 3400",
 		"get geo.radius", "set geo.radius 3000",
@@ -266,21 +463,31 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	for (const char *command : local_only) {
 		CHECK(!companion_remote_cli_command_allowed(command));
 	}
+	for (const char *command : {"sos join", "sos join y", "sos join ZJ1abc", "alerts join",
+				    "alerts join y", "get sos.group", "get alerts.group"}) {
+		CHECK(companion_remote_cli_command_allowed(command));
+	}
+	for (const char *command : {"set sos.group #x", "set sos.private 1", "get sos.group.key",
+				    "set alerts.group.key 00", "set alerts.private 1"}) {
+		CHECK(!companion_remote_cli_command_allowed(command));
+	}
+	CHECK(std::strstr(companion_app_cli_help("help sos"), "sos join [<token>|y]") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help alerts"), "get alerts.group") != nullptr);
 	const char *remote_allowed[] = {
-		"get wifi.enabled", "get autoshutdown.emergency", "get freq", "get radio", "get tx",
-		"set af 3", "get adc.multiplier", "get autoshutdown", "reboot",
+		"get wifi.enabled", "autoshutdown.alert", "get freq", "get radio", "get tx",
+		"set af 3", "get adc.multiplier", "autoshutdown", "get autoshutdown.threshold", "reboot",
 		"buzz", "leds", "bl", "bl on", "bl off", "gps", "tracking", "nav", "wp list",
 		"geo", "geo on", "geo off", "geo log", "geo save", "set geo.center", "bat", "get geo.center",
+		"tracking join", "tracking join y", "tracking join ZJ1abc", "shutdown y",
 		"set geo.center 43.241117,76.927301",
 	};
 	for (const char *command : remote_allowed) {
 		CHECK(companion_remote_cli_command_allowed(command));
 	}
 }
-TEST(companion_cli_alias, "UNIT-CLI-004", "Bare buzz and leds aliases report status via get") {
-	CHECK(std::strcmp(companion_cli_alias_command("leds on"), "set leds on") == 0);
-	CHECK(std::strcmp(companion_cli_alias_command("leds off"), "set leds off") == 0);
-	CHECK(std::strcmp(companion_cli_alias_command("leds"), "get leds") == 0);
+TEST(companion_cli_alias, "UNIT-CLI-004", "Bare buzz alias reports status via get; leds is CommonCLI's own") {
+	CHECK(companion_cli_alias_command("leds") == nullptr);
+	CHECK(companion_cli_alias_command("leds on") == nullptr);
 	CHECK(std::strcmp(companion_cli_alias_command("buzz on"), "set buzzer on") == 0);
 	CHECK(std::strcmp(companion_cli_alias_command("buzz off"), "set buzzer off") == 0);
 	CHECK(std::strcmp(companion_cli_alias_command("buzz"), "get buzzer") == 0);
@@ -468,6 +675,84 @@ TEST(join_token, "UNIT-TRACK-005", "A join token round-trips the group name and 
 	CHECK(tracking_key_parse(hex, key3) == true);
 	CHECK(std::memcmp(key, key3, 16) == 0);
 	CHECK(tracking_key_parse("abcd", key3) == false);
+}
+struct FakePost {
+	uint32_t post_timestamp;
+	int id;
+	void clear() { post_timestamp = 0; id = 0; }
+};
+TEST(room_posts_compact, "UNIT-ROOM-001", "room.posts keeps the newest posts, oldest first, and frees the rest") {
+	FakePost p[8] = {};
+	/* A full ring of 8, written past the end: slot 3 holds the oldest. */
+	for (int i = 0; i < 8; i++) {
+		p[(i + 3) % 8] = FakePost{(uint32_t)(100 + i), i};
+	}
+	CHECK(room_posts_compact(p, 8, 5) == 0);
+	for (int i = 0; i < 5; i++) {
+		CHECK(p[i].id == 3 + i);  /* the newest five, oldest first */
+	}
+	for (int i = 5; i < 8; i++) {
+		CHECK(p[i].post_timestamp == 0);
+	}
+	/* Growing keeps them and writes after the last one. */
+	CHECK(room_posts_compact(p, 8, 8) == 5);
+	CHECK(p[4].id == 7 && p[5].post_timestamp == 0);
+	/* Fewer posts than the limit: all stay. */
+	FakePost q[4] = {};
+	q[2] = FakePost{50, 1};
+	CHECK(room_posts_compact(q, 4, 3) == 1);
+	CHECK(q[0].id == 1 && q[2].post_timestamp == 0);
+}
+TEST(alert_group_form, "UNIT-ALERTGRP-001", "The alerts group is \"#name\" when public and the bare name when private") {
+	char out[ALERT_GROUP_NAME_SIZE], long_name[32];
+
+	CHECK(alert_group_form("repeaters", 9, false, out));
+	CHECK(std::strcmp(out, "#repeaters") == 0);
+	CHECK(alert_group_form("#repeaters", 10, false, out));
+	CHECK(std::strcmp(out, "#repeaters") == 0);
+	CHECK(alert_group_form("#repeaters", 10, true, out));
+	CHECK(std::strcmp(out, "repeaters") == 0);
+	/* 31 bytes in all: a public name leaves one byte for its '#'. */
+	memset(long_name, 'x', 31);
+	long_name[31] = '\0';
+	CHECK(alert_group_form(long_name, 31, true, out));
+	CHECK(std::strcmp(out, long_name) == 0);
+	CHECK(!alert_group_form(long_name, 31, false, out));
+	CHECK(alert_group_form(long_name, 30, false, out));
+	CHECK(std::strlen(out) == 31);
+	CHECK(!alert_group_form("", 0, false, out));
+	CHECK(!alert_group_form("#", 1, true, out));
+	CHECK(!alert_group_form("a\nb", 3, false, out));
+}
+TEST(alert_group_token, "UNIT-ALERTGRP-002", "A join token becomes the group it names, in its stored form") {
+	char token[128], out[ALERT_GROUP_NAME_SIZE];
+	uint8_t key[16], key2[16];
+
+	for (int i = 0; i < 16; i++) {
+		key[i] = (uint8_t)(i * 5 + 3);
+	}
+	CHECK(join_token_encode("ретрансляторы", key, token, sizeof(token)) > 0);
+	CHECK(alert_group_from_token(token, out, key2) == 1);
+	CHECK(std::strcmp(out, "ретрансляторы") == 0);
+	CHECK(std::memcmp(key, key2, 16) == 0);
+	/* A crafted private "#name" slip keeps no '#'. */
+	CHECK(join_token_encode("#repeaters", key, token, sizeof(token)) > 0);
+	CHECK(alert_group_from_token(token, out, key2) == 1);
+	CHECK(std::strcmp(out, "repeaters") == 0);
+	/* A public slip is the "#name" form, with or without the '#' in it. */
+	CHECK(join_token_encode("#repeaters", NULL, token, sizeof(token)) > 0);
+	CHECK(alert_group_from_token(token, out, key2) == 2);
+	CHECK(std::strcmp(out, "#repeaters") == 0);
+	CHECK(join_token_encode("repeaters", NULL, token, sizeof(token)) > 0);
+	CHECK(alert_group_from_token(token, out, key2) == 2);
+	CHECK(std::strcmp(out, "#repeaters") == 0);
+	/* A 31-byte public name has no room for its '#'. */
+	char long_name[32];
+	memset(long_name, 'x', 31);
+	long_name[31] = '\0';
+	CHECK(join_token_encode(long_name, NULL, token, sizeof(token)) > 0);
+	CHECK(alert_group_from_token(token, out, key2) == 0);
+	CHECK(alert_group_from_token("ZJ1", out, key2) == 0);
 }
 TEST(tracking_tick_plan, "UNIT-TRACK-004", "A walk reports at once, a standstill heartbeats every third interval") {
 	struct tracking_tick_state s = {};
@@ -783,6 +1068,19 @@ TEST(battery_curve, "UNIT-BATTERY-001", "Battery endpoints interpolation multice
         CHECK(percent >= previous && percent <= 100); previous = percent;
     }
 }
+TEST(mqtt_status_json, "UNIT-MQTT-001", "Status JSON carries the counters CoreScope derives airtime and error rate from") {
+    MeshcoreStatusJson sj = {"online", 0, "node", "AB", "869.618,62.5,7,5", "board", "fw",
+                             3700, 60, 0, 2, -101, 11, 22, 33, 44, 55, true};
+    char out[1024];
+    int n = meshcore_build_status_json(out, sizeof(out), &sj);
+    CHECK(n > 0 && n < (int)sizeof(out));
+    const std::string json(out);
+    for (const char *field : {"\"noise_floor\":-101,", "\"tx_air_secs\":11,", "\"rx_air_secs\":22,",
+                              "\"recv_errors\":33,", "\"packets_recv\":44,", "\"packets_sent\":55}",
+                              "\"repeat\":\"on\""})
+        CHECK(json.find(field) != std::string::npos);
+}
+
 TEST(send_feedback_index, "UNIT-SENDIDX-001", "Send feedback index pops by timestamp and evicts oldest") {
     SendFeedbackIndex idx;
     uint32_t h = 999;
@@ -806,4 +1104,20 @@ TEST(send_feedback_index, "UNIT-SENDIDX-001", "Send feedback index pops by times
     CHECK(idx.pop(13, h) && h == 1003);
     CHECK(idx.pop(14, h) && h == 1004);
     CHECK(!idx.pop(11, h));
+}
+
+TEST(cli_short_setting, "UNIT-CLI-008", "On/off settings are short commands; their get/set forms are refused") {
+	char out[48];
+
+	CHECK(cli_short_setting("leds", "leds", out, sizeof(out)) == CLI_SHORT_REWRITTEN);
+	CHECK(std::strcmp(out, "get leds") == 0);
+	CHECK(cli_short_setting("display.rotate on", "display.rotate", out, sizeof(out)) == CLI_SHORT_REWRITTEN);
+	CHECK(std::strcmp(out, "set display.rotate on") == 0);
+	CHECK(cli_short_setting("get bl.tap", "bl.tap", out, sizeof(out)) == CLI_SHORT_OLD_FORM);
+	CHECK(cli_short_setting("set hourbeep off", "hourbeep", out, sizeof(out)) == CLI_SHORT_OLD_FORM);
+	CHECK(cli_short_setting("set leds", "leds", out, sizeof(out)) == CLI_SHORT_OLD_FORM);
+	for (const char *other : {"leds.hb", "leds.hb off", "get leds.hb", "set leds.radio tx", "ledsx", "bl"}) {
+		CHECK(cli_short_setting(other, "leds", out, sizeof(out)) == CLI_SHORT_NONE);
+	}
+	CHECK(cli_short_setting("leds on", "leds", out, 8) == CLI_SHORT_NONE);
 }

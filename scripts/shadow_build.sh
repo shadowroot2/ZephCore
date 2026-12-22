@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-	echo "usage: $0 <profile> <companion|repeater|bridge> [433|868] [nogps] [--run]" >&2
+	echo "usage: $0 <profile> <companion|repeater|room-server|bridge> [433|868] [nogps] [nowifi] [--run]" >&2
 	exit 2
 }
 
@@ -13,11 +13,13 @@ role=$2
 variant=""
 run=false
 no_gps=false
+no_wifi=false
 shift 2
 for arg in "$@"; do
 	case $arg in
 		433|868) [[ -z $variant ]] || usage; variant=$arg ;;
 		nogps) no_gps=true ;;
+		nowifi) no_wifi=true ;;
 		--run) run=true ;;
 		*) usage ;;
 	esac
@@ -31,7 +33,7 @@ base_conf=""
 base_variant=""
 
 case $profile in
-	thinknode_m1|thinknode_m3|thinknode_m6|t1000_e|heltec_t114|rak4631|xiao_nrf52840)
+	thinknode_m1|thinknode_m3|thinknode_m6|thinknode_m8|t1000_e|heltec_t114|rak4631|xiao_nrf52840|wio_tracker_l1)
 		target=$profile
 		stem=$profile
 		;;
@@ -104,6 +106,12 @@ case $role in
 		confs=boards/common/repeater.conf
 		[[ -n $base_conf ]] && confs+=";$base_conf"
 		;;
+	room-server)
+		[[ -z $variant ]] || { echo "room-server variant is not defined" >&2; exit 2; }
+		role_tag="room-server${base_variant:+-$base_variant}"
+		confs=boards/common/room_server.conf
+		[[ -n $base_conf ]] && confs+=";$base_conf"
+		;;
 	bridge)
 		[[ $profile == thinknode_m6 || $profile == heltec_v3 ]] || {
 			echo "bridge profile is defined only for thinknode_m6 and heltec_v3" >&2
@@ -126,10 +134,15 @@ if $no_gps; then
 	confs="${confs:+$confs;}boards/common/no_gps.conf"
 	role_tag+=-nogps
 fi
+if $no_wifi; then
+	confs="${confs:+$confs;}boards/common/no_wifi.conf"
+	role_tag+=-nowifi
+fi
 
 build_tag=$role
 [[ -n $variant ]] && build_tag+="-$variant"
 $no_gps && build_tag+="-nogps"
+$no_wifi && build_tag+="-nowifi"
 build_dir="builds/${profile}-${build_tag}"
 sdk_dir=${ZEPHYR_SDK_INSTALL_DIR:-"$PWD/zephyr-sdk-1.0.1"}
 ccache_dir=${CCACHE_DIR:-"${TMPDIR:-/tmp}/zephcore-ccache"}

@@ -43,7 +43,7 @@ extern "C" int env_sensor_read(int, env_sensor_reading *out) {
     return 0;
 }
 
-TEST(sensor_satellites_wire, "UNIT-SENSOR-001", "Existing satellite count is passed to luminosity unchanged") {
+TEST(sensor_satellites_wire, "UNIT-SENSMGR-001", "Existing satellite count is passed to luminosity unchanged") {
     reset();
     CHECK(query() == std::vector<uint8_t>({1, 101, 0, 8}));
     info.visible_satellites = 100;
@@ -53,7 +53,7 @@ TEST(sensor_satellites_wire, "UNIT-SENSOR-001", "Existing satellite count is pas
     info.satellites = 0;
     CHECK(query() == std::vector<uint8_t>({1, 101, 0, 0}));
 }
-TEST(sensor_satellites_permissions, "UNIT-SENSOR-002", "Satellite count requires location and environment permissions") {
+TEST(sensor_satellites_permissions, "UNIT-SENSMGR-002", "Satellite count requires location and environment permissions") {
     reset();
     for (uint8_t mask = 0; mask < 8; ++mask) {
         auto data = query(mask);
@@ -61,7 +61,7 @@ TEST(sensor_satellites_permissions, "UNIT-SENSOR-002", "Satellite count requires
         else CHECK(data.empty());
     }
 }
-TEST(sensor_satellites_power, "UNIT-SENSOR-003", "Telemetry reads cached satellite count without changing GPS state") {
+TEST(sensor_satellites_power, "UNIT-SENSMGR-003", "Telemetry reads cached satellite count without changing GPS state") {
     reset();
     enabled = false;
     CHECK(query() == std::vector<uint8_t>({1, 101, 0, 8}));
@@ -73,7 +73,7 @@ TEST(sensor_satellites_power, "UNIT-SENSOR-003", "Telemetry reads cached satelli
     CHECK(!available && enabled);
     CHECK(gps_control_calls == 0);
 }
-TEST(sensor_real_light, "UNIT-SENSOR-004", "Real board-local light takes precedence and external light keeps its own channel") {
+TEST(sensor_real_light, "UNIT-SENSMGR-004", "Real board-local light takes precedence and external light keeps its own channel") {
     reset();
     local_light = true;
     CHECK(query() == std::vector<uint8_t>({1, 101, 2, 0}));
@@ -82,7 +82,7 @@ TEST(sensor_real_light, "UNIT-SENSOR-004", "Real board-local light takes precede
     CHECK(query() == std::vector<uint8_t>({2, 101, 2, 0, 1, 101, 0, 8}));
 }
 
-TEST(sensor_solar_power, "UNIT-SENSOR-005", "Solar charge telemetry reports nominal 6W while charging and 0W otherwise") {
+TEST(sensor_solar_power, "UNIT-SENSMGR-005", "Solar charge telemetry reports nominal 6W while charging and 0W otherwise") {
     reset();
     CHECK(query(4).empty());
     solar_supported = solar_charging = true;
