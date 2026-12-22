@@ -264,6 +264,3 @@ ESP32 sysbuild/MCUboot, дополнительные варианты и пар�
 MIT, как у авторской ZephCore и MeshCore. См. [LICENSE](LICENSE), где также перечислены
 встроенные компоненты и их лицензии. Логотип: [recrof](https://github.com/recrof),
 [WTFPL](https://en.wikipedia.org/wiki/WTFPL).
-
-Обновление авторской базы до 1.18.1 и результаты проверок:
-[SHADOW_UPDATE_1.18.1.md](releasenotes/SHADOW_UPDATE_1.18.1.md).
