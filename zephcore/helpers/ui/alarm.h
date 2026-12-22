@@ -7,7 +7,7 @@
  * Five alarms on local time. A due alarm rings its tune over and over, past
  * the buzzer mute and night mode, with the display lit and its backlight
  * blinking (on a watch), a vibration motor buzzing, for ALARM_RING_S; the UI's keys
- * snooze it ALARM_SNOOZE_S or stop it (ui_task.c alarm_input()). The
+ * snooze it (alarm_set_snooze()) or stop it (ui_task.c alarm_input()). The
  * settings live in NodePrefs ("alarm", "hourbeep"); the mesh thread hands them
  * over with alarm_set() and alarm_set_chime() and ticks the clock with
  * alarm_tick(), which also sounds the hourly chime. With UI_HOUR_CHIME alone
@@ -61,6 +61,10 @@ void timer_step_minutes(void);
 uint8_t timer_minutes(void);
 uint32_t timer_left_s(void);
 bool timer_running(void);
+
+/* The snooze in minutes ("clock.snooze"), from the next snooze on. */
+void alarm_set_snooze(uint8_t minutes);
+uint8_t alarm_snooze_minutes(void);
 
 /* The alarm ringing, or -1. */
 int alarm_ringing(void);

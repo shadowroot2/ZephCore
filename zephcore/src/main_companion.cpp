@@ -5662,6 +5662,9 @@ int main(void)
 #endif
 #if UI_HOUR_CHIME
 	alarm_set_chime(companion_mesh.prefs.chime != 0);
+#if UI_ALARM_CLOCK
+	alarm_set_snooze(companion_mesh.prefs.snooze_min);
+#endif
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	ui_set_clock_face_timeout_s(companion_mesh.prefs.clock_timeout_s);

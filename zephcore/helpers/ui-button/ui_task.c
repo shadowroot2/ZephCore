@@ -520,6 +520,10 @@ static void clock_settings_enter(void)
 			mesh_date_format_toggle();
 		} else if (s->clk_sel == UI_CLK_FACE_DELAY) {
 			mesh_clock_face_timeout_step();
+#if UI_ALARMS
+		} else if (s->clk_sel == UI_CLK_SNOOZE) {
+			mesh_setting_step(MESH_SETTING_SNOOZE);
+#endif
 		} else {
 			mesh_setting_step(MESH_SETTING_TZ);
 		}
@@ -1068,6 +1072,17 @@ static bool clock_face_leave(void)
 #endif
 	clock_face_arm();
 	return was_up;
+}
+
+/* On the face: a lit backlight goes out now, the face stays. False if it is
+ * dark or switched off (`bl off`). */
+static bool clock_face_light_out(void)
+{
+	if (!mc_display_is_on() || mc_display_get_auto_off_ms() == 0) {
+		return false;
+	}
+	mc_display_auto_off_now();
+	return true;
 }
 
 void ui_set_clock_12h(bool on)
@@ -1802,6 +1817,12 @@ static struct k_work_delayable light_hold_work;
 static void light_hold_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
+#if UI_ALARM_CLOCK
+	/* Pressed before the alarm began to ring. */
+	if (alarm_ringing() >= 0) {
+		return;
+	}
+#endif
 	if (ui_external_power_present()) {
 		LOG_INF("light key held on external power: DFU");
 		zephcore_reboot_to_bootloader();
@@ -2082,10 +2103,10 @@ static K_WORK_DELAYABLE_DEFINE(alarm_hold_work, alarm_hold_handler);
  * press does not also send an advert or arm an SOS. */
 static bool alarm_action_pending;
 
-/* Takes the user's keys while an alarm rings: the light key (E) stops it,
- * any other press (the encoder's, the action key) snoozes it, and one held
- * ALARM_HOLD_MS stops it too, for a board without the light key. The
- * status inputs on the bus (GPS switch, charger) pass. */
+/* Takes the user's keys while an alarm rings: a press snoozes it, one held
+ * ALARM_HOLD_MS stops it. The light key (E) only snoozes. On a two-key
+ * watch only ENTER acts; the page key is taken and does nothing. The status
+ * inputs on the bus (GPS switch, charger) pass. */
 static bool alarm_input(const struct input_event *evt)
 {
 	if (evt->type != INPUT_EV_KEY) {
@@ -2093,12 +2114,32 @@ static bool alarm_input(const struct input_event *evt)
 	}
 	bool action = is_ui_action_code(evt->code);
 
+	/* The update key is a hold too: it must not reach DFU from an alarm. */
+	if (evt->code == INPUT_KEY_U) {
+		return alarm_ringing() >= 0;
+	}
+#if UI_MENU_TAPS
+	if (evt->code == INPUT_KEY_0 && alarm_ringing() >= 0) {
+		if (evt->value) {
+			alarm_action_pending = true;
+		}
+		return true;
+	}
+	/* ENTER has its own key here, never a filter's delayed code. */
+	const bool delayed = action && evt->code != INPUT_KEY_ENTER;
+	if (!evt->value && evt->code != INPUT_KEY_ENTER) {
+		return false;
+	}
+#else
+	const bool delayed = action;
+#endif
+
 	if (!action && evt->code != INPUT_KEY_0 && evt->code != INPUT_KEY_A &&
 	    evt->code != INPUT_KEY_L) {
 		return false;
 	}
 	if (evt->value) {
-		if (action && alarm_action_pending) {
+		if (delayed && alarm_action_pending) {
 			alarm_action_pending = false;
 			return true;
 		}
@@ -2106,9 +2147,11 @@ static bool alarm_input(const struct input_event *evt)
 			return false;
 		}
 		if (evt->code == INPUT_KEY_L) {
-			alarm_stop();
+			alarm_snooze();
 		} else {
-			alarm_action_pending = !action;
+			if (!action) {
+				alarm_action_pending = true;
+			}
 			k_work_schedule(&alarm_hold_work, K_MSEC(ALARM_HOLD_MS));
 		}
 		return true;
@@ -2193,7 +2236,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* The light key (KEY_L): a press lights the display and its backlight
 	 * for the auto-off interval and does nothing else; the clock face
-	 * stays up. On an encoder board's entered feed or CLOCK page it steps
+	 * stays up, and there a press while lit puts the light out. On an encoder board's entered feed or CLOCK page it steps
 	 * back; charging with the display off, it steps the charge light
 	 * setting. Held on external power it enters DFU (light_hold_handler). */
 	if (code == INPUT_KEY_L) {
@@ -2276,6 +2319,8 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 			if (!get_state()->clock_face) {
 				clock_face_arm();
+			} else if (clock_face_light_out()) {
+				return;
 			}
 #endif
 			mc_display_on();
@@ -2363,15 +2408,28 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	/* On the clock face a press with the display off only lights it; a
-	 * press while it is lit takes the face down. Either is consumed like a
-	 * wake. Every other press restarts the face's wait. */
+	 * press while it is lit takes the face down. On a two-button board
+	 * ENTER is the light key there and the page key takes the face down,
+	 * lit or not. Each is consumed like a wake, the action code it resolves
+	 * to included. Every other press restarts the face's wait. */
 	if (get_state()->clock_face) {
-		if (mc_display_is_on()) {
-			clock_face_leave();
-			mc_display_reset_auto_off();
-		} else {
-			mc_display_on();
+		const bool two_keys = UI_MENU_TAPS && MC_DISPLAY_HAS_BACKLIGHT;
+
+		if (display_woken_pending && is_ui_action_code(code)) {
+			display_woken_pending = false;
+			return;
 		}
+		if (two_keys && code == INPUT_KEY_ENTER) {
+			if (!clock_face_light_out()) {
+				mc_display_on();
+				schedule_render();
+			}
+			return;
+		}
+		if (two_keys || mc_display_is_on()) {
+			clock_face_leave();
+		}
+		mc_display_on();
 		display_woken_pending = !is_ui_action_code(code);
 		schedule_render();
 		return;

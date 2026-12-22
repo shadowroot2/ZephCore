@@ -35,8 +35,18 @@ extern "C" {
  * clock was set or jumped, not a missed check. */
 #define ALARM_CATCH_UP_S 600
 
-#define ALARM_SNOOZE_S 300
-#define ALARM_RING_S   120
+/* The snooze ("clock.snooze"), minutes; the watch steps it by 5. */
+#define ALARM_SNOOZE_MIN     5
+#define ALARM_SNOOZE_MAX     60
+#define ALARM_SNOOZE_DEFAULT 5
+#define ALARM_RING_S         120
+
+static inline uint8_t alarm_snooze_next(uint8_t minutes)
+{
+	uint8_t next = (uint8_t)(minutes / 5U * 5U + 5U);
+
+	return next > ALARM_SNOOZE_MAX ? ALARM_SNOOZE_MIN : next;
+}
 
 /* Weekday of a local epoch, 0 Monday .. 6 Sunday (1970-01-01 a Thursday). */
 static inline uint8_t alarm_weekday(uint32_t local)

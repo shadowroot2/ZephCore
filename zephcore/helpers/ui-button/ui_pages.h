@@ -118,6 +118,9 @@ enum ui_clk_face_item {
 	UI_CLK_FACE_TZ,		/* tz.offset, whole hours */
 	UI_CLK_TIME_FORMAT,	/* the clock face: 24h, 12h */
 	UI_CLK_DATE_FORMAT,	/* the clock face: dd.mm.YYYY, YYYY-mm-dd */
+#if UI_ALARMS
+	UI_CLK_SNOOZE,		/* clock.snooze, steps of 5 min */
+#endif
 	UI_CLK_FACE_ITEMS
 };
 enum ui_clk_bl_item {

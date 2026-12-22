@@ -260,6 +260,8 @@ struct NodePrefs {
 	/* A short chime at the top of every hour ("hourbeep"; prefs.json "chime"), not past the
 	 * buzzer mute or night mode. */
 	uint8_t chime;
+	/* A snoozed alarm rings again after this many minutes ("clock.snooze"). */
+	uint8_t snooze_min;
 	uint16_t alarm_min[ALARM_COUNT];
 	uint8_t alarm_days[ALARM_COUNT];
 	uint8_t alarm_tune[ALARM_COUNT];
@@ -798,6 +800,9 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->night_start_min     = clampPref<uint16_t>(p->night_start_min, 0, 1439);
 	p->night_end_min       = clampPref<uint16_t>(p->night_end_min, 0, 1439);
 	p->night_mode          = saneBool<uint8_t>(p->night_mode, 0);
+	if (p->snooze_min < ALARM_SNOOZE_MIN || p->snooze_min > ALARM_SNOOZE_MAX) {
+		p->snooze_min = ALARM_SNOOZE_DEFAULT;
+	}
 	p->alarm_on           &= (uint8_t)((1U << ALARM_COUNT) - 1U);
 	for (int i = 0; i < ALARM_COUNT; i++) {
 		p->alarm_min[i]  = clampPref<uint16_t>(p->alarm_min[i], 0, 1439);
@@ -984,6 +989,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->night_start_min = 23 * 60; // the night of nightmode: 23:00..8:00
 	prefs->night_end_min = 8 * 60;
 	prefs->night_mode = 0;            // no night mode
+	prefs->snooze_min = ALARM_SNOOZE_DEFAULT;
 	prefs->alarm_on = 0;              // alarms off, 7:00 once
 	for (int i = 0; i < ALARM_COUNT; i++) {
 		prefs->alarm_min[i] = 7 * 60;

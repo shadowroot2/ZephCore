@@ -711,6 +711,10 @@ static void settings_apply(uint32_t settings)
 		settings_cli(p.voice ? "voice off" : "voice on");
 		settings_toggle_sound(s_mesh->prefs.voice != 0);
 	}
+	if (settings & BIT(MESH_SETTING_SNOOZE)) {
+		snprintf(line, sizeof(line), "set clock.snooze %u", alarm_snooze_next(p.snooze_min));
+		settings_cli(line);
+	}
 #if UI_ALARMS
 	if (settings & BIT(MESH_SETTING_CHIME)) {
 		settings_cli(p.chime ? "hourbeep off" : "hourbeep on");

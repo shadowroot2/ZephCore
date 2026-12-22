@@ -200,12 +200,20 @@ static_assert(sizeof(COMPANION_WIFI_HELP) - 1 <= 172,
 static_assert(sizeof(COMPANION_REMOTE_WIFI_HELP) <= 158,
 	      "remote WiFi help must fit prefixed remote CLI");
 
+#if UI_ALARM_CLOCK
+#define CLOCK_SNOOZE_HELP "get/set clock.snooze\n"
+#else
+#define CLOCK_SNOOZE_HELP ""
+#endif
+
 /* The remote clock group: the sun notices and, on a watch, the CLOCK page's
  * values and the face. */
 #if UI_WATCH
 #define COMPANION_CLOCK_HELP \
-	"sunset [on|off]\nget/set clock.format [12|24]\n" \
+	"sunset [on|off]\nget/set clock.format [12|24]\n" CLOCK_SNOOZE_HELP \
 	"get/set date.format [dd.mm.yyyy|yyyy-mm-dd]\nget/set clock.timeout"
+#elif UI_ALARM_CLOCK
+#define COMPANION_CLOCK_HELP "sunset [on|off]\nget/set clock.snooze"
 #else
 #define COMPANION_CLOCK_HELP "sunset [on|off]"
 #endif
@@ -214,18 +222,18 @@ static_assert(sizeof(COMPANION_CLOCK_HELP) <= 158,
 	      "clock help must fit the prefixed remote CLI reply");
 
 /* The app's clock group: the wall clock's commands and, on a watch, the
- * CLOCK page's values and the face. */
+ * CLOCK page's values and the face; the date formats do not fit. */
 #if UI_WATCH
 #define COMPANION_APP_CLOCK_HELP \
 	"clock sync\nsunset [on|off]\ntime <epoch>\ntz\nget/set clock.format [12|24]\n" \
-	"get/set clock.timeout\nget/set date.format [dd.mm.yyyy|yyyy-mm-dd]\nget/set tz.offset"
+	CLOCK_SNOOZE_HELP "get/set clock.timeout\nget/set date.format\nget/set tz.offset"
 #elif UI_HOUR_CHIME && !UI_ALARM_CLOCK
 /* Without the alarm group the hourly chime is listed here. */
 #define COMPANION_APP_CLOCK_HELP \
 	"clock sync\nhourbeep [on|off]\nsunset [on|off]\ntime <epoch>\ntz\nget/set tz.offset"
 #else
 #define COMPANION_APP_CLOCK_HELP \
-	"clock sync\nsunset [on|off]\ntime <epoch>\ntz\nget/set tz.offset"
+	"clock sync\nsunset [on|off]\ntime <epoch>\ntz\n" CLOCK_SNOOZE_HELP "get/set tz.offset"
 #endif
 static_assert(sizeof(COMPANION_APP_CLOCK_HELP) <= 158,
 	      "clock help must fit the prefixed remote CLI reply");
@@ -728,6 +736,9 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		"get bl.charge",
 #endif
+#if UI_ALARM_CLOCK
+		"get clock.snooze",
+#endif
 #if UI_WATCH
 		"get clock.timeout",
 		"get clock.format", "get date.format",
@@ -758,6 +769,9 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		"set bl.charge ",
+#endif
+#if UI_ALARM_CLOCK
+		"set clock.snooze ",
 #endif
 #if UI_WATCH
 		"set clock.timeout ",

@@ -107,6 +107,7 @@ static struct k_spinlock name_lock;	/* a name is copied whole */
 
 static atomic_t ring;		/* index + 1, 0 = silent */
 static uint8_t snoozed;		/* index + 1 of the snoozed one */
+static uint8_t snooze_min = ALARM_SNOOZE_DEFAULT;
 static int64_t ring_until;
 
 static void ring_handler(struct k_work *work);
@@ -261,6 +262,16 @@ int alarm_ringing(void)
 	return (int)atomic_get(&ring) - 1;
 }
 
+void alarm_set_snooze(uint8_t minutes)
+{
+	snooze_min = minutes;
+}
+
+uint8_t alarm_snooze_minutes(void)
+{
+	return snooze_min;
+}
+
 void alarm_snooze(void)
 {
 	int idx = alarm_ringing();
@@ -276,7 +287,7 @@ void alarm_snooze(void)
 	k_work_cancel_delayable(&ring_work);
 	buzzer_stop();
 	snoozed = (uint8_t)(idx + 1);
-	k_work_reschedule(&snooze_work, K_SECONDS(ALARM_SNOOZE_S));
+	k_work_reschedule(&snooze_work, K_MINUTES(snooze_min));
 	LOG_INF("alarm %d snoozed", idx + 1);
 	ui_request_render();
 }

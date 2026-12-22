@@ -98,3 +98,15 @@ TEST(timer_lengths, "UNIT-UI-023", "Timer lengths step round the list; readings 
     timer_format(3600 + 2 * 60 + 3, buf, sizeof(buf));
     CHECK(std::strcmp(buf, "1:02:03") == 0);
 }
+
+TEST(alarm_snooze_step, "UNIT-UI-035", "The snooze steps by 5 min from 5 to 60 and round; a CLI value goes to the next multiple") {
+    uint8_t m = ALARM_SNOOZE_DEFAULT;
+    CHECK(m == 5);
+    for (int want = 10; want <= 60; want += 5) {
+        m = alarm_snooze_next(m);
+        CHECK(m == want);
+    }
+    CHECK(alarm_snooze_next(60) == 5);
+    CHECK(alarm_snooze_next(7) == 10);
+    CHECK(alarm_snooze_next(59) == 60);
+}

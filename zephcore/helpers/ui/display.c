@@ -1543,6 +1543,13 @@ void mc_display_reset_auto_off(void)
 	}
 }
 
+void mc_display_auto_off_now(void)
+{
+	if (disp_initialized) {
+		k_work_reschedule(&auto_off_work, K_NO_WAIT);
+	}
+}
+
 void mc_display_on_for(uint32_t ms)
 {
 	if (!disp_initialized) {

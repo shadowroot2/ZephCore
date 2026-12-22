@@ -96,6 +96,7 @@ protected:
 		def("voice", _p->voice);
 		def("alarm_on", _p->alarm_on);
 		def("chime", _p->chime);
+		def("snooze", _p->snooze_min);
 		for (int i = 0; i < ALARM_COUNT; i++) {
 			static const char *const keys[ALARM_COUNT][4] = {
 				{ "alarm1_min", "alarm1_days", "alarm1_tune", "alarm1_name" },

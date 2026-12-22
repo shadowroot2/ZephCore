@@ -2477,7 +2477,10 @@ static void render_clock_settings(void)
 #endif
 	};
 	static const char *const face_items[UI_CLK_FACE_ITEMS] = {
-		"Отображать через", "Часовой пояс", "Формат времени", "Вид даты"
+		"Отображать через", "Часовой пояс", "Формат времени", "Вид даты",
+#if UI_ALARMS
+		"Повтор будильника",
+#endif
 	};
 	static const char *const bl_items[UI_CLK_BL_ITEMS] = {
 		"Таймаут",
@@ -2565,6 +2568,12 @@ static void render_clock_settings(void)
 			if (face && i == UI_CLK_FACE_DELAY) {
 				snprintf(buf, sizeof(buf), "%uс", state.clock_face_timeout_s);
 				v = state.clock_face_timeout_s ? buf : "ВЫКЛ";
+#if UI_ALARMS
+			} else if (face && i == UI_CLK_SNOOZE) {
+				/* Minutes, no unit: the name takes 17 of 20 columns. */
+				snprintf(buf, sizeof(buf), "%u", alarm_snooze_minutes());
+				v = buf;
+#endif
 			} else if (face && i == UI_CLK_FACE_TZ) {
 				tz_offset_format_label(state.tz_offset_min, buf, sizeof(buf));
 				v = buf;
@@ -3649,11 +3658,21 @@ static void render_alarm(int idx)
 		clip_cols(name, MAX_CHARS);
 		draw_centered(rows.up_y, name);
 	}
-#if UI_HAS_WHEEL
-	draw_centered((int)DISP_H - LINE_H, "E - выкл, энкодер - 5 мин");
-#else
-	draw_centered((int)DISP_H - LINE_H, "Держи - выкл, нажми - 5 мин");
-#endif
+	char hint[80];
+
+	snprintf(hint, sizeof(hint),
+		 UI_HAS_WHEEL ? "E - %u мин, держи энкодер - выкл" :
+		 ENTER_FROM_HOLD ? "Держи - выкл, нажми - %u мин" :
+		 "E: держи - выкл, нажми - %u мин", alarm_snooze_minutes());
+	const int cols = text_cols(hint);
+
+	/* Too long for the page font: the 6x8 font shows it whole. */
+	if (cols * FONT_W > (int)DISP_W) {
+		mc_display_text_scaled(((int)DISP_W - cols * 6) / 2,
+				       (int)DISP_H - LINE_H + (LINE_H - 8) / 2, hint, 1);
+	} else {
+		draw_centered((int)DISP_H - LINE_H, hint);
+	}
 }
 #endif
 #endif

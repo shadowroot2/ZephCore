@@ -1308,9 +1308,9 @@ runs on the system workqueue: `buzzer_play_force()` (past the mute and night mod
 on a watch the display kept lit, its backlight blinking twice each second (`mc_display_backlight_blink(2, true)`, at night
 too, at the night brightness), a vibration motor buzzing each second past the notification mode (`haptic_alert()`;
 a no-op without a `ti,drv2605` node), and `render_alarm()` owning the panel, for `ALARM_RING_S`. While it rings the UI takes
-the user's keys (`alarm_input()`; the GPS switch and charger inputs pass): the light key (`INPUT_KEY_L`) stops it,
-any other press snoozes it `ALARM_SNOOZE_S`, and one held `ALARM_HOLD_MS` stops it too (a board without the light
-key). The action code the longpress / multi-tap filters later make of a raw key press taken for the alarm is
+the user's keys (`alarm_input()`; the GPS switch and charger inputs pass): a press snoozes it
+`clock.snooze` minutes (5..60, `alarm_set_snooze()`; the CLOCK page steps it by 5, `alarm_snooze_next()`), one held `ALARM_HOLD_MS` stops it; the light key (`INPUT_KEY_L`) only snoozes. On a two-key watch (ThinkNode M1, M5) only ENTER does this and the page key does nothing; no key hold
+enters DFU while an alarm rings, on any board. The action code the longpress / multi-tap filters later make of a raw key press taken for the alarm is
 swallowed (`alarm_action_pending`), so a tap does not also arm an SOS or send an advert. `render_alarm()` draws the time and the date where the clock face has them (`face_rows()`, `face_draw_time()`),
 the bell in the messages' row and the name in the uptime's, at twice the font where it fits.
 The same tick sounds the hourly chime (`hourbeep` in the CLI, `chime` in prefs.json, `alarm_set_chime()`): when no alarm fired and none rings and the
@@ -1468,7 +1468,8 @@ between dots while a BLE client is connected), tracking, geofence (`ui_set_geofe
 GPS (the pin filled while there is a fix) with the satellites in view, no number at 0 (drawn as last pushed,
 never a repaint of its own: it moves with the minute or any other redraw); no top bar or page dots. A new message count repaints the face silently with the display off, as it does the Messages page.
 It is not a page: navigation is unchanged. On the face a press with the display off only lights it and a press
-while it is lit takes the face down (both consumed like a wake); every other press restarts the wait. It does not
+while it is lit takes the face down (both consumed like a wake, the delayed tap code included); on a two-button board with a
+backlight (ThinkNode M1, M5) ENTER lights it and puts it out, the face staying, and the page key takes the face down at once, lit or not. Every other press restarts the wait. It does not
 come up while navigation is active, nor over the NAV, STOPWATCH and TIMER pages (`clock_face_work_handler()`
 re-arms the wait). While it is up, `ui_set_clock()` schedules a render when the minute turns
 over, so it lags the minute by up to one clock push (companion housekeeping, 5 s). E-paper renders with the display off, so the face stays current after the auto-off
@@ -1499,7 +1500,8 @@ An **update key** is a board's long-press code `INPUT_KEY_U` (ThinkNode M1: the 
 `zephyr,input-longpress` node beside its multi-tap): on external power it reboots into the UF2 bootloader as
 `start dfu` does, on battery it does nothing; the page flip of the release is not reached on USB.
 A **light key** (`INPUT_KEY_L`, ThinkNode M8 button E) only lights the display and backlight for the auto-off
-interval (`mc_display_on()`), the clock face included, which stays up. Held 1 s (the M3 and T1000-E long press)
+interval (`mc_display_on()`), the clock face included, which stays up; on the face a press while lit puts the light
+out (`mc_display_auto_off_now()`). Held 1 s (the M3 and T1000-E long press)
 on external power (`ui_external_power_present()`) it reboots into the UF2 bootloader as `start dfu` does
 (`light_hold_handler()`, `CONFIG_ZEPHCORE_CLI_DFU`). That bootloader stays up with no timeout once the host mounts
 its drive; on the M8 it is left by ejecting the drive, one RESET press, or unplugging USB and plugging it back in
@@ -1528,7 +1530,7 @@ and are saved; the page reads its values back from the display layer (`mc_displa
 `mc_display_get_auto_off_window_ms()`, `mc_display_get_charge_light()`). The same settings are in a watch's `help clock` CLI group, after `sunset [on|off]` that every companion lists there
 (`UI_WATCH` in `ui_task.h` gates them, in `CommonCLI` too, so the server roles have none; `steps` is in `help extra`):
 `clock.format`
-(`12|24`), `date.format` (`dd.mm.yyyy|yyyy-mm-dd`; the group lists no ranges in the app and remote help, which
+(`12|24`), `clock.snooze` (every board with the alarm clocks), `date.format` (`dd.mm.yyyy|yyyy-mm-dd`; the group lists no ranges in the app and remote help, which
 would not fit 158 bytes with them), and
 `clock.timeout` (the clock face delay, 5-300 s), while `bl [on|off]`, `bl.timeout`, `bl.night_start`/`bl.night_end`
 stay on every board with a controllable backlight and `bl.brightness` on every PWM one — the CLOCK page's Brightness has no CLI twin of its own: it is

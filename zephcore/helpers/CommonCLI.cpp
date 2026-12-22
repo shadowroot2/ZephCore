@@ -1591,6 +1591,8 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		strcpy(reply, _prefs->chime ? "> on" : "> off");
 #endif
 #if UI_ALARM_CLOCK
+	} else if (strcmp(config, "clock.snooze") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %u min", (unsigned)_prefs->snooze_min);
 	} else if (memcmp(config, "alarm.", 6) == 0) {
 		/* alarm.<n>, alarm.<n>.days, alarm.<n>.melody, alarm.<n>.name */
 		const char *rest;
@@ -2414,6 +2416,19 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		}
 #endif
 #if UI_ALARM_CLOCK
+	} else if (memcmp(config, "clock.snooze ", 13) == 0) {
+		char *end;
+		long v = strtol(&config[13], &end, 10);
+
+		if (*cliSkipSpace(end) != '\0' || v < ALARM_SNOOZE_MIN || v > ALARM_SNOOZE_MAX) {
+			strcpy(reply, "Error: clock.snooze <5-60 min>");
+		} else {
+			_prefs->snooze_min = (uint8_t)v;
+			savePrefs();
+			alarm_set_snooze(_prefs->snooze_min);
+			ui_request_render();
+			snprintf(reply, CLI_REPLY_SIZE, "OK - clock.snooze=%u", (unsigned)v);
+		}
 	} else if (memcmp(config, "alarm.", 6) == 0) {
 		/* alarm.<n> H:MM, alarm.<n>.days <repeat>, alarm.<n>.melody <1-6>,
 		 * alarm.<n>.name [text] (none: back to "Будильник N") */

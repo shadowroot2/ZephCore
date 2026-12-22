@@ -57,12 +57,17 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #define CLI_BL_SWITCH_HELP ""
 #endif
 
+#if UI_ALARM_CLOCK
+#define CLI_SNOOZE_HELP "get/set clock.snooze [5-60 min]\r\n"
+#else
+#define CLI_SNOOZE_HELP ""
+#endif
 #if UI_WATCH
 #define CLI_CLOCK_FACE_HELP \
-	"get/set clock.format [12|24]\r\nget/set date.format [dd.mm.yyyy|yyyy-mm-dd]\r\n" \
+	"get/set clock.format [12|24]\r\n" CLI_SNOOZE_HELP "get/set date.format [dd.mm.yyyy|yyyy-mm-dd]\r\n" \
 	"get/set clock.timeout [off|5-300 s]\r\n"
 #else
-#define CLI_CLOCK_FACE_HELP ""
+#define CLI_CLOCK_FACE_HELP CLI_SNOOZE_HELP
 #endif
 #if UI_HOUR_CHIME
 #define CLI_CHIME_HELP "hourbeep [on|off]\r\n"

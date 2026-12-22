@@ -409,6 +409,25 @@ TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to off, surv
 	CHECK(b.clock_timeout_s == 3600);
 }
 
+TEST(pjson_snooze, "UNIT-PJSON-034", "clock.snooze defaults to 5, survives prefs.json, out of 5..60 is the default") {
+	NodePrefs p = defaults();
+	CHECK(p.snooze_min == 5);
+
+	p.snooze_min = 37;
+	MemStream saved;
+	CHECK(companionPrefsToJson(p, saved));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, saved));
+	CHECK(back.snooze_min == 37);
+
+	for (const char *json : {"{zc:{}}", "{zc:{snooze:4}}", "{zc:{snooze:61}}"}) {
+		MemStream in(json);
+		NodePrefs q = defaults();
+		CHECK(companionPrefsFromJson(q, in));
+		CHECK(q.snooze_min == 5);
+	}
+}
+
 TEST(pjson_backlight_level, "UNIT-PJSON-019", "Backlight brightness and day/night window: defaults, prefs.json, range") {
 	NodePrefs p = defaults();
 	CHECK(p.bl_brightness == 100 && p.night_start_min == 1380 && p.night_end_min == 480);
