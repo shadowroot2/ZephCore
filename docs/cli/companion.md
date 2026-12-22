@@ -20,7 +20,7 @@
 
 ### BLE CLI: Companion
 
-Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | tracking | nav | geo | wifi | sos | alerts | extra | ui | light | clock | alarm | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `light` — при подсветке, `clock` — всегда (`sunset`; на часах — ещё `clock.format`, `clock.timeout`, `date.format`), `steps` — в `extra` на M8, M3, T1000-E, `alarm` — у companion с зуммером на часах или без экрана с RTC (ThinkNode M1, M3, M5, M6, M8, Muzi Works R1 Neo, MeshTracker X1); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
+Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | tracking | nav | geo | wifi | sos | alerts | extra | ui | light | clock | alarm | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `light` — при подсветке, `clock` — всегда (`sunset`; на часах — ещё `clock.format`, `clock.timeout`, `date.format`), `steps` — в `extra` на M8, M3, T1000-E, `alarm` — у companion с зуммером на часах или без экрана с RTC (ThinkNode M1, M3, M5, M8, Muzi Works R1 Neo, MeshTracker X1); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
 
 ```text
 help
@@ -146,7 +146,7 @@ help
 │  ├─ get/set clock.timeout (часы)
 │  ├─ get/set date.format [dd.mm.yyyy|yyyy-mm-dd] (часы)
 │  └─ get/set tz.offset
-├─ alarm (зуммер: часы M1, M5, M8; без экрана с RTC: M3, M6, R1 Neo, MeshTracker X1)
+├─ alarm (зуммер: часы M1, M5, M8; без экрана с RTC: M3, R1 Neo, MeshTracker X1)
 │  ├─ alarm [1-5] [on|off]
 │  ├─ alarm stop
 │  ├─ hourbeep [on|off]

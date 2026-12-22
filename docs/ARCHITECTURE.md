@@ -1296,7 +1296,7 @@ toggles the counter, redrawn every second while counting.
 ### 7.5b Alarm clocks (`helpers/ui/alarm.c`, `helpers/alarm_rules.h`)
 
 `UI_ALARM_CLOCK` (`ui_task.h`: a companion with `CONFIG_ZEPHCORE_UI_BUZZER` that is a watch, `UI_ALARMS`, or has no
-display and a `zephcore,rtc-i2c` chip — ThinkNode M3, M6, Muzi Works R1 Neo, MeshTracker X1; the screens below are
+display and a `zephcore,rtc-i2c` chip — ThinkNode M3, Muzi Works R1 Neo, MeshTracker X1; the screens below are
 the watch's only): five alarms in `NodePrefs` (`alarm_on`
 bit mask, `alarm_min`, `alarm_days` with a bit per weekday, Monday first, 0 = once, `alarm_tune`, `alarm_name`
 of up to `ALARM_NAME_SIZE` - 1 UTF-8 bytes, "" for "Будильник N"), set by the `alarm` CLI and the CLOCK page's Будильники

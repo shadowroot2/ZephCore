@@ -119,7 +119,7 @@ stands before BLE. On the GEO page the large coordinates sit closer to the rows 
 
 ## Alarms and the hourly chime without a screen
 
-Companions without a display that have a buzzer and an RTC chip — ThinkNode M3, M6, Muzi Works R1 Neo,
+Companions without a display that have a buzzer and an RTC chip — ThinkNode M3, Muzi Works R1 Neo,
 MeshTracker X1 — get the watch's five alarms and the hourly chime, set from the CLI or the app: `alarm`,
 `set alarm.<n> 7:30`, `set alarm.<n>.days`, `set alarm.<n>.melody`, `set hourbeep on`. A ringing alarm plays its tune
 for up to 2 minutes, past the mute and night mode (the MeshTracker X1 vibrates too); a press snoozes it 5
