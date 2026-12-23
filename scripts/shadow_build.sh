@@ -142,7 +142,6 @@ if $no_wifi; then
 fi
 if $voice; then
 	confs="${confs:+$confs;}boards/common/voice_clock.conf"
-	role_tag+=-voice
 fi
 
 build_tag=$role
