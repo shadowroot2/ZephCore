@@ -418,11 +418,21 @@ endmenu # Device Role
 
 if ZEPHCORE_ROLE_COMPANION
 
+config ZEPHCORE_GPS_SATELLITES
+	bool "Report GNSS satellites in view"
+	default y if GNSS
+	select GNSS_SATELLITES
+	help
+	  Enable GSV decoding for companion boards with a GNSS device. This lets
+	  the local CLI and v-contact report satellites visible to the receiver,
+	  rather than only the subset used for a navigation fix.
+
 config ZEPHCORE_MAX_CONTACTS
 	int "Maximum number of contacts"
-	default 350
+	default 200
 	help
-	  Maximum number of contacts that can be stored.
+	  Maximum number of contacts that can be stored. The companion default is
+	  capped at 200 to leave sufficient RAM for BLE and mesh buffers.
 
 config ZEPHCORE_REMOTE_FULL_CLI
 	bool "Remote CLI accepts almost every command"

@@ -1,7 +1,7 @@
 # ZephCore Architecture Guide
 
 ShadoW overlay: [custom features and settings migration](SHADOW_FEATURES.md).
-Our repeater GPS default is 12 hours; board-specific SOS/Fall, charge indication
+Repeater GPS default follows the author (48 hours); board-specific SOS/Fall, charge indication
 and repeater-bridge additions are described there. The radio/SDK architecture
 below follows the author release.
 
@@ -1876,7 +1876,7 @@ Build strings: `docs/supported_boards.md`. Flash methods: `docs/BUILDING.md`. Ad
 | XIAO MG24 | EFR32MG24 | SX1262 | - | - | - |
 | Seeed LoRa-E5 mini | STM32WL | STM32WL sub-GHz (SX1262-class) | - | - | UART companion/CLI; contacts capped at 24 |
 
-Contact capacity is `CONFIG_ZEPHCORE_MAX_CONTACTS` (default 350) unless capped per-board as noted. Native-Linux presets (Femtofox, RAK6421) are `EXTRA_CONF_FILE` presets, not boards — see `LINUX_NATIVE.md`.
+Contact capacity is `CONFIG_ZEPHCORE_MAX_CONTACTS` (default 200) unless capped per-board as noted. Native-Linux presets (Femtofox, RAK6421) are `EXTRA_CONF_FILE` presets, not boards — see `LINUX_NATIVE.md`.
 
 ---
 
