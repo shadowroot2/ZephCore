@@ -323,10 +323,10 @@ TEST(pjson_shadow_tz_migration, "UNIT-PJSON-010", "ShadoW minute timezones migra
 
 TEST(pjson_geo_radius_guard, "UNIT-PJSON-011", "geo.radius 0 on flash means unset and out-of-range clamps") {
     NodePrefs p = defaults();
-    CHECK(p.geo_radius_m == 300);
+    CHECK(p.geo_radius_m == 200);
     p.geo_radius_m = 0;
     sanitizeNodePrefs(&p);
-    CHECK(p.geo_radius_m == 300);
+    CHECK(p.geo_radius_m == 200);
     p.geo_radius_m = 10;
     sanitizeNodePrefs(&p);
     CHECK(p.geo_radius_m == 50);
@@ -349,7 +349,7 @@ TEST(pjson_geo_defaults, "UNIT-PJSON-012", "initNodePrefs puts the Almaty defaul
     NodePrefs p = defaults();
     CHECK(p.home_lat[0] == 43.241117 && p.home_lon[0] == 76.927301);
     CHECK(p.geo_lat_e7 == 432411170 && p.geo_lon_e7 == 769273010);
-    CHECK(p.geo_saved == 0 && p.geo_radius_m == 300 && p.geo_on == 0);
+    CHECK(p.geo_saved == 0 && p.geo_radius_m == 200 && p.geo_on == 0);
     CHECK(p.geo_last_in_utc == 0 && p.geo_last_out_utc == 0);
 }
 

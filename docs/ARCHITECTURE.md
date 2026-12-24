@@ -1086,9 +1086,9 @@ Repeaters and room servers default to `CONFIG_ZEPHCORE_REPEATER_GPS_INTERVAL_SEC
 **GPS duty users: tracking, nav, geo, sos**
 
 The four features share one GPS. Each on ensures the GPS is powered and sets its own duty (tracking and
-nav 0, geo 500 s); the configured duty lives in `prefs.gps_interval` and no feature writes it, so it
+nav 0, geo 120 s); the configured duty lives in `prefs.gps_interval` and no feature writes it, so it
 survives reboots and nested on/off orders. When a user leaves and one of the higher-rank three is still
-active, nothing is touched; when only geo remains, its 500 s pin is re-asserted; with nobody left the
+active, nothing is touched; when only geo remains, its 120 s pin is re-asserted; with nobody left the
 GPS powers down and the live duty returns to `prefs.gps_interval` (`companion_gps_user_left` in
 main_companion.cpp). Tracking, nav and sos outrank geo. After a reboot
 tracking and nav are gone (runtime state) and the configured duty returns; geo persists (`prefs.geo_on`).
@@ -1165,8 +1165,8 @@ the low-battery policy, both keeping their 8 s grace so the notice reaches the a
 **Geofence (`geo`, companion)**
 
 One saved point (`prefs.geo_lat_e7/geo_lon_e7`, via `geo save`, a bare `set geo.center` or `set geo.center <lat>,<lon>`) and one radius in meters
-(`prefs.geo_radius_m`, default 300, range 50..50000) guard the node itself (ADR 0017). `geo on` pins
-the GPS at 500 s when it is the only user (see the ownership rules above) and is refused only while a
+(`prefs.geo_radius_m`, default 200, range 50..50000) guard the node itself (ADR 0017). `geo on` pins
+the GPS at 120 s when it is the only user (see the ownership rules above) and is refused only while a
 point save is running. The toggle persists (`prefs.geo_on`): a stored `on` re-pins the duty at boot and
 the first fix reports the zone state once (`geofence_boot_arm`). `geo save` (also a bare `set geo.center`) is the `wp save` pipeline
 with a geo target; it and a coordinate `set geo.center` play the save melody. Evaluation is per fresh fix (age ≤ 30 s)
