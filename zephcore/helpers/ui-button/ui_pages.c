@@ -3081,7 +3081,13 @@ void ui_set_external_power(bool present)
 		return;
 	}
 	state.ext_power = present;
-	if (state.current_page == UI_PAGE_DFU || state.clock_face) {
+
+	bool lit = present && !mc_display_is_on();
+
+	if (lit) {
+		mc_display_on_for(UI_POWER_LIGHT_MS);
+	}
+	if (lit || state.current_page == UI_PAGE_DFU || state.clock_face) {
 		ui_request_render();
 	}
 }

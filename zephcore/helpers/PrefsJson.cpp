@@ -94,6 +94,7 @@ protected:
 		def("steps", _p->steps);
 		def("sunset", _p->sun_notice);
 		def("voice", _p->voice);
+		def("vibro", _p->vibro);
 		def("alarm_on", _p->alarm_on);
 		def("chime", _p->chime);
 		def("snooze", _p->snooze_min);

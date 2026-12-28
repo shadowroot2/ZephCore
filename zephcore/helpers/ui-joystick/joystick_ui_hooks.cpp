@@ -19,7 +19,7 @@
 #include "joystick_ui_task.h"
 #include <helpers/ui/ui_task.h>
 
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+#ifdef CONFIG_ZEPHCORE_UI_TUNE
 #include "buzzer.h"
 #endif
 
@@ -82,7 +82,7 @@ extern "C" void ui_signal_tx(void)
 
 extern "C" int ui_init(void)
 {
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+#ifdef CONFIG_ZEPHCORE_UI_TUNE
 	int ret = buzzer_init();
 	if (ret == 0) {
 		LOG_INF("buzzer ready");
@@ -316,6 +316,20 @@ extern "C" void ui_set_geo_save(int8_t status)
 }
 #endif
 
+/* The DFU item checks USB itself when pressed; here only the light. */
+extern "C" void ui_set_external_power(bool present)
+{
+	static bool ext_power;
+
+	if (present && !ext_power && !mc_display_is_on()) {
+		mc_display_on_for(UI_POWER_LIGHT_MS);
+		if (s_task) {
+			s_task->notify();
+		}
+	}
+	ext_power = present;
+}
+
 /* ===== Pull-model no-ops =====
  * The joystick UI reads all hardware state on demand at render time, so these
  * push-model hooks from the old button UI have no work to do. */
@@ -337,8 +351,6 @@ extern "C" void ui_set_gps_enabled(bool) {}
 extern "C" void ui_set_gps_state(uint8_t, uint32_t, uint32_t) {}
 extern "C" void ui_set_buzzer_mode(uint8_t) {}
 extern "C" void ui_set_offgrid_mode(bool) {}
-/* The DFU item checks USB itself when pressed. */
-extern "C" void ui_set_external_power(bool) {}
 /* Kept for the WiFi screen (System > Info > WiFi); WiFi companion builds only.
  * Both arrive on the main thread, where the UI runs. */
 #ifdef CONFIG_ZEPHCORE_COMPANION_WIFI

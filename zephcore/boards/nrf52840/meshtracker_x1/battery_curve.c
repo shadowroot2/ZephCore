@@ -1,22 +1,20 @@
 /*
  * SPDX-License-Identifier: MIT
  *
- * MeshTracker X1 high-voltage LiPo OCV curve — 21 points at 5% steps.
- * 11-point base linearly interpolated to 5% resolution.
- * Index 0 = 100% (4290 mV), index 20 = 0% (3100 mV).
- *
- * 4.37 V cut-off cell, so the top of the curve sits ~100 mV above a
- * conventional 4.2 V pack.
+ * MeshTracker X1 high-voltage LiPo (4.4 V) discharge curve, 21 points at 5%
+ * steps: index 0 = 100% (4315 mV), index 20 = 0% (3200 mV, the default
+ * auto-shutdown). Share of the time left in one X1's run at about 35 mA
+ * (skyblip, docs/bench/2026-12-02-power-run-D582.md).
  */
 
 #include "battery_curve.h"
 
 static const uint16_t ocv_meshtracker_x1[21] = {
-	4290, 4204, 4118, 4060, 4002, /* 100 .. 80% */
-	3946, 3889, 3844, 3798, 3763, /*  75 .. 55% */
-	3728, 3703, 3677, 3660, 3643, /*  50 .. 30% */
-	3619, 3594, 3547, 3500, 3300, /*  25 ..  5% */
-	3100,                          /*   0%       */
+	4315, 4245, 4190, 4140, 4085, /* 100 .. 80% */
+	4035, 3985, 3940, 3890, 3850, /*  75 .. 55% */
+	3820, 3795, 3780, 3760, 3745, /*  50 .. 30% */
+	3735, 3715, 3690, 3660, 3625, /*  25 ..  5% */
+	3200,                          /*   0%       */
 };
 
 const battery_curve_t battery_curve_default = {

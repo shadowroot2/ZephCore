@@ -12,6 +12,7 @@
 
 #include <zephyr/kernel.h>
 
+#include <helpers/battery_curve.h>
 #include <helpers/buzzer_gate.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
@@ -43,6 +44,7 @@ LOG_MODULE_REGISTER(zephcore_ui_actions, CONFIG_ZEPHCORE_UI_ACTIONS_LOG_LEVEL);
 #include "ui_radio_state.h"
 #include "ui_timezone.h"
 #include "alarm.h"
+#include "new_year.h"
 
 /* UI action bit flags — set from input thread, consumed by mesh event loop */
 #define UI_ACTION_FLOOD_ADVERT      BIT(0)
@@ -196,6 +198,56 @@ extern "C" void mesh_say_toggle(int what, bool on)
 {
 	atomic_set(&pending_say_toggle, 1 + what * 2 + (on ? 1 : 0));
 	k_event_post(s_mesh_events, s_mesh_event_ui_action);
+}
+
+extern "C" void mesh_charger_changed(void)
+{
+	if (s_mesh_events) { /* else still booting */
+		k_event_post(s_mesh_events, s_mesh_event_ui_action);
+	}
+}
+
+/* The cell's voltage drops for a moment after a charge. */
+#define CHARGE_SETTLE_MS 3000
+
+static atomic_t pending_say_charge;
+
+static void charge_settled(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	atomic_set(&pending_say_charge, 1);
+	mesh_charger_changed();
+}
+static K_WORK_DELAYABLE_DEFINE(charge_settle_work, charge_settled);
+
+static void say_charge(void)
+{
+	s_board->dropBattReading();
+	const uint16_t mv = s_board->getBattMilliVolts();
+
+	if (mv != 0) {
+		buzzer_say_charge(battery_curve_lookup(&battery_curve_default, mv));
+	}
+}
+
+/* External power appeared: the charge at once; it went: once settled. The
+ * state at boot is no change. */
+static void say_charge_on_power_change(void)
+{
+	static int last = -1;
+	const int now = ui_external_power_present();
+	const bool changed = last >= 0 && now != last;
+
+	last = now;
+	if (changed && now) {
+		k_work_cancel_delayable(&charge_settle_work);
+		say_charge();
+	} else if (changed) {
+		k_work_reschedule(&charge_settle_work, K_MSEC(CHARGE_SETTLE_MS));
+	}
+	if (atomic_clear(&pending_say_charge) && !now) {
+		say_charge();
+	}
 }
 
 static void say_time(void)
@@ -738,6 +790,7 @@ extern "C" void mesh_handle_ui_actions(void)
 	if (atomic_clear(&pending_say_time) && s_mesh) {
 		say_time();
 	}
+	say_charge_on_power_change();
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	uint32_t settings = atomic_clear(&pending_settings);
@@ -818,7 +871,7 @@ extern "C" void mesh_handle_ui_actions(void)
 		bool gps_en = atomic_get(&pending_gps_enabled) != 0;
 		gps_enable(gps_en);
 		s_mesh->prefs.gps_enabled = gps_en ? 1 : 0;
-		s_mesh->vcontactNotify(gps_en ? "GPS: вкл" : "GPS: выкл");
+		s_mesh->vcontactNotify(gps_en ? "🛰️ GPS: вкл" : "🛰️ GPS: выкл");
 		LOG_INF("GPS %s (button)", gps_en ? "on" : "off");
 		need_save = true;
 	}
@@ -826,9 +879,9 @@ extern "C" void mesh_handle_ui_actions(void)
 	if (actions & UI_ACTION_BUZZER_TOGGLE) {
 		uint8_t mode = (uint8_t)atomic_get(&pending_buzzer_mode);
 		s_mesh->prefs.buzzer_quiet = zephcore_buzzer_prefs_from_mode(mode);
-		const char *notice = mode == ZEPHCORE_BUZZER_OFF ? "Буззер: выкл" :
-			mode == ZEPHCORE_BUZZER_VIBRATE ? "Буззер: вибро" :
-			mode == ZEPHCORE_BUZZER_SOUND ? "Буззер: звук" : "Буззер: вкл";
+		const char *notice = mode == ZEPHCORE_BUZZER_OFF ? "🔕 Буззер: выкл" :
+			mode == ZEPHCORE_BUZZER_VIBRATE ? "📳 Буззер: вибро" :
+			mode == ZEPHCORE_BUZZER_SOUND ? "🔊 Буззер: звук" : "🔔 Буззер: вкл";
 		s_mesh->vcontactNotify(notice);
 		LOG_INF("buzzer mode=%u (button)", mode);
 		need_save = true;
@@ -851,7 +904,7 @@ extern "C" void mesh_handle_ui_actions(void)
 	if (actions & UI_ACTION_LEDS_TOGGLE) {
 		bool ld = atomic_get(&pending_leds_disabled) != 0;
 		s_mesh->prefs.leds_disabled = ld ? 1 : 0;
-		s_mesh->vcontactNotify(ld ? "LEDs: выкл" : "LEDs: вкл");
+		s_mesh->vcontactNotify(ld ? "💡 LEDs: выкл" : "💡 LEDs: вкл");
 		LOG_INF("leds_disabled=%d (button)", ld);
 		need_save = true;
 	}
@@ -1059,6 +1112,10 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 #if ZEPHCORE_HAS_NIGHT
 	zephcore_night_clock(s_rtc_clock->getCurrentTime());
 #endif
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+	say_charge_on_power_change();
+#endif
+	new_year_tick(s_rtc_clock->getCurrentTime(), tz_offset_minutes(s_mesh->prefs.tz_offset));
 #if UI_HOUR_CHIME
 	[[maybe_unused]] int fired = alarm_tick(s_rtc_clock->getCurrentTime(),
 						tz_offset_minutes(s_mesh->prefs.tz_offset));

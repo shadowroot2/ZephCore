@@ -41,6 +41,14 @@ properties:
     description: |
       Array of input event key codes to watch (INPUT_KEY_* or INPUT_BTN_*).
 
+  press-codes:
+    type: array
+    default: [11] # INPUT_KEY_0
+    description: |
+      Raw key codes of the button itself. Going down inside the window starts
+      it again, so a second tap that begins in time counts however long it is
+      held; a hold past tap-delay-ms still lets the taps before it out.
+
   tap-codes:
     type: array
     required: true
@@ -53,5 +61,5 @@ properties:
     type: int
     required: true
     description: |
-      Maximum time in milliseconds between taps. After the last tap,
+      Maximum time in milliseconds from a tap to the next press. After the last tap,
       this delay must expire before the tap code is emitted.

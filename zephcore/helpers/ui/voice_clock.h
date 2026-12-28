@@ -22,11 +22,19 @@ enum voice_word {
 	VOICE_30 = VOICE_HOUR_WORDS,
 	VOICE_40,
 	VOICE_50,
+	VOICE_60,
+	VOICE_70,
+	VOICE_80,
+	VOICE_90,
+	VOICE_100,
 	VOICE_ODNA,
 	VOICE_DVE,
 	VOICE_MINUTA,
 	VOICE_MINUTY,
 	VOICE_MINUT,
+	VOICE_PROCENT,
+	VOICE_PROCENTA,
+	VOICE_PROCENTOV,
 	VOICE_UNSET,
 	VOICE_TOGGLE,		/* the order of enum buzzer_toggle */
 	VOICE_ON = VOICE_TOGGLE + 4,
@@ -37,7 +45,7 @@ enum voice_word {
 /* Two for the number and one for the unit, twice. */
 #define VOICE_PHRASE_MAX 6
 
-/* n (0..59), then its unit; the three forms follow each other from unit. */
+/* n (0..100), then its unit; the three forms follow each other from unit. */
 static inline int voice_number(int n, bool feminine, uint8_t unit, uint8_t *out)
 {
 	int count = 0;
@@ -63,6 +71,12 @@ static inline int voice_time(int minute_of_day, uint8_t out[VOICE_PHRASE_MAX])
 		count += voice_number(minute_of_day % 60, true, VOICE_MINUTA, out + count);
 	}
 	return count;
+}
+
+/* A charge in percent, 0..100. */
+static inline int voice_percent(int pct, uint8_t out[VOICE_PHRASE_MAX])
+{
+	return voice_number(pct, false, VOICE_PROCENT, out);
 }
 
 /* IMA ADPCM decoder state; zero at the start of a word. */

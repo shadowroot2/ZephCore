@@ -50,6 +50,7 @@ static struct gps_position current_pos;
 static struct gnss_time current_utc;
 static bool gps_enabled = false;
 static bool gps_available = false;
+bool gps_first_boot = false;
 static K_MUTEX_DEFINE(gps_mutex);
 static gps_enable_callback_t gps_enable_cb = NULL;
 static gps_fix_callback_t gps_fix_cb = NULL;
@@ -944,6 +945,15 @@ static int gnss_init(void)
 
 /* ========== Public API ========== */
 
+void gps_set_first_boot(bool first)
+{
+#if HAS_GNSS
+	gps_first_boot = first;
+#else
+	ARG_UNUSED(first);
+#endif
+}
+
 int gps_manager_init(void)
 {
 #if HAS_GNSS
@@ -1078,7 +1088,9 @@ static void gps_power_down(void)
 	/* Full power-off on every board: this off has no end, and any
 	 * state-keeping one (backup sleep, standby pin, VRTC) draws all
 	 * the time. Boards with no power line get the UART sleep
-	 * commands, as in the duty cycle's standby. The next enable is
+	 * commands, as in the duty cycle's standby, and an Airoha whose backup
+	 * supply is not switched, or kept (CONFIG_ZEPHCORE_GPS_OFF_KEEPS_STATE),
+	 * its backup sleep. The next enable is
 	 * a cold start and gets the long window (flags below). */
 	gps_module_power(false, false);
 

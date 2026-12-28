@@ -845,7 +845,7 @@ if(CONFIG_ZEPHCORE_UI_MULTI_TAP)
   )
 endif()
 
-if(CONFIG_ZEPHCORE_UI_BUZZER)
+if(CONFIG_ZEPHCORE_UI_TUNE)
   target_sources(app PRIVATE
     helpers/ui/buzzer.c
     helpers/ui/haptic.c
@@ -870,6 +870,12 @@ endif()
 if(CONFIG_ZEPHCORE_UI_BUZZER)
   target_sources(app PRIVATE
     helpers/ui/alarm.c
+  )
+endif()
+
+if(CONFIG_ZEPHCORE_UI_TUNE AND CONFIG_ZEPHCORE_ROLE_COMPANION)
+  target_sources(app PRIVATE
+    helpers/ui/new_year.c
   )
 endif()
 

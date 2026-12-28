@@ -11,6 +11,7 @@
 #include <zephyr/drivers/regulator.h>
 #include <zephyr/drivers/i2c.h>
 #include <zephyr/pm/device.h>
+#include <string.h>
 
 LOG_MODULE_DECLARE(zephcore_gps, CONFIG_ZEPHCORE_GPS_LOG_LEVEL);
 
@@ -103,6 +104,15 @@ static const struct gpio_dt_spec gps_rtcint_gpio = GPIO_DT_SPEC_GET(DT_ALIAS(gps
 #define HAS_GPS_RTCINT 0
 #endif
 
+/* AG3352Q idle_int: rests asserted (the board hogs it), the module hears the
+ * sleep command only while it is low. */
+#if DT_NODE_EXISTS(DT_ALIAS(gps_idle_int))
+static const struct gpio_dt_spec gps_idle_gpio = GPIO_DT_SPEC_GET(DT_ALIAS(gps_idle_int), gpios);
+#define HAS_GPS_IDLE_INT 1
+#else
+#define HAS_GPS_IDLE_INT 0
+#endif
+
 /* GPS RESETB (active-LOW reset, declared GPIO_ACTIVE_LOW) — must be
  * INPUT_PULLUP for normal operation; the pull-up is a physical setting.
  * Without the pull-up, this pin floats LOW and holds the AG3335 in permanent
@@ -126,9 +136,12 @@ static const struct gpio_dt_spec gps_wakeup_gpio = GPIO_DT_SPEC_GET(DT_ALIAS(gps
 
 /* AG3335 RTC backup sleep (upstream AirohaSleep.h; T1000-E, MeshTracker X1):
  * the module is told to save its state and sleep before GPS_EN is cut, VRTC
- * keeps its RTC domain powered, and a GPS_RTC_INT pulse wakes it. */
+ * keeps its RTC domain powered, and a GPS_RTC_INT pulse wakes it. An AG3352Q
+ * with idle_int and no RTC_INT (ThinkNode M8) is woken by its reset line, as
+ * Meshtastic does it. */
 #define HAS_GPS_BACKUP_SLEEP \
-	(HAS_GPS_POWER_CONTROL && HAS_GPS_VRTC && HAS_GPS_RTCINT && HAS_GPS_UART)
+	(HAS_GPS_POWER_CONTROL && HAS_GPS_UART && HAS_GPS_AIROHA && \
+	 ((HAS_GPS_VRTC && HAS_GPS_RTCINT) || (HAS_GPS_RESET && HAS_GPS_IDLE_INT)))
 
 #if HAS_GPS_POWER_CONTROL
 static bool gps_gpio_configured = false;
@@ -138,18 +151,34 @@ static bool gps_backup_sleeping = false;
 #endif
 
 #if HAS_GPS_BACKUP_SLEEP
+/* A PAIR sentence, blind, with idle_int low while it goes out if wired. */
+static void gps_airoha_send(const char *cmd)
+{
+#if HAS_GPS_IDLE_INT
+	gpio_pin_configure_dt(&gps_idle_gpio, GPIO_OUTPUT_INACTIVE);
+	k_msleep(50);
+#endif
+	gps_uart_send((const uint8_t *)cmd, strlen(cmd));
+#if HAS_GPS_IDLE_INT
+	k_msleep(5);  /* the last byte leaves the UART */
+	gpio_pin_set_dt(&gps_idle_gpio, 1);
+#endif
+}
+
 /* Upstream stop_gps(). The ack ($PAIR001,650,0) cannot be read here, the GNSS
  * driver owns the UART RX, so the command goes out blind and upstream's 50 ms
- * ack window plus 50 ms grace is waited out. A missed command is the old
- * behaviour: a power cut with VRTC kept. */
+ * ack window plus 50 ms grace is waited out (Meshtastic's 100 + 50 with
+ * idle_int). A missed command is a plain power cut. */
 static void gps_enter_backup_sleep(void)
 {
 	static const char pair_sleep[] = "$PAIR650,0*25\r\n";
 
+#if !HAS_GPS_IDLE_INT
 	gpio_pin_configure_dt(&gps_vrtc_gpio, GPIO_OUTPUT_ACTIVE);
 	gpio_pin_configure_dt(&gps_rtcint_gpio, GPIO_OUTPUT_INACTIVE);
-	gps_uart_send((const uint8_t *)pair_sleep, sizeof(pair_sleep) - 1);
-	k_msleep(100);
+#endif
+	gps_airoha_send(pair_sleep);
+	k_msleep(HAS_GPS_IDLE_INT ? 150 : 100);
 	gpio_pin_configure_dt(&gps_enable_gpio, GPIO_OUTPUT_INACTIVE);
 	gps_module_on = false;
 	gps_backup_sleeping = true;
@@ -255,8 +284,13 @@ void gps_power_control(bool on, bool keep_vrtc)
 
 #if HAS_GPS_RESET
 		/* Not when waking from backup sleep: upstream resets the module
-		 * once, in begin(), and a reset here would make the wake a restart. */
-		if (!gps_backup_sleeping && gpio_is_ready_dt(&gps_reset_gpio)) {
+		 * once, in begin(), and a reset here would make the wake a restart.
+		 * With idle_int the reset is the wake, once the core is powered. */
+		if (HAS_GPS_IDLE_INT) {
+			k_msleep(40);
+		}
+		if ((HAS_GPS_IDLE_INT || !gps_backup_sleeping) &&
+		    gpio_is_ready_dt(&gps_reset_gpio)) {
 			gpio_pin_configure_dt(&gps_reset_gpio, GPIO_OUTPUT_ACTIVE);
 			k_msleep(10);
 			gpio_pin_set_dt(&gps_reset_gpio, 0);  /* Release reset (logical) */
@@ -313,6 +347,10 @@ void gps_power_control(bool on, bool keep_vrtc)
 #endif
 	} else {
 #if HAS_GPS_BACKUP_SLEEP
+		/* With no line that cuts the backup supply (ThinkNode M8) a full
+		 * power-off only loses the state: always the backup sleep there. */
+		keep_vrtc = keep_vrtc || !HAS_GPS_VRTC ||
+			    IS_ENABLED(CONFIG_ZEPHCORE_GPS_OFF_KEEPS_STATE);
 		if (keep_vrtc && gps_module_on) {
 			gps_enter_backup_sleep();
 			return;

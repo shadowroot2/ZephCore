@@ -7,7 +7,8 @@ namespace {
 
 const char *const WORDS[VOICE_WORDS] = {
 	"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18",
-	"19", "20", "час", "часа", "часов", "30", "40", "50", "одна", "две", "минута", "минуты", "минут", "?",
+	"19", "20", "час", "часа", "часов", "30", "40", "50", "60", "70", "80", "90", "100",
+	"одна", "две", "минута", "минуты", "минут", "процент", "процента", "процентов", "?",
 	"трекинг", "звук", "свет", "джи-пи-эс", "включён", "выключен",
 };
 
@@ -15,6 +16,17 @@ std::string say(int h, int m)
 {
 	uint8_t w[VOICE_PHRASE_MAX];
 	int n = voice_time(h * 60 + m, w);
+	std::string s;
+	for (int i = 0; i < n; i++) {
+		s += (i ? " " : "") + std::string(WORDS[w[i]]);
+	}
+	return s;
+}
+
+std::string percent(int pct)
+{
+	uint8_t w[VOICE_PHRASE_MAX];
+	int n = voice_percent(pct, w);
 	std::string s;
 	for (int i = 0; i < n; i++) {
 		s += (i ? " " : "") + std::string(WORDS[w[i]]);
@@ -46,6 +58,18 @@ TEST(voice_time_bounds, "UNIT-VOICE-002", "every minute of a day fits the phrase
 			CHECK(w[i] < (t % 60 == 0 ? VOICE_HOUR_WORDS : VOICE_UNSET));
 		}
 	}
+}
+
+TEST(voice_percent_words, "UNIT-VOICE-004", "the charge in Russian words, 0 to 100") {
+	CHECK(percent(0) == "0 процентов");
+	CHECK(percent(1) == "1 процент");
+	CHECK(percent(11) == "11 процентов");
+	CHECK(percent(22) == "20 2 процента");
+	CHECK(percent(60) == "60 процентов");
+	CHECK(percent(71) == "70 1 процент");
+	CHECK(percent(85) == "80 5 процентов");
+	CHECK(percent(94) == "90 4 процента");
+	CHECK(percent(100) == "100 процентов");
 }
 
 TEST(voice_adpcm_decode, "UNIT-VOICE-003", "the ADPCM decoder steps, saturates and keeps its index in range") {

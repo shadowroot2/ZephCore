@@ -35,6 +35,7 @@
 /dts-v1/;
 #include <nordic/nrf52840_qiaa.dtsi>
 #include "lilygo_techo-pinctrl.dtsi"
+#include <zephyr/dt-bindings/pwm/pwm.h>
 #include <zephyr/dt-bindings/lora/sx126x.h>
 #include <zephyr/dt-bindings/adc/nrf-saadc.h>
 #include <zephyr/dt-bindings/input/input-event-codes.h>
@@ -58,6 +59,9 @@
 		led0 = &led_green;
 		low-battery-led = &led_red;
 		lora-tx-led = &led_blue;
+		rgb-red = &rgb_red;
+		rgb-green = &rgb_green;
+		rgb-blue = &rgb_blue;
 		sw0 = &user_button;
 		watchdog0 = &wdt0;
 		gps-enable = &gps_enable_pin;
@@ -80,6 +84,24 @@
 		led_blue: led_2 {
 			gpios = <&gpio0 14 GPIO_ACTIVE_LOW>;
 			label = "Blue LED (LoRa TX)";
+		};
+	};
+
+	/* The same RGB LED on pwm1, for mixed colours. While pwm1 is stopped the
+	 * pins follow the GPIO nodes above. 1 kHz. */
+	rgb_leds: rgb-leds {
+		compatible = "pwm-leds";
+
+		rgb_red: red {
+			pwms = <&pwm1 0 PWM_MSEC(1) PWM_POLARITY_INVERTED>;
+		};
+
+		rgb_green: green {
+			pwms = <&pwm1 1 PWM_MSEC(1) PWM_POLARITY_INVERTED>;
+		};
+
+		rgb_blue: blue {
+			pwms = <&pwm1 2 PWM_MSEC(1) PWM_POLARITY_INVERTED>;
 		};
 	};
 
@@ -242,6 +264,13 @@
 };
 
 /* ---- SoC configuration ---- */
+
+&pwm1 {
+	status = "okay";
+	pinctrl-0 = <&pwm1_default>;
+	pinctrl-1 = <&pwm1_sleep>;
+	pinctrl-names = "default", "sleep";
+};
 
 &reg0 {
 	status = "okay";

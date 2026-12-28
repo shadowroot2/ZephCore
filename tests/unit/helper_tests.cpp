@@ -3,6 +3,7 @@
 #include <ReplyEchoGuard.h>
 #include <battery_curve.h>
 #include <cli_short_setting.h>
+#include <rgb_wheel.h>
 #include <MeshcoreJson.h>
 #include <mesh/MeshCore.h>
 #include <algorithm>
@@ -402,6 +403,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(std::strstr(companion_remote_cli_help("help sys"), "tz\nmeshtimesync [on|off]\nreboot") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help advert"), "meshtimesync") == nullptr);
 	CHECK(companion_remote_cli_command_allowed("meshtimesync"));
+	CHECK(companion_remote_cli_command_allowed("happy"));
 	CHECK(companion_remote_cli_command_allowed("meshtimesync on"));
 	CHECK(std::strstr(companion_remote_cli_help("help sys"), "bootloader") == nullptr);
 	CHECK(std::strlen(companion_remote_cli_help("help rf.adv")) < 158);
@@ -481,7 +483,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	const char *remote_allowed[] = {
 		"get wifi.enabled", "autoshutdown.alert", "get freq", "get radio", "get tx",
 		"set af 3", "get adc.multiplier", "autoshutdown", "get autoshutdown.threshold", "reboot",
-		"buzz", "leds", "bl", "bl on", "bl off", "gps", "tracking", "nav", "wp list",
+		"buzz", "buzz vibrate", "buzz sound", "leds", "bl", "bl on", "bl off", "gps", "tracking", "nav", "wp list",
 		"geo", "geo on", "geo off", "geo log", "geo save", "set geo.center", "bat", "get geo.center",
 		"tracking join", "tracking join y", "tracking join ZJ1abc", "shutdown y",
 		"set geo.center 43.241117,76.927301",
@@ -490,7 +492,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		CHECK(companion_remote_cli_command_allowed(command));
 	}
 }
-TEST(cli_buzz_command, "UNIT-CLI-004", "buzz [on|off] is the buzzer setting's short command; get/set buzzer are refused") {
+TEST(cli_buzz_command, "UNIT-CLI-004", "buzz [on|off|vibrate|sound] is the buzzer setting's short command; get/set buzzer are refused") {
 	char out[48];
 
 	CHECK(cli_buzz_command("buzz", out, sizeof(out)) == CLI_SHORT_REWRITTEN);
@@ -499,13 +501,28 @@ TEST(cli_buzz_command, "UNIT-CLI-004", "buzz [on|off] is the buzzer setting's sh
 	CHECK(std::strcmp(out, "set buzzer on") == 0);
 	CHECK(cli_buzz_command("buzz off", out, sizeof(out)) == CLI_SHORT_REWRITTEN);
 	CHECK(std::strcmp(out, "set buzzer off") == 0);
+	CHECK(cli_buzz_command("buzz vibrate", out, sizeof(out)) == CLI_SHORT_REWRITTEN);
+	CHECK(std::strcmp(out, "set buzzer vibrate") == 0);
+	CHECK(cli_buzz_command("buzz sound", out, sizeof(out)) == CLI_SHORT_REWRITTEN);
+	CHECK(std::strcmp(out, "set buzzer sound") == 0);
 	for (const char *old : {"get buzzer", "set buzzer", "set buzzer 2", "set buzzer on"}) {
 		CHECK(cli_buzz_command(old, out, sizeof(out)) == CLI_SHORT_OLD_FORM);
 	}
-	for (const char *other : {"leds", "leds on", "buzzer", "buzz on extra", "buzz vibrate", "get buzzer.x"}) {
+	for (const char *other : {"leds", "leds on", "buzzer", "buzz on extra", "buzz vibrat", "buzz 2", "get buzzer.x"}) {
 		CHECK(cli_buzz_command(other, out, sizeof(out)) == CLI_SHORT_NONE);
 	}
 	CHECK(cli_buzz_command("buzz off", out, 8) == CLI_SHORT_NONE);
+}
+TEST(rgb_wheel_sweep, "UNIT-LED-RGB-001", "The message sweep goes red, green, blue, red at a constant brightness") {
+	uint8_t c[3];
+
+	for (int pos = 0; pos <= 255; pos++) {
+		rgb_wheel((uint8_t)pos, c);
+		CHECK(c[0] + c[1] + c[2] == 255);
+		if (pos % 85 == 0) {
+			CHECK(c[pos / 85 % 3] == 255);
+		}
+	}
 }
 TEST(companion_cli_audio, "UNIT-CLI-003", "Remote companion CLI suppresses operation notifications") {
 	CHECK(!companion_cli_silent_notifications(0));

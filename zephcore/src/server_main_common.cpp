@@ -1007,7 +1007,9 @@ int server_main(const ServerRole &role)
 
 	/* First boot on a volume that is not this role's: erase everything (LittleFS,
 	 * bond NVS, QSPI). Self-limiting: this boot writes the role's data. */
-	if (!data_store.hasRoleData()) {
+	const bool first_boot = !data_store.hasRoleData();
+
+	if (first_boot) {
 		LOG_WRN("Volume holds no data for this role - formatting before first boot");
 		if (!zephcore_fs_format_all(nullptr)) {
 			LOG_ERR("First-boot format failed - /lfs is not mounted");
@@ -1020,6 +1022,7 @@ int server_main(const ServerRole &role)
 	}
 
 	/* Initialize sensor manager */
+	gps_set_first_boot(first_boot);
 	sensors.begin();
 #ifdef ZEPHCORE_LORA
 	zephyr_board.captureBootVoltage();

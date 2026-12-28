@@ -10,6 +10,7 @@
 #ifndef ZEPHCORE_BUZZER_H
 #define ZEPHCORE_BUZZER_H
 
+#include "haptic.h"
 #include <stdbool.h>
 
 #ifdef __cplusplus
@@ -105,6 +106,25 @@ void buzzer_play(const char *rtttl);
  */
 void buzzer_play_force(const char *rtttl);
 
+/** As buzzer_play(), with @p effect for the vibration. */
+void buzzer_play_with(const char *rtttl, enum haptic_effect effect);
+
+/** The same for an SOS: the vibration comes in night mode too. */
+void buzzer_play_sos(const char *rtttl, enum haptic_effect effect);
+
+/** An SOS or a fall alarm is cancelled: its melody past the mute, with a long
+ * vibration. */
+void buzzer_play_canceled(void);
+
+/** A new message: a long vibration, and with @p sound its melody as
+ * buzzer_play(). No sound while an app is connected to show the message. */
+void buzzer_play_msg(const char *rtttl, bool sound);
+
+/** A long tune (an alarm, findme) past the mute, the motor on its beat past
+ * the notification mode; with @p light the LEDs and the backlight too;
+ * with @p any_key a press of any key ends it (buzzer_tune_input()). */
+void buzzer_play_tune(const char *rtttl, bool light, bool any_key);
+
 /** The one-button on/off actions, in the order of their beep counts. */
 enum buzzer_toggle {
 	BUZZER_TRACKING,
@@ -136,8 +156,20 @@ void buzzer_say_time(int minute_of_day);
 /** Say an on/off action, past the mute: buzzer_play_toggle() has checked it. */
 void buzzer_say_toggle(enum buzzer_toggle what, bool on);
 
+/**
+ * Say the charge, 0..100 %. No-op with the voice off, when muted, at night and
+ * over another sound; a low battery does not silence it.
+ */
+void buzzer_say_charge(int pct);
+
 /** Cut a phrase short; a melody plays on. */
 void buzzer_stop_voice(void);
+
+/**
+ * The UI's key events, from the input thread: a press ends findme.
+ * @return true for an event the UI must ignore, as part of that press.
+ */
+bool buzzer_tune_input(uint16_t code, bool down);
 
 /** Stop current melody and silence the buzzer. */
 void buzzer_stop(void);

@@ -46,6 +46,7 @@
 		lora-tx-pwm-led = &disp_backlight_pwm;
 		gps-enable = &gps_enable_pin;
 		gps-reset = &gps_reset_pin;
+		gps-idle-int = &gps_idle_pin;
 	};
 
 	buttons: buttons {
@@ -92,6 +93,15 @@
 		gps_reset_pin: gps_reset {
 			gpios = <&gpio0 17 GPIO_ACTIVE_HIGH>;
 			label = "GPS Reset";
+		};
+	};
+
+	/* AG3352Q idle_int, pulled low for the sleep command (hog below). */
+	gps_idle: gps-idle-int {
+		compatible = "gpio-leds";
+		gps_idle_pin: gps_idle {
+			gpios = <&gpio1 7 GPIO_ACTIVE_HIGH>;
+			label = "GPS Idle Int";
 		};
 	};
 
@@ -239,7 +249,7 @@
 	pinctrl-names = "default", "sleep";
 
 	gnss: gnss {
-		compatible = "gnss-nmea-generic";
+		compatible = "airoha,ag3352q", "gnss-nmea-generic";
 		/* Started by the GPS manager after the power-up sequence. */
 		zephyr,deferred-init;
 	};

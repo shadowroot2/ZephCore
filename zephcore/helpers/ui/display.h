@@ -82,12 +82,18 @@ void mc_display_backlight_off(void);
 /**
  * Flash the backlight `times` times (2 toggles each, 150 ms step) and leave
  * it where it was. No-op without a backlight regulator, with the backlight
- * switched off, during a running blink, or at night unless `past_night` (a
- * ringing alarm; it blinks at the night brightness); an explicit
+ * switched off, during a running blink, or at night; an explicit
  * mc_display_on/off cancels it. For boards that announce messages with the
- * backlight because they have no buzzer, and for a ringing alarm.
+ * backlight because they have no buzzer.
  */
-void mc_display_backlight_blink(uint8_t times, bool past_night);
+void mc_display_backlight_blink(uint8_t times);
+
+/**
+ * Hold the backlight lit or dark on a note of findme, whatever its setting, the
+ * charge light aside; _end() puts it back where the display wants it.
+ */
+void mc_display_backlight_beat(bool on);
+void mc_display_backlight_beat_end(void);
 
 /**
  * @return true if the display is currently on

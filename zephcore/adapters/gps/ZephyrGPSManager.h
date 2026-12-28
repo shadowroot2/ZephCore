@@ -118,6 +118,12 @@ void gps_process_event(void);
 /* Initialize GPS manager (call once at boot) */
 int gps_manager_init(void);
 
+/**
+ * The device holds no settings yet: gps_manager_init() also sends what the
+ * module keeps in its own flash. Call before it.
+ */
+void gps_set_first_boot(bool first);
+
 /* GPS functions. Available: the GNSS device came up and, once the first acquire
  * window since boot has run its probe, the module sent NMEA. */
 bool gps_is_available(void);

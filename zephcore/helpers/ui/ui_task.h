@@ -378,6 +378,14 @@ void ui_led_set_ble_enabled(bool enabled);
  */
 void ui_led_flash_msg(void);
 
+/**
+ * Light a note of findme or an alarm on the LED (an RGB one in the next colour,
+ * two LEDs in turn) and on the backlight: past `leds off`, night mode and the charge
+ * and low-battery lights, which come back a second after the last note. On the
+ * system workqueue.
+ */
+void ui_led_beat(uint32_t note_ms);
+
 void ui_led_force_tx(void);
 void ui_led_confirm_state(bool enabled);
 
@@ -416,8 +424,12 @@ bool ui_external_power_present(void);
  *  registered provider); without it ui_external_power_present() is false. */
 bool ui_external_power_known(void);
 
-/** USB/charger power as the main loop last saw it (housekeeping): a change
- *  repaints the pages that depend on it (the DFU page). */
+/** How long a dark display lights when external power appears. */
+#define UI_POWER_LIGHT_MS 5000
+
+/** USB/charger power as the main loop last saw it: a change repaints the pages
+ *  that depend on it (the DFU page), and power appearing lights a dark display
+ *  for UI_POWER_LIGHT_MS. */
 void ui_set_external_power(bool present);
 
 /**

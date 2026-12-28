@@ -9,6 +9,7 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/sys/util.h>
 #include <helpers/CompanionCLIHelp.h>
+#include <helpers/buzzer_gate.h>
 #include <helpers/pm_sleep_guard.h>
 #include <helpers/ChargeWaitPolicy.h>
 
@@ -119,7 +120,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		"fall [on|off]\r\n"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_TUNE)
 		"findme\r\n"
 #endif
 #if LOCAL_HELP_HAS_GPS
@@ -141,10 +142,13 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"geo [on|off|save|log]\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-		"buzz [on|off]\r\n"
+		ZEPHCORE_BUZZ_USAGE "\r\n"
 #endif
 #if COMPANION_HAS_LEDS
 		"leds [on|off]\r\n"
+#endif
+#if COMPANION_HAS_VIBRO
+		"vibro [1-3]\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE)
 		"voice [on|off]\r\n"
@@ -500,7 +504,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"clock\r\nclock sync\r\n"
 		CLI_BL_SWITCH_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-		"buzz [on|off]\r\n"
+		ZEPHCORE_BUZZ_USAGE "\r\n"
 #endif
 		CLI_NIGHT_SWITCH_HELP
 		"display.rotate [on|off]\r\ninput.rotate [on|off]\r\n"

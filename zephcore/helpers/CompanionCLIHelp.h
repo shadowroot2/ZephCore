@@ -8,6 +8,7 @@
 #include <helpers/ui/display.h>
 #include <helpers/ui/ui_task.h>
 #endif
+#include <helpers/buzzer_gate.h>
 #include <helpers/led_gate.h>
 /* Host tests build no watch: no clock settings to list. */
 #ifndef UI_WATCH
@@ -357,12 +358,15 @@ static inline const char *companion_app_cli_help(const char *line)
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		       "fall [on|off]\n"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_TUNE)
 		       "findme\n"
 #endif
 		       "offgrid [on|off]\n"
 #if UI_STEP_COUNTER
 		       "steps [on|off]\n"
+#endif
+#if COMPANION_HAS_VIBRO
+		       "vibro [1-3]\n"
 #endif
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		       "get/set fall.sens (1-5)\n"
@@ -373,7 +377,7 @@ static inline const char *companion_app_cli_help(const char *line)
 		/* Each line after a newline: the first is dropped. */
 		static const char ui[] = ""
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-			"\nbuzz [on|off]"
+			"\n" ZEPHCORE_BUZZ_USAGE
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 			"\ndisplay.rotate [on|off]\ninput.rotate [on|off]"
@@ -470,12 +474,15 @@ static inline const char *companion_remote_cli_help(const char *line)
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		       "fall [on|off]\n"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_TUNE)
 		       "findme\n"
 #endif
 		       "offgrid\n"
 #if UI_STEP_COUNTER
 		       "steps [on|off]\n"
+#endif
+#if COMPANION_HAS_VIBRO
+		       "vibro [1-3]\n"
 #endif
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		       "get/set fall.sens (1-5)\n"
@@ -567,11 +574,14 @@ static inline const char *companion_remote_cli_help(const char *line)
 #if defined(ZEPHCORE_FALL_DETECTOR)
 			"\nfall [on|off]"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_TUNE)
 			"\nfindme"
 #endif
 #if UI_STEP_COUNTER
 			"\nsteps [on|off]"
+#endif
+#if COMPANION_HAS_VIBRO
+			"\nvibro [1-3]"
 #endif
 #if defined(ZEPHCORE_FALL_DETECTOR)
 			"\nget/set fall.sens (1-5)"
@@ -582,7 +592,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 	if (strcmp(line, "help ui") == 0) {
 		return ""
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-		       "buzz [on|off]\n"
+		       ZEPHCORE_BUZZ_USAGE "\n"
 #endif
 #if COMPANION_HAS_LEDS
 		       "leds [on|off]\n"
@@ -705,6 +715,11 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 	    strcmp(cmd, "sunset off") == 0) {
 		return true;
 	}
+#if COMPANION_HAS_VIBRO
+	if (strcmp(cmd, "vibro") == 0 || strncmp(cmd, "vibro ", 6) == 0) {
+		return true;
+	}
+#endif
 #if UI_HOUR_CHIME
 	if (strcmp(cmd, "hourbeep") == 0 || strcmp(cmd, "hourbeep on") == 0 ||
 	    strcmp(cmd, "hourbeep off") == 0) {
@@ -718,12 +733,12 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"get radio.fem.rxgain", "reboot", "shutdown y", "get name",
 		"get wifi.enabled", "get wifi.status", "get wifi.ip", "board", "ver",
 		"get role", "get public.key", "uptime", "tz",
-		"advert", "advert.zerohop", "findme", "sos",
+		"advert", "advert.zerohop", "findme", "happy", "sos",
 #if COMPANION_HAS_GPS
 		"tracking", "tracking on",
 		"tracking off", "nav", "wp list",
 #endif
-		"fall on", "fall off", "buzz on", "buzz off", "buzz",
+		"fall on", "fall off", "buzz on", "buzz off", "buzz vibrate", "buzz sound", "buzz",
 #if ZEPHCORE_HAS_LEDS
 		"leds on", "leds off", "leds",
 #endif

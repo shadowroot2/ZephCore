@@ -482,7 +482,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 		const cli_short_result r = cli_buzz_command(command, short_line, sizeof(short_line));
 
 		if (r == CLI_SHORT_OLD_FORM) {
-			strcpy(reply, "Error: use buzz [on|off]");
+			strcpy(reply, "Error: use " ZEPHCORE_BUZZ_USAGE);
 			return;
 		}
 		if (r == CLI_SHORT_REWRITTEN) {
@@ -1584,7 +1584,7 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		snprintf(reply, CLI_REPLY_SIZE, "> %u%%", (unsigned)_prefs->bl_brightness);
 #endif
 #if ZEPHCORE_HAS_NIGHT && IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
-	} else if (memcmp(config, "bl.night", 8) == 0) {
+	} else if (strcmp(config, "bl.night") == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %u%%", (unsigned)_prefs->bl_night);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
@@ -1864,7 +1864,9 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			strcpy(reply, "Error: 0 (silent), 1 (sound+vib), 2 (vibrate), 3 (sound) or default");
 		} else if ((mode == ZEPHCORE_BUZZER_VIBRATE || mode == ZEPHCORE_BUZZER_SOUND) &&
 			   !zephcore_buzzer_has_vibrate()) {
-			strcpy(reply, "Error: no vibration motor on this board - use 0 or 1");
+			strcpy(reply, ZEPHCORE_HAS_HAPTIC && !ZEPHCORE_HAS_BUZZER ?
+				"Error: no buzzer on this board - use on or off" :
+				"Error: no vibration motor on this board - use on or off");
 		} else {
 			_prefs->buzzer_quiet = zephcore_buzzer_prefs_from_mode((uint8_t)mode);
 			zephcore_buzzer_set_mode((uint8_t)mode, false);

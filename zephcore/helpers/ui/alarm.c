@@ -6,7 +6,7 @@
 
 #include "alarm.h"
 #include "buzzer.h"
-#include "haptic.h"
+#include "new_year.h"
 #include "ui_task.h"
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 #include "display.h"
@@ -35,7 +35,7 @@ bool alarm_chime(void)
 
 static void chime_tick(uint32_t prev, uint32_t local)
 {
-	if (chime_on && chime_due(prev, local)) {
+	if (chime_on && chime_due(prev, local) && new_year_lead_s(prev) == 0 && !new_year_playing()) {
 		buzzer_play_chime((int)(local / 3600U % 24U));
 	}
 }
@@ -192,13 +192,13 @@ static void ring_start(uint8_t idx)
 	atomic_set(&ring, idx + 1);
 	ring_until = k_uptime_get() + ALARM_RING_S * 1000LL;
 	LOG_INF("alarm %u rings", idx + 1U);
-	buzzer_play_force(ring_tune(idx));
+	buzzer_play_tune(ring_tune(idx), true, false);
 	k_work_reschedule(&ring_work, K_NO_WAIT);
 }
 
-/* On the system workqueue, with the rendering: keeps the tune going and
- * the display, if any, lit, its backlight blinking twice a second, until a
- * press or ALARM_RING_S. */
+/* On the system workqueue, with the rendering: keeps the tune going, the
+ * lights on its beat, and the display, if any, on, until a press or
+ * ALARM_RING_S. */
 static void ring_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -212,15 +212,13 @@ static void ring_handler(struct k_work *work)
 		return;
 	}
 	if (!buzzer_is_playing()) {
-		buzzer_play_force(ring_tune(idx));
+		buzzer_play_tune(ring_tune(idx), true, false);
 	}
-	haptic_alert();
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (!mc_display_is_on()) {
 		mc_display_on();
 	}
 	mc_display_reset_auto_off();
-	mc_display_backlight_blink(2, true);
 	ui_request_render();
 #endif
 	k_work_reschedule(&ring_work, K_MSEC(RING_CHECK_MS));
@@ -309,7 +307,7 @@ void alarm_stop(void)
 void alarm_preview(uint8_t tune)
 {
 	if (tune < ALARM_TUNES && alarm_ringing() < 0) {
-		buzzer_play_force(tunes[tune]);
+		buzzer_play_tune(tunes[tune], false, false);
 	}
 }
 

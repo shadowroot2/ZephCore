@@ -30,7 +30,7 @@
 #include <ZephyrSensorManager.h>
 #include <adapters/board/ZephyrBoard.h>
 
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+#ifdef CONFIG_ZEPHCORE_UI_TUNE
 #include "buzzer.h"
 #endif
 
@@ -354,6 +354,11 @@ static void joystick_ui_input_cb(struct input_event *evt, void *user_data)
 	if (evt->type != INPUT_EV_KEY) {
 		return;
 	}
+#ifdef CONFIG_ZEPHCORE_UI_TUNE
+	if (buzzer_tune_input(evt->code, evt->value != 0)) {
+		return;
+	}
+#endif
 
 	/* Apply the joystick axis flip once, here, so every path below — the
 	 * long-press timers keyed on UP/DOWN included — sees the direction the
@@ -1252,9 +1257,7 @@ void JoystickUITask::newMsg(uint8_t path_len, const char *from_name, const char 
 	}
 	_next_refresh = 0;
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	if (!_app_connected) {
-		buzzer_play("MsgRcv3:d=4,o=6,b=200:32e,32g,32b,16c7");
-	}
+	buzzer_play_msg("MsgRcv3:d=4,o=6,b=200:32e,32g,32b,16c7", !_app_connected);
 #endif
 }
 
@@ -1285,9 +1288,7 @@ void JoystickUITask::newChannelMsg(const char *channel_name, const char *text,
 	}
 	_next_refresh = 0;
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	if (!_app_connected) {
-		buzzer_play("kerplop:d=16,o=6,b=120:32g#,32c#");
-	}
+	buzzer_play_msg("kerplop:d=16,o=6,b=120:32g#,32c#", !_app_connected);
 #endif
 }
 

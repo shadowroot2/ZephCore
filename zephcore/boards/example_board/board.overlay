@@ -805,6 +805,7 @@ zephyr_udc0: &usbd {
  *                     pull-up; left floating it holds an AG3335 in reset
  *   gps-vrtc-enable   backup (VRTC) supply, kept on for warm starts
  *   gps-sleep-int, gps-rtc-int   AG3335 sleep / RTC interrupt pins (t1000_e)
+ *   gps-idle-int                 AG3352Q idle_int, low for the sleep command (thinknode_m8)
  *
  * Nothing else is needed for `set gps standby`: on every board a standby
  * longer than that limit (default one hour) is a full power-off, a shorter

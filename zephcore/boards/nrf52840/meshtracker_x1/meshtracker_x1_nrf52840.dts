@@ -56,6 +56,24 @@
 		};
 	};
 
+	/* The same RGB LED on pwm1, for mixed colours. While pwm1 is stopped the
+	 * pins follow the GPIO nodes above. 1 kHz. */
+	rgb_leds: rgb-leds {
+		compatible = "pwm-leds";
+
+		rgb_red: red {
+			pwms = <&pwm1 0 PWM_MSEC(1) PWM_POLARITY_NORMAL>;
+		};
+
+		rgb_green: green {
+			pwms = <&pwm1 1 PWM_MSEC(1) PWM_POLARITY_NORMAL>;
+		};
+
+		rgb_blue: blue {
+			pwms = <&pwm1 2 PWM_MSEC(1) PWM_POLARITY_NORMAL>;
+		};
+	};
+
 	buttons: buttons {
 		compatible = "gpio-keys";
 
@@ -72,6 +90,19 @@
 		};
 	};
 
+	/* Charger status input. gpio-keys supplies the typed `gpios` property
+	 * required by GPIO_DT_SPEC_GET; no input action uses it. */
+	charger_status: charger-status {
+		compatible = "gpio-keys";
+
+		/* Open drain: low while a charge runs, released when it ends. */
+		charge_active: charging {
+			gpios = <&gpio1 3 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			zephyr,code = <INPUT_KEY_F23>;
+			label = "Charger charging";
+		};
+	};
+
 	/* Short-press → KEY_A, long-press → KEY_F */
 	user_btn_longpress {
 		compatible = "zephyr,input-longpress";
@@ -82,13 +113,13 @@
 		long-delay-ms = <1000>;
 	};
 
-	/* 1 tap → page next, 2 → LED heartbeat, 3 → buzzer mute,
-	 * 4 → GPS on/off, 5 → flood advert */
+	/* As T1000-E: 1 tap → SOS arm, then flood advert after 3 s without a hold,
+	 * 2 → tracking, 3 → buzzer mode, 4 → LED heartbeat, 5 → GPS on/off */
 	user_btn_multitap {
 		compatible = "zephcore,input-multi-tap";
 		input-codes = <INPUT_KEY_A>;
-		tap-codes = <INPUT_KEY_1 INPUT_KEY_B INPUT_KEY_D INPUT_KEY_C INPUT_KEY_E>;
-		tap-delay-ms = <400>;
+		tap-codes = <INPUT_KEY_1 INPUT_KEY_H INPUT_KEY_D INPUT_KEY_B INPUT_KEY_C>;
+		tap-delay-ms = <500>;
 	};
 
 	/* P1.07 — 3V3 rail feeding the I2C sensors (barometer, haptic driver) */
@@ -186,7 +217,12 @@
 
 	aliases {
 		led0 = &led_green;
-		led1 = &led_red;
+		low-battery-led = &led_red;
+		lora-tx-led = &led_blue;
+		rgb-red = &rgb_red;
+		rgb-green = &rgb_green;
+		rgb-blue = &rgb_blue;
+		charge-active = &charge_active;
 		sw0 = &user_button;
 		watchdog0 = &wdt0;
 		buzzer = &buzzer;
@@ -251,6 +287,13 @@
 	status = "okay";
 };
 
+&pwm1 {
+	status = "okay";
+	pinctrl-0 = <&pwm1_default>;
+	pinctrl-1 = <&pwm1_sleep>;
+	pinctrl-names = "default", "sleep";
+};
+
 &pwm0 {
 	status = "okay";
 	pinctrl-0 = <&pwm0_default>;
@@ -270,7 +313,7 @@
 	pinctrl-names = "default", "sleep";
 
 	gnss: gnss {
-		compatible = "gnss-nmea-generic";
+		compatible = "airoha,ag3335", "gnss-nmea-generic";
 		/* ZephyrGPSManager powers the module up, then calls device_init() */
 		zephyr,deferred-init;
 	};
@@ -325,6 +368,9 @@
 		compatible = "ti,drv2605";
 		reg = <0x5a>;
 		actuator-mode = "LRA";
+		/* As upstream: FEEDBACK 0xB6, the chip's own values with the LRA bit. */
+		feedback-brake-factor = "4X";
+		loop-gain = "MEDIUM";
 		en-gpios = <&gpio1 5 GPIO_ACTIVE_HIGH>;
 		zephyr,deferred-init;
 	};

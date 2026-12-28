@@ -19,7 +19,8 @@ from scipy.signal import butter, sosfilt
 RATE = 16000
 WORDS = """ноль один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать
 четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать двадцать час часа часов
-тридцать сорок пятьдесят одна две минута минуты минут""".split() + ["время не установлено", "трэкинг", "звук", "свет", "джи-пи-эс",
+тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто сто одна две минута минуты минут
+процент процента процентов""".split() + ["время не установлено", "трэкинг", "звук", "свет", "джи-пи-эс",
                                                       "включён", "выключен"]
 
 # The hourly chime needs only the first of them; the rest are for CONFIG_ZEPHCORE_UI_VOICE_CLOCK.
@@ -100,7 +101,8 @@ def preview(clips, out_dir):
     out_dir.mkdir(parents=True, exist_ok=True)
     gap = np.zeros(RATE * 40 // 1000)
     for name, words in {"07-30": "семь часов тридцать минут", "21-42": "двадцать один час сорок две минуты",
-                        "13-05": "тринадцать часов пять минут"}.items():
+                        "13-05": "тринадцать часов пять минут",
+                        "85": "восемьдесят пять процентов"}.items():
         x = np.concatenate([np.concatenate([clips[w], gap]) for w in words.split()])
         write_wav(out_dir / f"{name}.wav", x * 0.8)
         # A guess at a small buzzer: little below 1.5 kHz, a peak near 3 kHz.

@@ -34,7 +34,7 @@
  *
  * Notification flow:
  *   LoRa RX → CompanionMesh → ui_notify(UI_EVENT_CONTACT_MSG)
- *     → buzzer_play(MELODY_MSG_CONTACT)
+ *     → buzzer_play_msg(MELODY_MSG_CONTACT)
  *     → mc_display_on() + render
  */
 
@@ -43,7 +43,7 @@
 #include <helpers/buzzer_gate.h>
 #include <time_sync.h>
 
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+#ifdef CONFIG_ZEPHCORE_UI_TUNE
 #include "buzzer.h"
 #endif
 
@@ -1894,8 +1894,8 @@ void ui_shutdown(void)
 
 	/* Shutdown melody — blocking wait is fine on this terminal path. */
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	buzzer_play(MELODY_SHUTDOWN);
-	while (buzzer_is_playing()) {
+	buzzer_play_with(MELODY_SHUTDOWN, HAPTIC_LONG_DOUBLE);
+	while (buzzer_is_playing() || haptic_is_playing()) {
 		k_sleep(K_MSEC(50));
 	}
 	buzzer_stop();
@@ -2182,6 +2182,19 @@ static bool alarm_input(const struct input_event *evt)
 static void ui_input_cb(struct input_event *evt, void *user_data)
 {
 	ARG_UNUSED(user_data);
+
+	/* The charger's lines are no presses. */
+	if (evt->type == INPUT_EV_KEY && evt->code >= INPUT_KEY_F22 && evt->code <= INPUT_KEY_F24) {
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+		mesh_charger_changed();
+#endif
+		return;
+	}
+#ifdef CONFIG_ZEPHCORE_UI_TUNE
+	if (evt->type == INPUT_EV_KEY && buzzer_tune_input(evt->code, evt->value != 0)) {
+		return;
+	}
+#endif
 
 #ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
 	if (evt->type == INPUT_EV_KEY && evt->code == INPUT_KEY_0 && evt->value) {
@@ -2755,7 +2768,7 @@ int ui_init(void)
 	gps_switch_read();
 
 	/* Initialize buzzer (optional - may not be present) */
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+#ifdef CONFIG_ZEPHCORE_UI_TUNE
 	ret = buzzer_init();
 	if (ret == 0) {
 		LOG_INF("buzzer ready");
@@ -2973,28 +2986,21 @@ void ui_notify(enum ui_event event)
 	case UI_EVENT_CONTACT_MSG:
 		is_msg_event = true;
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-		/* Only buzz if no phone is connected to receive the message */
-		if (!get_state()->app_connected) {
-			buzzer_play(MELODY_MSG_CONTACT);
-		}
+		buzzer_play_msg(MELODY_MSG_CONTACT, !get_state()->app_connected);
 #endif
 		break;
 
 	case UI_EVENT_CHANNEL_MSG:
 		is_msg_event = true;
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-		if (!get_state()->app_connected) {
-			buzzer_play(MELODY_MSG_CHANNEL);
-		}
+		buzzer_play_msg(MELODY_MSG_CHANNEL, !get_state()->app_connected);
 #endif
 		break;
 
 	case UI_EVENT_ROOM_MSG:
 		is_msg_event = true;
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-		if (!get_state()->app_connected) {
-			buzzer_play(MELODY_MSG_CHANNEL);
-		}
+		buzzer_play_msg(MELODY_MSG_CHANNEL, !get_state()->app_connected);
 #endif
 		break;
 
@@ -3021,7 +3027,7 @@ void ui_notify(enum ui_event event)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && !IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		/* No buzzer to announce a message (e-paper T-Echo): flash the
 		 * backlight twice so it is noticeable without a phone. */
-		mc_display_backlight_blink(2, false);
+		mc_display_backlight_blink(2);
 #endif
 	}
 

@@ -18,7 +18,7 @@
  *   the charger is programmed at boot by board_init.c, the IMU is unused
  * - Battery ADC on AIN3 (P0.05), divider gated by P0.25 (drive HIGH to read)
  * - TTP223 capacitive touch button (P1.04, active-HIGH)
- * - Haptic vibration motor (P0.22) exposed as the buzzer/notification output
+ * - Haptic vibration motor (P0.22) (vibration-motor alias)
  * - Single blue LED (P0.17, active-LOW, per variant.h)
  *
  * Power rail:
@@ -55,7 +55,7 @@
 		lora-tx-led = &led_blue;
 		sw0 = &touch_button;
 		watchdog0 = &wdt0;
-		buzzer = &buzzer;
+		vibration-motor = &vibration_motor;
 		gps-enable = &gps_enable_pin;
 	};
 
@@ -157,14 +157,12 @@
 		};
 	};
 
-	/* ---- Haptic motor as buzzer ----
-	 * The vibration motor (P0.22) stands in for a piezo buzzer: message and
-	 * key-feedback "beeps" become haptic pulses, which is what a wearable
-	 * wants. Driven from PWM0. */
-	pwmbuzzer {
+	/* ---- Vibration motor (P0.22, active-HIGH) ----
+	 * The board has no buzzer. The PWM0 duty sets the strength ("vibro"). */
+	pwm_motor {
 		compatible = "pwm-leds";
-		buzzer: buzzer {
-			pwms = <&pwm0 0 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
+		vibration_motor: vibration_motor {
+			pwms = <&pwm0 0 PWM_USEC(100) PWM_POLARITY_NORMAL>;
 		};
 	};
 

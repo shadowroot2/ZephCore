@@ -13,6 +13,32 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* The board has a vibration motor: the modes `buzz` takes. Host tests build no
+ * devicetree and no motor: their help has every display line too. */
+#if defined(__ZEPHYR__)
+#include <zephyr/devicetree.h>
+#define ZEPHCORE_HAS_HAPTIC \
+	(DT_HAS_COMPAT_STATUS_OKAY(ti_drv2605) || DT_HAS_ALIAS(vibration_motor))
+#define ZEPHCORE_HAS_BUZZER DT_HAS_ALIAS(buzzer)
+#elif !defined(ZEPHCORE_HAS_HAPTIC)
+#define ZEPHCORE_HAS_HAPTIC 0
+#define ZEPHCORE_HAS_BUZZER 1
+#endif
+#if ZEPHCORE_HAS_HAPTIC && ZEPHCORE_HAS_BUZZER
+#define ZEPHCORE_BUZZ_USAGE "buzz [on|off|vibrate|sound]"
+#else
+#define ZEPHCORE_BUZZ_USAGE "buzz [on|off]"
+#endif
+
+/* `vibro`: a companion with a motor to drive. */
+#if ZEPHCORE_HAS_HAPTIC && defined(CONFIG_ZEPHCORE_UI_BUZZER)
+#define COMPANION_HAS_VIBRO 1
+#else
+#define COMPANION_HAS_VIBRO 0
+#endif
+/* The strengths `vibro` takes: 1 weak .. 3 full. */
+#define HAPTIC_STRENGTH_MAX 3
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -57,7 +83,8 @@ void zephcore_buzzer_set_mode(uint8_t mode, bool deferred);
  * overridden in helpers/ui/buzzer.c. Call the setter, not this. */
 void zephcore_buzzer_apply(uint8_t mode, bool deferred);
 
-/** @return true if the board has a vibration motor. Weak false. */
+/** @return true if the board has a vibration motor beside the buzzer, so that
+ * the modes with only one of them mean something. Weak false. */
 bool zephcore_buzzer_has_vibrate(void);
 
 #ifdef __cplusplus

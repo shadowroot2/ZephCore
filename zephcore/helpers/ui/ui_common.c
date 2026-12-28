@@ -10,7 +10,9 @@
 #include "ui_task.h"
 
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
+#include "alarm.h"
 #include "buzzer.h"
+#include "new_year.h"
 #endif
 
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
@@ -21,6 +23,7 @@
 #include "led_gate.h"               /* shared with the LoRa TX LED */
 #include "ui_mesh_actions.h"
 #include <helpers/battery_curve.h>
+#include <helpers/rgb_wheel.h>
 
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/pwm.h>
@@ -38,6 +41,11 @@ LOG_MODULE_REGISTER(ui_led, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
 void ui_play_update_melody(bool ota)
 {
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
+	/* These start their tune again when it ends. */
+	new_year_stop();
+#if UI_ALARM_CLOCK
+	alarm_stop();
+#endif
 	buzzer_play(ota ? MELODY_OTA_ENTER : MELODY_DFU_ENTER);
 	while (buzzer_is_playing()) {
 		k_sleep(K_MSEC(50));
@@ -216,6 +224,16 @@ static const struct gpio_dt_spec s_charge_usb_detect =
 #define HAS_CHARGE_USB_DETECT 0
 #endif
 
+/* The charger's own "charging" output: a full cell is one it has finished,
+ * not the voltage alone, which a charge current raises. */
+#if HAS_M3_CHARGE_STATUS && DT_NODE_HAS_PROP(DT_ALIAS(charge_active), gpios)
+static const struct gpio_dt_spec s_charge_active =
+	GPIO_DT_SPEC_GET(DT_ALIAS(charge_active), gpios);
+#define HAS_CHARGE_ACTIVE 1
+#else
+#define HAS_CHARGE_ACTIVE 0
+#endif
+
 #define HAS_M3_STYLE_CHARGE_STATUS (HAS_M3_CHARGE_STATUS || HAS_TECHO_CHARGE_STATUS)
 
 #if defined(CONFIG_BOARD_T1000_E) && \
@@ -264,7 +282,8 @@ static const struct gpio_dt_spec s_led_enable =
 #define LED_ON_MS                      20  /* Normal pulse width */
 #define LED_ON_MSG_MS                 200  /* Pulse width when unread messages */
 #define LED_HEARTBEAT_BLINKS            1
-#if HAS_M3_STYLE_CHARGE_STATUS
+#define HAS_RGB_LED IS_ENABLED(CONFIG_ZEPHCORE_UI_RGB_LED)
+#if HAS_M3_STYLE_CHARGE_STATUS && !HAS_RGB_LED
 #define LED_UNREAD_BLINKS               2
 #else
 #define LED_UNREAD_BLINKS               1
@@ -281,6 +300,7 @@ static const struct gpio_dt_spec s_led_enable =
 #define LED_LOW_BATT_BLINKS              3
 #define LED_CHARGING_BLINK_MS          1000
 #define CHARGE_FULL_MV                 4190
+#define CHARGE_DONE_MIN_PCT              90  /* a charge that ended below it failed */
 #define CHARGE_PERCENT_SAMPLE_MS       30000U
 #define CHARGE_PERCENT_BLINK_MS          150
 #define CHARGE_PERCENT_BLINK_GAP_MS      200
@@ -302,6 +322,7 @@ static uint16_t s_heartbeat_on_ms;
 static bool s_heartbeat_low_batt_cycle;
 static bool s_heartbeat_charging_cycle;
 static bool s_heartbeat_started;  /* the works are initialised */
+static bool s_beat;               /* a tune has the LEDs (ui_led_beat()) */
 #if HAS_M3_STYLE_CHARGE_STATUS || HAS_T1000_CHARGE_STATUS
 static bool s_heartbeat_charge_percent_cycle;
 #endif
@@ -315,6 +336,76 @@ static bool s_tx_led_active;
 #if HAS_BLE_STATUS_LED
 static bool s_ble_enabled = true;
 static bool s_ble_connected;
+#endif
+
+#if HAS_RGB_LED
+/* The RGB LED's pins, through PWM for mixed colours. While the PWM is stopped
+ * (every channel 0) the GPIO LEDs above drive them. */
+#define RGB_SWEEP_MS      800  /* a new message, as upstream */
+#define RGB_SWEEP_STEP_MS  20
+#define RGB_AMBER_GREEN    90  /* of 255, with red full: unread messages, as upstream */
+
+static const struct pwm_dt_spec s_rgb[] = {
+	PWM_DT_SPEC_GET(DT_ALIAS(rgb_red)),
+	PWM_DT_SPEC_GET(DT_ALIAS(rgb_green)),
+	PWM_DT_SPEC_GET(DT_ALIAS(rgb_blue)),
+};
+static bool s_rgb_amber;
+static bool s_rgb_sweep;
+static int64_t s_rgb_sweep_start;
+
+static void rgb_sweep_work_handler(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(s_rgb_sweep_work, rgb_sweep_work_handler);
+
+/* 255 stays under a full period: at 100 % the driver leaves the pin itself on. */
+static void rgb_set(int channel, uint8_t level)
+{
+	(void)pwm_set_pulse_dt(&s_rgb[channel], s_rgb[channel].period / 256U * level);
+}
+
+/* Red and green only: blue stays with the LoRa TX LED. */
+static void rgb_amber(bool on)
+{
+	if (on != s_rgb_amber) {
+		s_rgb_amber = on;
+		rgb_set(0, on ? 255 : 0);
+		rgb_set(1, on ? RGB_AMBER_GREEN : 0);
+	}
+}
+
+static void rgb_off(void)
+{
+	s_rgb_amber = false;
+	s_rgb_sweep = false;
+	for (int i = 0; i < ARRAY_SIZE(s_rgb); i++) {
+		rgb_set(i, 0);
+	}
+}
+
+static void rgb_sweep_work_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	const int64_t elapsed = k_uptime_get() - s_rgb_sweep_start;
+	const bool charging = zephcore_led_status_priority_active();
+
+	if (!s_rgb_sweep) {
+		return;
+	}
+	if (elapsed >= RGB_SWEEP_MS || charging) {
+		rgb_off();
+		k_work_reschedule(&s_led_on_work, charging ? K_NO_WAIT :
+				  K_MSEC(LED_CYCLE_MS - RGB_SWEEP_MS));
+		return;
+	}
+
+	uint8_t rgb[ARRAY_SIZE(s_rgb)];
+
+	rgb_wheel((uint8_t)(elapsed * 255 / RGB_SWEEP_MS), rgb);
+	for (int i = 0; i < ARRAY_SIZE(s_rgb); i++) {
+		rgb_set(i, rgb[i]);
+	}
+	k_work_reschedule(&s_rgb_sweep_work, K_MSEC(RGB_SWEEP_STEP_MS));
+}
 #endif
 
 /*
@@ -403,7 +494,7 @@ enum m3_charge_state {
 static uint8_t s_m3_charge_pct;
 #endif
 
-#if HAS_CHARGE_USB_DETECT
+#if HAS_CHARGE_USB_DETECT || HAS_CHARGE_ACTIVE
 static bool m3_gpio_is_active(const struct gpio_dt_spec *spec)
 {
 	int level = gpio_pin_get_dt(spec);
@@ -448,8 +539,14 @@ static enum m3_charge_state m3_charge_state_get(void)
 		voltage_sampled = true;
 		s_m3_charge_pct = mv ? battery_curve_lookup(&battery_curve_default, mv) : 0;
 		/* Use each board's curve for full-charge indication. */
-		full_voltage = mv != 0 && s_m3_charge_pct == 100;
+		full_voltage = mv != 0 && s_m3_charge_pct >=
+			(HAS_CHARGE_ACTIVE ? CHARGE_DONE_MIN_PCT : 100);
 	}
+#if HAS_CHARGE_ACTIVE
+	if (m3_gpio_is_active(&s_charge_active)) {
+		return M3_CHARGE_ACTIVE;
+	}
+#endif
 	return full_voltage ? M3_CHARGE_FULL : M3_CHARGE_ACTIVE;
 #endif
 }
@@ -560,6 +657,10 @@ static void heartbeat_stop(void)
 	k_work_cancel_delayable(&s_led_on_work);
 	k_work_cancel_delayable(&s_led_off_work);
 	heartbeat_sequence_reset();
+#if HAS_RGB_LED
+	k_work_cancel_delayable(&s_rgb_sweep_work);
+	rgb_off();
+#endif
 	heartbeat_led_write(false);
 #if HAS_SEPARATE_LOW_BATTERY_LED
 	gpio_pin_set_dt(&s_low_battery_led, 0);
@@ -587,6 +688,9 @@ static void led_off_work_handler(struct k_work *work)
 	if (!zephcore_led_radio_holds_pin()) {
 		heartbeat_led_set(false);
 	}
+#if HAS_RGB_LED
+	rgb_amber(false);
+#endif
 
 #if HAS_MSG_LED
 	#if !defined(CONFIG_BOARD_THINKNODE_M1)
@@ -650,6 +754,16 @@ static void led_off_work_handler(struct k_work *work)
 static void led_on_work_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
+	if (s_beat) {
+		return;
+	}
+#if HAS_RGB_LED
+	if (s_rgb_sweep) {
+		k_work_reschedule(&s_led_on_work, K_MSEC(RGB_SWEEP_STEP_MS));
+		return;
+	}
+	rgb_amber(false);
+#endif
 #if HAS_T1000_CHARGE_STATUS
 	if (s_tx_led_active) {
 		if (t1000_charge_state_get() == T1000_CHARGE_NONE) {
@@ -742,6 +856,11 @@ static void led_on_work_handler(struct k_work *work)
 		#if HAS_BLE_STATUS_LED && !defined(CONFIG_BOARD_LILYGO_TECHO)
 		bool ble_waiting = s_ble_enabled && !s_ble_connected;
 		#endif
+#if HAS_RGB_LED
+		if (mc > 0 && !s_heartbeat_charging_cycle && !s_heartbeat_low_batt_cycle) {
+			rgb_amber(true);
+		} else
+#endif
 		#if defined(CONFIG_BOARD_LILYGO_TECHO) && HAS_MSG_LED && HAS_BLE_STATUS_LED
 		/* T-ECHO: green means unread, blue means no BLE peer, red means
 		 * connected and no unread messages. The cadence is unchanged. */
@@ -859,6 +978,11 @@ void ui_led_heartbeat_init(void)
 		LOG_INF("low-battery LED ready");
 	}
 #endif
+#if HAS_CHARGE_ACTIVE
+	if (gpio_is_ready_dt(&s_charge_active)) {
+		gpio_pin_configure_dt(&s_charge_active, GPIO_INPUT);
+	}
+#endif
 #if HAS_CHARGE_USB_DETECT
 	if (gpio_is_ready_dt(&s_charge_usb_detect)) {
 		gpio_pin_configure_dt(&s_charge_usb_detect, GPIO_INPUT);
@@ -890,6 +1014,97 @@ void ui_set_heartbeat_led(bool enabled)
 #else
 	(void)enabled;
 #endif
+}
+
+#define BEAT_LIGHT_GAP_MS   80    /* dark before the next note */
+#define BEAT_LIGHT_END_MS   1000  /* no note for this long: the tune is over */
+#define BEAT_LIGHT_HUE_STEP 32    /* of 256: eight colours in a round */
+
+static void beat_light_work_handler(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(s_beat_light_work, beat_light_work_handler);
+static bool s_beat_lit;
+
+static void beat_light(bool on)
+{
+	s_beat_lit = on;
+#if HAS_RGB_LED
+	static uint8_t hue;
+	uint8_t rgb[ARRAY_SIZE(s_rgb)] = { 0 };
+
+	if (on) {
+		rgb_wheel(hue, rgb);
+		hue += BEAT_LIGHT_HUE_STEP;
+	}
+	for (int i = 0; i < ARRAY_SIZE(s_rgb); i++) {
+		rgb_set(i, rgb[i]);
+	}
+#elif HAS_MSG_LED
+	/* Two LEDs take the notes in turn. */
+	static bool second = true;
+
+	if (on) {
+		second = !second;
+	}
+	heartbeat_led_set(on && !second);
+	if (!zephcore_led_radio_holds_pin()) {
+		gpio_pin_set_dt(&s_msg_led, on && second);
+	}
+#elif HAS_ANY_HEARTBEAT_LED
+	heartbeat_led_set(on);
+#endif
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY)
+	mc_display_backlight_beat(on);
+#endif
+}
+
+/* The end of a note's light, then, with no note after it, of the tune. */
+static void beat_light_work_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	if (s_beat_lit) {
+		beat_light(false);
+		k_work_reschedule(&s_beat_light_work, K_MSEC(BEAT_LIGHT_END_MS));
+		return;
+	}
+#if HAS_ANY_HEARTBEAT_LED
+	s_beat = false;
+	ui_set_heartbeat_led(!zephcore_leds_disabled());
+#endif
+#if defined(CONFIG_ZEPHCORE_UI_DISPLAY)
+	mc_display_backlight_beat_end();
+#endif
+}
+
+void ui_led_beat(uint32_t note_ms)
+{
+#if HAS_ANY_HEARTBEAT_LED
+	if (!s_heartbeat_started) {
+		return;
+	}
+	if (!s_beat) {
+		s_beat = true;
+		k_work_cancel_delayable(&s_led_on_work);
+		k_work_cancel_delayable(&s_led_off_work);
+#if defined(CONFIG_BOARD_T1000_E)
+		k_work_cancel_delayable(&s_msg_blink_work);
+#endif
+		heartbeat_sequence_reset();
+		heartbeat_led_set(false);
+#if HAS_RGB_LED
+		k_work_cancel_delayable(&s_rgb_sweep_work);
+		rgb_off();
+#endif
+#if HAS_MSG_LED
+		gpio_pin_set_dt(&s_msg_led, 0);
+#endif
+#if HAS_BLE_STATUS_LED
+		gpio_pin_set_dt(&s_ble_status_led, 0);
+#endif
+	}
+#endif
+	beat_light(true);
+	k_work_reschedule(&s_beat_light_work,
+			  K_MSEC(note_ms - MIN(BEAT_LIGHT_GAP_MS, note_ms / 2U)));
 }
 
 void ui_led_set_ble_connected(bool connected)
@@ -990,7 +1205,7 @@ static void t1000_led_flash_pattern(uint8_t count)
 void ui_led_flash_msg(void)
 {
 #if HAS_ANY_HEARTBEAT_LED
-	if (zephcore_leds_hb_mode() == LEDS_HB_OFF ||
+	if (s_beat || zephcore_leds_hb_mode() == LEDS_HB_OFF ||
 	    zephcore_leds_hb_mode() == LEDS_HB_HB ||
 	    zephcore_led_status_priority_active()) {
 		return;
@@ -1005,6 +1220,10 @@ void ui_led_flash_msg(void)
 		heartbeat_sequence_reset();
 #if defined(CONFIG_BOARD_T1000_E)
 		t1000_led_flash_pattern(LED_MSG_BLINKS);
+#elif HAS_RGB_LED
+		s_rgb_sweep_start = k_uptime_get();
+		s_rgb_sweep = true;
+		k_work_reschedule(&s_rgb_sweep_work, K_NO_WAIT);
 #else
 		heartbeat_led_set(true);
 		k_work_reschedule(&s_led_off_work, K_MSEC(LED_ON_MSG_MS));

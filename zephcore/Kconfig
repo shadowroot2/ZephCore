@@ -1265,6 +1265,17 @@ config ZEPHCORE_GPS_SAT_DIAG
 	  available — this option only adds the per-constellation evidence to
 	  its report.
 
+config ZEPHCORE_GPS_OFF_KEEPS_STATE
+	bool "Keep the GNSS receiver's state while the GPS is off"
+	depends on GNSS
+	default n
+	help
+	  `gps off`, and a standby past `gps standby`, use the backup sleep of an
+	  Airoha receiver with a switched backup supply, as upstream does, instead
+	  of cutting that supply: the next `gps on` is no cold start, but the
+	  receiver draws its backup current all the time. Power-off of the board
+	  still cuts it. For a board whose cold start was seen to take minutes.
+
 config ZEPHCORE_GPS_REAPPLY
 	bool "Re-send GNSS module settings after every GPS power-on"
 	depends on GNSS
@@ -1291,7 +1302,8 @@ config ZEPHCORE_GPS_REAPPLY
 	  boot-only: CFG-CFG saves it to the module's flash, and repeating it
 	  would wear that flash.
 
-	  No board list: every GNSS board gets it, and it is inert where it is
+	  No board list: every GNSS board gets it but one with an Airoha
+	  receiver, which is set up once, on the first boot. It is inert where it is
 	  not needed: receivers ignore the other families' sentences, and one
 	  that only went to standby (Wio Tracker L1's WAKEUP pin) is simply told
 	  what it already has. Costs under 130 UART bytes per wake.
@@ -1470,15 +1482,36 @@ config ZEPHCORE_UI_VOICE_CLOCK
 	  tap still arms the SOS hold. The tracking, sound, LED and GPS actions
 	  are confirmed in words too. "voice off" brings back the beeps and the
 	  advert. With ZEPHCORE_HEADLESS_SINGLE_TAP_TRACKING the two-tap advert
-	  says the time and the single tap keeps its action. Another 70 KB.
+	  says the time and the single tap keeps its action. Plugging the
+	  charger in or out says the charge in percent. Another 110 KB.
 
 config ZEPHCORE_UI_BUZZER
 	bool "Enable buzzer"
 	default y if $(dt_nodelabel_enabled,buzzer)
+	default y if $(dt_alias_enabled,vibration-motor)
 	select PWM
 	help
-	  Enable PWM buzzer with RTTTL melody support.
-	  Auto-enabled when a "buzzer" nodelabel exists in devicetree.
+	  Enable PWM buzzer with RTTTL melody support, and vibration.
+	  Auto-enabled when a "buzzer" nodelabel or a vibration-motor alias
+	  exists in devicetree.
+	  Pulls in CONFIG_PWM automatically.
+
+config ZEPHCORE_UI_TUNE
+	def_bool ZEPHCORE_UI_BUZZER || (ZEPHCORE_ROLE_COMPANION && ZEPHCORE_UI_DISPLAY && \
+		 ($(dt_nodelabel_enabled,disp_pwr_enable) || \
+		  $(dt_nodelabel_enabled,disp_backlight_pwm)))
+	help
+	  Set when the board can show findme: by a buzzer or a motor, or, on a
+	  companion without them, by its backlight on the beat of the silent tune.
+
+config ZEPHCORE_UI_RGB_LED
+	bool
+	default y if ZEPHCORE_ROLE_COMPANION && $(dt_alias_enabled,rgb-red) && \
+		     $(dt_alias_enabled,rgb-green) && $(dt_alias_enabled,rgb-blue)
+	select PWM
+	help
+	  Set when the devicetree has the rgb-red, rgb-green and rgb-blue PWM
+	  aliases: a new message is a hue sweep and unread messages blink amber.
 	  Pulls in CONFIG_PWM automatically.
 
 DT_CHOSEN_ZEPHCORE_DISPLAY := zephyr,display

@@ -676,6 +676,25 @@ TEST(pjson_chime, "UNIT-PJSON-030", "chime: off by default, kept in prefs.json, 
 	CHECK(b.chime == 0);
 }
 
+TEST(pjson_vibro, "UNIT-PJSON-VIBRO-001", "vibro: weak by default, kept in prefs.json, a bad byte back to weak") {
+	NodePrefs p = defaults();
+	CHECK(p.vibro == 1);
+
+	p.vibro = 2;
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, out));
+	CHECK(back.vibro == 2);
+
+	for (const char *json : {"{zc:{vibro:0}}", "{zc:{vibro:4}}"}) {
+		MemStream bad(json);
+		NodePrefs b = defaults();
+		CHECK(companionPrefsFromJson(b, bad));
+		CHECK(b.vibro == 1);
+	}
+}
+
 TEST(pjson_steps, "UNIT-PJSON-031", "steps: off by default, kept in prefs.json, a bad byte back to off") {
 	NodePrefs p = defaults();
 	CHECK(p.steps == 0);

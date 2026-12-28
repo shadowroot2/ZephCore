@@ -39,7 +39,7 @@ Bootloader is Adafruit UF2 / SoftDevice **s140 v6.1.1**, app @ `0x26000`
 | Charger         | SGM41562           | I2C1 @ 0x03 — set up at boot (`board_init.c`)  |
 | Battery         | ADC AIN3 (P0.05)   | divider enable P0.25 (HIGH to read)           |
 | Input           | TTP223 touch       | P1.04, active-HIGH                             |
-| Haptic          | vibration motor    | P0.22 (PWM0) — exposed as the buzzer output   |
+| Haptic          | vibration motor    | P0.22 (PWM0) — `vibration-motor` alias, no buzzer |
 | Peripheral rail | RT9080 LDO         | enable P0.14 (gates LoRa/OLED/GPS/QSPI)        |
 
 ## Pin map (from LilyGo `pin_config.h`)

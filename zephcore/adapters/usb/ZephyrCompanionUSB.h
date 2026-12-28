@@ -64,8 +64,10 @@ void zephcore_usb_companion_set_cli_line_cb(void (*cb)(const char *line));
 /**
  * Write a raw text reply to the USB CDC port (no V3 framing).
  * Used to send CLI responses when in text mode.
+ * Returns the bytes queued: fewer than len when the TX ring is full. on_tx_idle
+ * says when to send the rest.
  */
-void zephcore_usb_companion_write_text(const char *text, size_t len);
+size_t zephcore_usb_companion_write_text(const char *text, size_t len);
 
 /**
  * True when the USB session was opened by the text CLI rather than a binary
