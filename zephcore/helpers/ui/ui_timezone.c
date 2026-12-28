@@ -151,3 +151,11 @@ bool ui_minute_in_window(uint16_t minute, uint16_t start, uint16_t end)
 	}
 	return minute >= start || minute < end;
 }
+
+bool ui_night_now(bool enabled, uint16_t start, uint16_t end, uint32_t utc_epoch)
+{
+	if (!enabled || start == end || utc_epoch <= 1735689600U) {
+		return false;
+	}
+	return ui_minute_in_window((uint16_t)(ui_local_day_seconds(utc_epoch) / 60U), start, end);
+}

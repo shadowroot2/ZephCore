@@ -105,3 +105,20 @@ TEST(ui_backlight_window, "UNIT-UI-004", "Backlight times parse as H:MM or HH:MM
     CHECK(ui_minute_in_window(419, 1140, 420));
     CHECK(!ui_minute_in_window(420, 1140, 420) && !ui_minute_in_window(1139, 1140, 420));
 }
+
+TEST(ui_night_now, "UNIT-UI-036", "Night mode: on, a window and a set clock, local [start, end) across midnight") {
+    ui_set_timezone_offset_minutes(300);
+    const uint32_t day = 1767225600U - 300U * 60U; /* local 2026-01-01 00:00 at UTC+5 */
+    const uint16_t from = 23 * 60, to = 8 * 60;
+    CHECK(ui_night_now(true, from, to, day + 23U * 3600U));
+    CHECK(!ui_night_now(true, from, to, day + 23U * 3600U - 60U));
+    CHECK(ui_night_now(true, from, to, day + 86400U + 8U * 3600U - 60U));
+    CHECK(!ui_night_now(true, from, to, day + 86400U + 8U * 3600U));
+    CHECK(ui_night_now(true, from, to, day + 3U * 3600U));
+    CHECK(!ui_night_now(false, from, to, day + 23U * 3600U));
+    CHECK(!ui_night_now(true, from, from, day + 23U * 3600U));
+    CHECK(!ui_night_now(true, from, to, 1735689600U));
+    ui_set_timezone_offset_minutes(0);
+    CHECK(!ui_night_now(true, from, to, day + 23U * 3600U));
+    ui_set_timezone_offset_minutes(300);
+}

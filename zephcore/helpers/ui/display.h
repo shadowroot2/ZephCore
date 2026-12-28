@@ -174,18 +174,11 @@ void mc_display_set_backlight_pct(uint8_t pct);
 uint8_t mc_display_get_backlight_pct(void);
 
 /**
- * Night mode: with it enabled, in the night [start, end) (local minutes
- * since midnight, end < start wraps midnight, equal = no night) the
- * backlight lights at the night brightness (1..100 %, PWM only) and the
- * message blink, charge light, radio flash (zephcore_night_active()) and
- * buzzer stay off. mc_display_backlight_clock() feeds the UTC time it is
- * checked against; until a set clock arrives it is day.
+ * The backlight's brightness at night (led_gate.h night mode; 1..100 %, PWM
+ * only). At night the message blink and the charge light stay dark too.
  */
-void mc_display_set_night_window(uint16_t start_min, uint16_t end_min);
-void mc_display_set_night(bool enabled, uint8_t pct);
-bool mc_display_get_night_mode(void);
+void mc_display_set_night_pct(uint8_t pct);
 uint8_t mc_display_get_night_pct(void);
-void mc_display_backlight_clock(uint32_t utc_epoch);
 
 /* Charge light (CONFIG_ZEPHCORE_UI_CHARGE_BREATH): true runs the PWM
  * backlight's charge indication while the display is off (not when the
@@ -219,8 +212,6 @@ int mc_display_set_rotated(bool rotated);
  * @return true if the panel is currently rotated 180 degrees.
  */
 bool mc_display_is_rotated(void);
-/* The night of night mode, local minutes (start == end: no night). */
-void mc_display_get_night_window(uint16_t *start_min, uint16_t *end_min);
 
 /**
  * @return true when a raw RGB565-capable color panel is available for

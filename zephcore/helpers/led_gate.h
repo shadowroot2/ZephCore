@@ -21,6 +21,10 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <zephyr/sys/util.h>
+#if defined(__ZEPHYR__) && defined(CONFIG_ZEPHCORE_UI_DISPLAY)
+#include <helpers/ui/display.h>
+#endif
 
 /* The board has an LED the firmware drives. Without one there is no LEDs page
  * and no leds CLI. Host tests build no devicetree. */
@@ -116,11 +120,27 @@ void zephcore_leds_set_radio_mode(uint8_t mode);
 uint8_t zephcore_leds_hb_mode(void);
 void zephcore_leds_set_hb_mode(uint8_t mode);
 
-/* Night mode ("nightmode on" and inside the night window): the radio
- * activity flash stays dark and the buzzer silent. Set by the display layer,
- * which owns the window; read from any thread. */
+/* Night mode: a companion's, with something the night quiets (a buzzer or a
+ * backlight). The server roles have none. */
+#define ZEPHCORE_HAS_NIGHT (IS_ENABLED(CONFIG_ZEPHCORE_ROLE_COMPANION) && \
+	(IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER) || \
+	 (IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT)))
+
+/* Night mode ("nightmode", "night.start" .. "night.end", local time;
+ * ZEPHCORE_HAS_NIGHT): inside the window the radio activity flash, the
+ * message blink and the charge light stay dark, the buzzer is silent and a
+ * backlight dims. Day until zephcore_night_clock() brings a set clock. Set on
+ * the main thread; zephcore_night_active() reads from any thread and is false
+ * where there is no night mode. */
 bool zephcore_night_active(void);
-void zephcore_night_set(bool night);
+void zephcore_night_set_mode(bool enabled);
+bool zephcore_night_mode(void);
+void zephcore_night_set_window(uint16_t start_min, uint16_t end_min);
+void zephcore_night_get_window(uint16_t *start_min, uint16_t *end_min);
+void zephcore_night_clock(uint32_t utc_epoch);
+/* The night began (true) or ended, on the thread that moved it; weak, the
+ * display layer defines it. */
+void zephcore_night_changed(bool night);
 
 /*
  * Shared-pin arbitration: where `lora-tx-led` is `led0`, the radio holds the

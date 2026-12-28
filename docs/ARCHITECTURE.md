@@ -1532,8 +1532,8 @@ and are saved; the page reads its values back from the display layer (`mc_displa
 `clock.format`
 (`12|24`), `clock.snooze` (every board with the alarm clocks), `date.format` (`dd.mm.yyyy|yyyy-mm-dd`; the group lists no ranges in the app and remote help, which
 would not fit 158 bytes with them), and
-`clock.timeout` (the clock face delay, 5-300 s), while `bl [on|off]`, `bl.timeout`, `bl.night_start`/`bl.night_end`
-stay on every board with a controllable backlight and `bl.brightness` on every PWM one — the CLOCK page's Brightness has no CLI twin of its own: it is
+`clock.timeout` (the clock face delay, 5-300 s), while `bl [on|off]` and `bl.timeout`
+stay on every board with a controllable backlight, `nightmode`, `night.start`/`night.end` and `bl.night` on every companion with one or a buzzer (the server roles have no night mode), and `bl.brightness` on every PWM one — the CLOCK page's Brightness has no CLI twin of its own: it is
 `bl.brightness`.
 
 The **Backlight** page and the `bl [on|off]` command are one switch
@@ -1549,15 +1549,21 @@ ThinkNode M8); `MC_DISPLAY_HAS_BACKLIGHT` covers both. A PWM one lights at `bl.b
 1..100 %, default 100), and its Backlight page steps off -> 10 -> 20 ... 100 % -> off (`stepBacklightLevel()`),
 on the companion's mesh thread and on the server roles' main thread (`UI_ACTION_BL_STEP`). A backlight without
 PWM steps its page off -> 3 -> 5 -> 10 -> 15 -> 20 -> 30 -> 60 s -> off (`stepBacklightTimeout()`), the presets of
-the CLOCK page's Timeout (`bl_window_next_s()`, `helpers/backlight_steps.h`); its hint names the next one. The PWM needs an
+the CLOCK page's Timeout (`bl_window_next_s()`, `helpers/backlight_steps.h`); its hint names the next one. On a
+watch the CLOCK page's Backlight row of such a backlight is `bl on|off` alone (`MESH_SETTING_BACKLIGHT`): the
+window is the Timeout row's. The PWM needs an
 instance of its own: channels of one instance share the period, which the buzzer changes.
-`bl.night_start` .. `bl.night_end` (`night_start_min`, `night_end_min`, local minutes) is the night of
-night mode (`nightmode`, `night_mode`): with it on, in the night `display.c` lights a PWM backlight at `bl.night`
-(`bl_night`, 1..100 %, default 10) instead of `bl.brightness`, keeps the message blink and the charge light dark,
-and raises `zephcore_night_active()` (`led_gate.c`, every role), which keeps `ZephyrBoard`'s TX/RX flash dark and
-makes `buzzer_is_quiet()` true (vibration stays; `buzzer_play_force()` still sounds). It wraps midnight when
+`night.start` .. `night.end` (`night_start_min`, `night_end_min`, local minutes) is the night of
+night mode (`nightmode`, `night_mode`). It lives in `led_gate.c` (`zephcore_night_*()`), on every companion with a buzzer
+or a controllable backlight (`ZEPHCORE_HAS_NIGHT`, `led_gate.h`), T1000-E included; the repeater and the room
+server have none: with it on, in the night
+`zephcore_night_active()` keeps `ZephyrBoard`'s TX/RX flash dark and makes `buzzer_is_quiet()` true (the hourly
+chime too; vibration stays; `buzzer_play_force()` still sounds), and `display.c`, told through
+`zephcore_night_changed()`, lights a PWM backlight at `bl.night` (`bl_night`, 1..100 %, default 10) instead of
+`bl.brightness` and keeps the message blink and the charge light dark. The rule is `ui_night_now()`
+(`ui_timezone.c`, host-tested): it wraps midnight when
 the end is earlier, start equal to end is no night, and a clock that is not set is day. The window is
-checked against each clock push (`mc_display_backlight_clock()`, next to `ui_set_clock()` on both role loops),
+checked against each clock push (`zephcore_night_clock()`, next to `ui_set_clock()` in the companion loop),
 so it switches up to one push late. With `CONFIG_ZEPHCORE_UI_CHARGE_BREATH` (ThinkNode M8, which has no charge LED),
 while on external power (`ui_external_power_present()`, polled next to the clock push, full charge included) a
 PWM backlight **breathes** (on by default where there is a PWM backlight and no LED — none of `ZEPHCORE_HAS_LEDS`'s
@@ -1742,7 +1748,7 @@ behind it. A board with the clock face has no first (Messages) page, so no SOS p
 
 Non-blocking RTTTL parser on dedicated work queue. Predefined melodies for startup, shutdown, messages, ACKs. 2-second safety watchdog auto-silences on work queue stall.
 
-Boards with a DRV2605 haptic driver (`ti,drv2605` in DT) also vibrate on every notification — `buzzer_play()` pulses the motor. The two outputs share one setting, the notification mode, which lives in `helpers/buzzer_gate.c` (always linked, same pattern as `led_gate.c`, so the CLI resolves its symbols on boards that compile no buzzer). `set buzzer 0|1|2|3` and the 3-tap button action both drive it:
+Boards with a DRV2605 haptic driver (`ti,drv2605` in DT) also vibrate on every notification — `buzzer_play()` pulses the motor. The two outputs share one setting, the notification mode, which lives in `helpers/buzzer_gate.c` (always linked, same pattern as `led_gate.c`, so the CLI resolves its symbols on boards that compile no buzzer). `buzz on|off` (modes 1 and 0) and the 3-tap button action drive it:
 
 | Mode | Name | Buzzer | Motor |
 |------|------|--------|-------|

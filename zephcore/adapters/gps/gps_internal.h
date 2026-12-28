@@ -19,9 +19,10 @@
 #endif
 
 /* ========== GNSS Support ========== */
-#if DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
-	DT_HAS_COMPAT_STATUS_OKAY(quectel_lc76g) || \
-	DT_HAS_COMPAT_STATUS_OKAY(luatos_air530z)
+#if !defined(CONFIG_ZEPHCORE_NO_GPS) && \
+	(DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
+	 DT_HAS_COMPAT_STATUS_OKAY(quectel_lc76g) || \
+	 DT_HAS_COMPAT_STATUS_OKAY(luatos_air530z))
 #define HAS_GNSS 1
 #include <zephyr/drivers/gnss.h>
 #else

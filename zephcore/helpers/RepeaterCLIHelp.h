@@ -187,17 +187,13 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 	/* Backlight settings, reached from the last line of ui: the group list
 	 * has no room for it. */
 	REMOTE_HELP_STRING(ui_bl,
-		"nightmode [on|off]\n"
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		"get/set bl.brightness\n"
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		"get/set bl.charge [fade|on|off]\n"
 #endif
-#if MC_DISPLAY_HAS_BACKLIGHT_PWM
-		"get/set bl.night\n"
-#endif
-		"get/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout");
+		"get/set bl.timeout");
 #endif
 #endif
 	REMOTE_HELP_STRING(power,

@@ -638,8 +638,8 @@ static void settings_apply(uint32_t settings)
 		buzzer_play(on ? MELODY_TOGGLE_ON : MELODY_TOGGLE_OFF);
 #endif
 		if (on && p.night_start_min == p.night_end_min) {
-			settings_cli("set bl.night_start 23:00");
-			settings_cli("set bl.night_end 8:00");
+			settings_cli("set night.start 23:00");
+			settings_cli("set night.end 8:00");
 		}
 		settings_cli(on ? "nightmode on" : "nightmode off");
 	}
@@ -654,13 +654,13 @@ static void settings_apply(uint32_t settings)
 	if (settings & (BIT(MESH_SETTING_NIGHT_FROM) | BIT(MESH_SETTING_NIGHT_TO))) {
 		if (p.night_start_min == p.night_end_min) {
 			/* No night yet: 23:00 to 8:00 to start from. */
-			settings_cli("set bl.night_start 23:00");
-			settings_cli("set bl.night_end 8:00");
+			settings_cli("set night.start 23:00");
+			settings_cli("set night.end 8:00");
 		} else if (settings & BIT(MESH_SETTING_NIGHT_FROM)) {
-			settings_hhmm(line, sizeof(line), "bl.night_start", (uint16_t)((p.night_start_min + 30U) % 1440U));
+			settings_hhmm(line, sizeof(line), "night.start", (uint16_t)((p.night_start_min + 30U) % 1440U));
 			settings_cli(line);
 		} else {
-			settings_hhmm(line, sizeof(line), "bl.night_end", (uint16_t)((p.night_end_min + 30U) % 1440U));
+			settings_hhmm(line, sizeof(line), "night.end", (uint16_t)((p.night_end_min + 30U) % 1440U));
 			settings_cli(line);
 		}
 	}
@@ -691,6 +691,12 @@ static void settings_apply(uint32_t settings)
 		settings_cli(p.input_rotate ? "input.rotate off" : "input.rotate on");
 		settings_toggle_sound(s_mesh->prefs.input_rotate != 0);
 	}
+#if !MC_DISPLAY_HAS_BACKLIGHT_PWM
+	if (settings & BIT(MESH_SETTING_BACKLIGHT)) {
+		settings_cli(p.bl_timeout_ms != 0 ? "bl off" : "bl on");
+		settings_toggle_sound(s_mesh->prefs.bl_timeout_ms != 0);
+	}
+#endif
 	if (settings & BIT(MESH_SETTING_WRIST)) {
 		settings_cli(p.bl_wrist ? "bl.wrist off" : "bl.wrist on");
 		settings_toggle_sound(s_mesh->prefs.bl_wrist != 0);
@@ -1050,8 +1056,8 @@ extern "C" void mesh_housekeeping_ui_refresh(void)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	ui_set_tz(tz_offset_minutes(s_mesh->prefs.tz_offset));
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-	mc_display_backlight_clock(s_rtc_clock->getCurrentTime());
+#if ZEPHCORE_HAS_NIGHT
+	zephcore_night_clock(s_rtc_clock->getCurrentTime());
 #endif
 #if UI_HOUR_CHIME
 	[[maybe_unused]] int fired = alarm_tick(s_rtc_clock->getCurrentTime(),

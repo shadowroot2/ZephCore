@@ -2346,6 +2346,23 @@ static const char *clock_alarm_value(int idx, int item, char *buf, size_t len)
 #endif
 
 #if UI_WATCH
+#if ZEPHCORE_HAS_NIGHT
+/* Оповещения -> Ночной режим, Ночь с, Ночь до. */
+static const char *clock_night_value(int item, char *buf, size_t len)
+{
+	uint16_t start, end;
+
+	if (item == UI_CLK_NIGHT) {
+		return zephcore_night_mode() ? "ВКЛ" : "ВЫКЛ";
+	}
+	zephcore_night_get_window(&start, &end);
+	if (start == end) {
+		return "ВЫКЛ";
+	}
+	return clock_minute_text(item == UI_CLK_NIGHT_FROM ? start : end, buf, len);
+}
+#endif
+
 /* The CLOCK page. Level 0 and 1 list the sections (highlighted once
  * entered), level 2 a section's settings: the name left, the value right.
  * The backlight values are the display layer's, which every change goes
@@ -2368,23 +2385,11 @@ static const char *clock_bl_value(int item, char *buf, size_t len)
 	case UI_CLK_TIMEOUT:
 		snprintf(buf, len, "%uс", (unsigned)(mc_display_get_auto_off_window_ms() / 1000U));
 		return buf;
-	case UI_CLK_NIGHT:
-		return mc_display_get_night_mode() ? "ВКЛ" : "ВЫКЛ";
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 	case UI_CLK_NIGHT_LEVEL:
 		snprintf(buf, len, "%u%%", mc_display_get_night_pct());
 		return buf;
 #endif
-	case UI_CLK_NIGHT_FROM:
-	case UI_CLK_NIGHT_TO: {
-		uint16_t start, end;
-
-		mc_display_get_night_window(&start, &end);
-		if (start == end) {
-			return "ВЫКЛ";
-		}
-		return clock_minute_text(item == UI_CLK_NIGHT_FROM ? start : end, buf, len);
-	}
 #if UI_WRIST_WAKE
 	case UI_CLK_WRIST:
 		return state.wrist_wake ? "ВКЛ" : "ВЫКЛ";
@@ -2404,10 +2409,19 @@ static const char *clock_bl_value(int item, char *buf, size_t len)
 	}
 }
 
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 static const char *clock_alert_value(int item, char *buf, size_t len)
 {
 	switch (item) {
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+	case UI_CLK_ALERT_MODE:
+		return zephcore_buzzer_mode_audible(state.buzzer_mode) ? "ВКЛ" : "ВЫКЛ";
+#endif
+#if ZEPHCORE_HAS_NIGHT
+	case UI_CLK_NIGHT:
+	case UI_CLK_NIGHT_FROM:
+	case UI_CLK_NIGHT_TO:
+		return clock_night_value(item, buf, len);
+#endif
 #if UI_ALARMS
 	case UI_CLK_ALERT_CHIME:
 		return alarm_chime() ? "ВКЛ" : "ВЫКЛ";
@@ -2438,10 +2452,9 @@ static const char *clock_alert_value(int item, char *buf, size_t len)
 	default:
 		ARG_UNUSED(buf);
 		ARG_UNUSED(len);
-		return zephcore_buzzer_mode_audible(state.buzzer_mode) ? "ВКЛ" : "ВЫКЛ";
+		return "";
 	}
 }
-#endif
 
 #if UI_CLK_HAS_SCREEN
 static const char *clock_screen_value(int item)
@@ -2469,11 +2482,9 @@ static void render_clock_settings(void)
 		"Будильники",
 #endif
 		"Подсветка",
-#if UI_CLK_HAS_SCREEN
-		"Экран",
-#endif
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 		"Оповещения",
+#if UI_CLK_HAS_SCREEN
+		"Спец. возможности",
 #endif
 	};
 	static const char *const face_items[UI_CLK_FACE_ITEMS] = {
@@ -2489,7 +2500,6 @@ static void render_clock_settings(void)
 #else
 		"Подсветка",
 #endif
-		"Ночной режим", "Ночь с", "Ночь до",
 #if UI_WRIST_WAKE
 		"Подъём запястья",
 #endif
@@ -2501,7 +2511,18 @@ static void render_clock_settings(void)
 #endif
 	};
 	static const char *const alert_items[UI_CLK_ALERT_ITEMS] = {
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 		"Звук",
+#endif
+#if UI_CLK_HAS_FLASH
+		"Вспышка",
+#endif
+#if UI_HAS_FALL
+		"Падение", "Чувствит.",
+#endif
+#if ZEPHCORE_HAS_NIGHT
+		"Ночной режим", "Ночь с", "Ночь до",
+#endif
 #if UI_ALARMS
 		"Каждый час",
 #ifdef CONFIG_ZEPHCORE_UI_VOICE
@@ -2510,12 +2531,6 @@ static void render_clock_settings(void)
 #endif
 #ifndef ZEPHCORE_UI_SERVER
 		"Рассвет/закат",
-#endif
-#if UI_CLK_HAS_FLASH
-		"Вспышка",
-#endif
-#if UI_HAS_FALL
-		"Падение", "Чувствит.",
 #endif
 	};
 #if UI_CLK_HAS_SCREEN
@@ -2536,11 +2551,7 @@ static void render_clock_settings(void)
 	int y = CONTENT_Y;
 	bool in_items = state.clk_level >= 2;
 	bool face = state.clk_sec == UI_CLK_SEC_WATCHFACE;
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 	bool alerts = state.clk_sec == UI_CLK_SEC_ALERTS;
-#else
-	bool alerts = false;
-#endif
 #if UI_ALARMS
 	static const char *const alarm_items[MESH_ALARM_FIELDS] = {
 		"Включён", "Часы", "Минуты", "Повтор", "Мелодия"
@@ -2580,10 +2591,8 @@ static void render_clock_settings(void)
 			} else if (face) {
 				v = i == UI_CLK_TIME_FORMAT ? (state.clock_12h ? "AM/PM" : "24ч") :
 				    (state.date_iso ? "гггг-мм-дд" : "дд.мм.гггг");
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 			} else if (alerts) {
 				v = clock_alert_value(i, buf, sizeof(buf));
-#endif
 #if UI_CLK_HAS_SCREEN
 			} else if (screen) {
 				v = clock_screen_value(i);

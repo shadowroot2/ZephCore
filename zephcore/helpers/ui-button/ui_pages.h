@@ -102,11 +102,9 @@ enum ui_clk_section {
 	UI_CLK_SEC_ALARMS,	/* "Будильники": the alarms, each a level of its own */
 #endif
 	UI_CLK_SEC_BACKLIGHT,
+	UI_CLK_SEC_ALERTS,	/* Оповещения: each row where the board has its part */
 #if UI_CLK_HAS_SCREEN
-	UI_CLK_SEC_SCREEN,	/* display.rotate, input.rotate */
-#endif
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	UI_CLK_SEC_ALERTS,	/* the BUZZER page, moved here */
+	UI_CLK_SEC_SCREEN,	/* "Спец. возможности": display.rotate, input.rotate */
 #endif
 	UI_CLK_SECTIONS
 };
@@ -129,9 +127,6 @@ enum ui_clk_bl_item {
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 	UI_CLK_NIGHT_LEVEL,	/* bl.night: the backlight at night */
 #endif
-	UI_CLK_NIGHT,		/* nightmode on|off */
-	UI_CLK_NIGHT_FROM,	/* bl.night_start */
-	UI_CLK_NIGHT_TO,	/* bl.night_end */
 #if UI_WRIST_WAKE
 	UI_CLK_WRIST,		/* bl.wrist: light on a wrist raise */
 #endif
@@ -144,7 +139,21 @@ enum ui_clk_bl_item {
 	UI_CLK_BL_ITEMS
 };
 enum ui_clk_alert_item {
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 	UI_CLK_ALERT_MODE,	/* Buzzer: on <-> off */
+#endif
+#if UI_CLK_HAS_FLASH
+	UI_CLK_ALERT_FLASH,	/* the activity flash (leds.radio), the LEDS page */
+#endif
+#if UI_HAS_FALL
+	UI_CLK_ALERT_FALL,	/* fall on|off */
+	UI_CLK_ALERT_FALL_SENS,	/* fall.sens 1..5 */
+#endif
+#if ZEPHCORE_HAS_NIGHT
+	UI_CLK_NIGHT,		/* nightmode on|off */
+	UI_CLK_NIGHT_FROM,	/* night.start */
+	UI_CLK_NIGHT_TO,	/* night.end */
+#endif
 #if UI_ALARMS
 	UI_CLK_ALERT_CHIME,	/* chime: the hourly chime */
 #ifdef CONFIG_ZEPHCORE_UI_VOICE
@@ -153,13 +162,6 @@ enum ui_clk_alert_item {
 #endif
 #ifndef ZEPHCORE_UI_SERVER
 	UI_CLK_ALERT_SUN,	/* sunset on|off: sunrise and sunset notices */
-#endif
-#if UI_CLK_HAS_FLASH
-	UI_CLK_ALERT_FLASH,	/* the activity flash (leds.radio), the LEDS page */
-#endif
-#if UI_HAS_FALL
-	UI_CLK_ALERT_FALL,	/* fall on|off */
-	UI_CLK_ALERT_FALL_SENS,	/* fall.sens 1..5 */
 #endif
 	UI_CLK_ALERT_ITEMS
 };

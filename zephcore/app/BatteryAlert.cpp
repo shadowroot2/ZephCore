@@ -9,6 +9,7 @@
 #include <helpers/TrackingMessage.h>
 #include <helpers/UTF8Helpers.h>
 #include <helpers/battery_curve.h>
+#include <helpers/ui/ui_task.h>
 #include <mesh/Utils.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -245,13 +246,15 @@ bool BatteryAlert::handleCommand(const char* command, char* reply, mesh::MainBoa
 	if (groupCommand(command, reply, rng)) return true;
 	if (strcmp(command, "bat") == 0) {
 		const uint16_t mv = board.getBattMilliVolts();
-		char charge[24];
+		const bool charging = ui_external_power_present();
+		char charge[32];
 		if (mv != 0) {
-			snprintf(charge, sizeof(charge), "%u.%02u V (%u%%)", mv / 1000U,
+			snprintf(charge, sizeof(charge), "%u.%02u V (%u%%%s)", mv / 1000U,
 				 (mv % 1000U) / 10U,
-				 (unsigned)battery_curve_lookup(&battery_curve_default, mv));
+				 (unsigned)battery_curve_lookup(&battery_curve_default, mv),
+				 charging ? ", charging" : "");
 		} else {
-			strcpy(charge, "unavailable");
+			strcpy(charge, charging ? "unavailable, charging" : "unavailable");
 		}
 		char uptime[32];
 		formatUptime((uint64_t)k_uptime_get(), uptime, sizeof(uptime));

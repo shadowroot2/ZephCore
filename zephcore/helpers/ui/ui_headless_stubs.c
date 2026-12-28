@@ -201,9 +201,17 @@ WEAK void ui_set_battery_provider(uint16_t (*mv)(void), uint8_t (*pct)(void))
 	ARG_UNUSED(pct);
 }
 
+/* No UI, no charge-detect pin: USB presence comes from the board alone. */
+static bool (*s_power_source_provider)(void);
+
 WEAK void ui_set_power_source_provider(bool (*provider)(void))
 {
-	ARG_UNUSED(provider);
+	s_power_source_provider = provider;
+}
+
+WEAK bool ui_external_power_present(void)
+{
+	return s_power_source_provider && s_power_source_provider();
 }
 
 WEAK void ui_show_low_battery(bool hold) { ARG_UNUSED(hold); }

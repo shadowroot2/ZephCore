@@ -5254,16 +5254,13 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 #endif
 	    strcmp(line, "get multi.acks") == 0 ||
 	    strcmp(line, "set multi.acks") == 0 ||
-	    strncmp(line, "set multi.acks ", 15) == 0 ||
-	    strncmp(line, "set buzzer ", 11) == 0) return;
+	    strncmp(line, "set multi.acks ", 15) == 0) return;
 #if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	if (strcmp(line, "display.rotate") == 0 ||
 	    strncmp(line, "display.rotate ", 15) == 0 ||
 	    strcmp(line, "input.rotate") == 0 ||
 	    strncmp(line, "input.rotate ", 13) == 0) return;
 #endif
-	const char *aliased = companion_cli_alias_command(line);
-	if (aliased != nullptr) line = aliased;
 	if (strcmp(line, "shutdown") == 0) {
 		strcpy(reply, "To confirm use shutdown y");
 		return;
@@ -5647,10 +5644,13 @@ int main(void)
 	mc_display_set_auto_off_ms(companion_mesh.prefs.bl_timeout_ms);
 	mc_display_set_auto_off_window_ms(backlightWindowMs(companion_mesh.prefs));
 	mc_display_set_backlight_pct(companion_mesh.prefs.bl_brightness);
-	mc_display_set_night_window(companion_mesh.prefs.night_start_min,
-				    companion_mesh.prefs.night_end_min);
-	mc_display_set_night(companion_mesh.prefs.night_mode != 0, companion_mesh.prefs.bl_night);
+	mc_display_set_night_pct(companion_mesh.prefs.bl_night);
 	mc_display_set_charge_light(companion_mesh.prefs.charge_light);
+#endif
+#if ZEPHCORE_HAS_NIGHT
+	zephcore_night_set_window(companion_mesh.prefs.night_start_min,
+				  companion_mesh.prefs.night_end_min);
+	zephcore_night_set_mode(companion_mesh.prefs.night_mode != 0);
 #endif
 #if UI_ALARM_CLOCK
 	for (int i = 0; i < ALARM_COUNT; i++) {

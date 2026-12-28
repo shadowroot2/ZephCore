@@ -117,8 +117,8 @@ enum mesh_setting {
 	MESH_SETTING_TZ,		/* tz.offset: the next whole hour, -12..+14 */
 	MESH_SETTING_NIGHT,		/* nightmode on <-> off (23:00..8:00 if no window) */
 	MESH_SETTING_NIGHT_LEVEL,	/* bl.night: 5 -> 10 -> 20 -> 30 -> 50 % */
-	MESH_SETTING_NIGHT_FROM,	/* bl.night_start + 30 min */
-	MESH_SETTING_NIGHT_TO,		/* bl.night_end + 30 min */
+	MESH_SETTING_NIGHT_FROM,	/* night.start + 30 min */
+	MESH_SETTING_NIGHT_TO,		/* night.end + 30 min */
 	MESH_SETTING_FALL,		/* fall on <-> off */
 	MESH_SETTING_FALL_SENS,		/* fall.sens 1..5 */
 	MESH_SETTING_FLASH,		/* leds.radio: off -> tx -> rx -> all -> off */
@@ -131,6 +131,7 @@ enum mesh_setting {
 	MESH_SETTING_SUN,		/* sun on <-> off */
 	MESH_SETTING_VOICE,		/* voice on <-> off */
 	MESH_SETTING_SNOOZE,		/* clock.snooze: the next 5 min, 5..60 */
+	MESH_SETTING_BACKLIGHT,		/* bl on <-> off (a backlight without PWM) */
 };
 void mesh_setting_step(enum mesh_setting setting);
 /* The sunrise and sunset notices are on ("sunset"). */

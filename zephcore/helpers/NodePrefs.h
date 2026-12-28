@@ -244,7 +244,7 @@ struct NodePrefs {
 	uint8_t bl_brightness;
 
 	/* Local minutes since midnight the night of night mode runs from / until
-	 * ("bl.night_start", "bl.night_end"); equal = no night. */
+	 * ("night.start", "night.end"); equal = no night. */
 	uint16_t night_start_min;
 	uint16_t night_end_min;
 

@@ -18,6 +18,7 @@
 #define CONFIG_ZEPHCORE_RADIO_LR2021 1
 #define CONFIG_ZEPHCORE_UI_DISPLAY 1
 #define CONFIG_ZEPHCORE_UI_BUZZER 1
+#define CONFIG_ZEPHCORE_ROLE_COMPANION 1
 #define MC_DISPLAY_HAS_BACKLIGHT 1
 #define CONFIG_ZEPHCORE_WIFI_OTA 1
 #define CONFIG_ZEPHCORE_MEM_STATS 1
@@ -49,6 +50,7 @@
 #undef CONFIG_ZEPHCORE_RADIO_LR2021
 #undef CONFIG_ZEPHCORE_UI_DISPLAY
 #undef CONFIG_ZEPHCORE_UI_BUZZER
+#undef CONFIG_ZEPHCORE_ROLE_COMPANION
 #undef MC_DISPLAY_HAS_BACKLIGHT
 #undef CONFIG_ZEPHCORE_WIFI_OTA
 #undef CONFIG_ZEPHCORE_MEM_STATS
@@ -300,8 +302,7 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	                  "display.rotate [on|off]\ninput.rotate [on|off]\nleds [on|off]\n"
 	                  "get/set leds.brightness\nget/set leds.hb\nget/set leds.radio\n"
 	                  "get/set tz.offset\nhelp light") == 0);
-	CHECK(std::strcmp(repeater_remote_cli_help("help light"),
-	                  "nightmode [on|off]\nget/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout") == 0);
+	CHECK(std::strcmp(repeater_remote_cli_help("help light"), "get/set bl.timeout") == 0);
 	const char *gps_help = repeater_remote_cli_help("help gps");
 	CHECK(std::strstr(gps_help, "gps [on|off|once|sync|fix|fix_stats|period|firstfix|setloc|advert]\n") ==
 	      gps_help);
@@ -386,7 +387,11 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(std::strstr(app_ui, "leds [on|off]\n") != nullptr);
 	CHECK(std::strstr(app_ui, "leds [on|off]\n") < std::strstr(app_ui, "get/set"));
 	CHECK(std::strcmp(companion_app_cli_help("help light"),
-	                  "bl [on|off]\nnightmode [on|off]\nget/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout") == 0);
+	                  "bl [on|off]\nget/set bl.timeout") == 0);
+	CHECK(std::strstr(app_ui, "\nnightmode [on|off]\n") != nullptr);
+	CHECK(std::strstr(app_ui, "\nget/set night.end\nget/set night.start") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help ui"), "\nnightmode [on|off]\n") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help ui"), "get buzzer") == nullptr);
 	CHECK(!companion_remote_cli_command_allowed("set tracking.interval 10"));
 	CHECK(companion_remote_cli_command_allowed("get tracking.interval"));
 	CHECK(std::strcmp(companion_remote_cli_help("help cad"),
@@ -458,7 +463,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		"set wifi.enabled 0", "get bootloader.ver", "clock sync", "time 1700000000", "get tz.offset", "set tz.offset 5",
 		"get v.batteryalert", "set v.batteryalert 3400",
 		"get geo.radius", "set geo.radius 3000",
-		"get wifi.ssid", "clear stats", "start ota", "start dfu",
+		"get wifi.ssid", "clear stats", "start ota", "start dfu", "get buzzer",
 	};
 	for (const char *command : local_only) {
 		CHECK(!companion_remote_cli_command_allowed(command));
@@ -485,15 +490,22 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		CHECK(companion_remote_cli_command_allowed(command));
 	}
 }
-TEST(companion_cli_alias, "UNIT-CLI-004", "Bare buzz alias reports status via get; leds is CommonCLI's own") {
-	CHECK(companion_cli_alias_command("leds") == nullptr);
-	CHECK(companion_cli_alias_command("leds on") == nullptr);
-	CHECK(std::strcmp(companion_cli_alias_command("buzz on"), "set buzzer on") == 0);
-	CHECK(std::strcmp(companion_cli_alias_command("buzz off"), "set buzzer off") == 0);
-	CHECK(std::strcmp(companion_cli_alias_command("buzz"), "get buzzer") == 0);
-	CHECK(companion_cli_alias_command("leds.hb") == nullptr);
-	CHECK(companion_cli_alias_command("buzzer") == nullptr);
-	CHECK(companion_cli_alias_command("buzz on extra") == nullptr);
+TEST(cli_buzz_command, "UNIT-CLI-004", "buzz [on|off] is the buzzer setting's short command; get/set buzzer are refused") {
+	char out[48];
+
+	CHECK(cli_buzz_command("buzz", out, sizeof(out)) == CLI_SHORT_REWRITTEN);
+	CHECK(std::strcmp(out, "get buzzer") == 0);
+	CHECK(cli_buzz_command("buzz on", out, sizeof(out)) == CLI_SHORT_REWRITTEN);
+	CHECK(std::strcmp(out, "set buzzer on") == 0);
+	CHECK(cli_buzz_command("buzz off", out, sizeof(out)) == CLI_SHORT_REWRITTEN);
+	CHECK(std::strcmp(out, "set buzzer off") == 0);
+	for (const char *old : {"get buzzer", "set buzzer", "set buzzer 2", "set buzzer on"}) {
+		CHECK(cli_buzz_command(old, out, sizeof(out)) == CLI_SHORT_OLD_FORM);
+	}
+	for (const char *other : {"leds", "leds on", "buzzer", "buzz on extra", "buzz vibrate", "get buzzer.x"}) {
+		CHECK(cli_buzz_command(other, out, sizeof(out)) == CLI_SHORT_NONE);
+	}
+	CHECK(cli_buzz_command("buzz off", out, 8) == CLI_SHORT_NONE);
 }
 TEST(companion_cli_audio, "UNIT-CLI-003", "Remote companion CLI suppresses operation notifications") {
 	CHECK(!companion_cli_silent_notifications(0));

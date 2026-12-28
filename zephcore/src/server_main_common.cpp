@@ -939,9 +939,6 @@ static void server_event_loop(void)
 				ui_set_timezone_offset_minutes(tz_offset_minutes(server_role->prefs->tz_offset));
 				ui_set_tz(tz_offset_minutes(server_role->prefs->tz_offset));
 			}
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-			mc_display_backlight_clock(rtc_clock.getCurrentTime());
-#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH)
 			mc_display_backlight_breathe(ui_external_power_present());
 #endif
@@ -1139,8 +1136,6 @@ int server_main(const ServerRole &role)
 	mc_display_set_auto_off_ms(role.prefs->bl_timeout_ms);
 	mc_display_set_auto_off_window_ms(backlightWindowMs(*role.prefs));
 	mc_display_set_backlight_pct(role.prefs->bl_brightness);
-	mc_display_set_night_window(role.prefs->night_start_min, role.prefs->night_end_min);
-	mc_display_set_night(role.prefs->night_mode != 0, role.prefs->bl_night);
 	mc_display_set_charge_light(role.prefs->charge_light);
 #endif
 	ui_set_timezone_offset_minutes(tz_offset_minutes(role.prefs->tz_offset));

@@ -489,6 +489,16 @@ void ui_set_motion_wake(bool wrist_wanted, bool tap_wanted)
 #endif
 
 
+#if ZEPHCORE_HAS_NIGHT
+/* Ночной режим, Ночь с, Ночь до: the next value, in whichever section. */
+static void clock_night_step(int sel)
+{
+	mesh_setting_step(sel == UI_CLK_NIGHT ? MESH_SETTING_NIGHT :
+			  sel == UI_CLK_NIGHT_FROM ? MESH_SETTING_NIGHT_FROM :
+			  MESH_SETTING_NIGHT_TO);
+}
+#endif
+
 /* The CLOCK page, ENTER one level down: into the sections, into the
  * highlighted one, then the highlighted setting's next value (on the mesh
  * thread, which owns and saves the prefs). */
@@ -527,9 +537,22 @@ static void clock_settings_enter(void)
 		} else {
 			mesh_setting_step(MESH_SETTING_TZ);
 		}
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 	} else if (s->clk_sec == UI_CLK_SEC_ALERTS) {
 		switch (s->clk_sel) {
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		case UI_CLK_ALERT_MODE:
+			/* The watch's Buzzer is On or Off, a motor or not. */
+			action_buzzer_set(zephcore_buzzer_mode_audible(s->buzzer_mode) ?
+					  ZEPHCORE_BUZZER_OFF : ZEPHCORE_BUZZER_ON);
+			break;
+#endif
+#if ZEPHCORE_HAS_NIGHT
+		case UI_CLK_NIGHT:
+		case UI_CLK_NIGHT_FROM:
+		case UI_CLK_NIGHT_TO:
+			clock_night_step(s->clk_sel);
+			break;
+#endif
 #if UI_ALARMS
 		case UI_CLK_ALERT_CHIME:
 			mesh_setting_step(MESH_SETTING_CHIME);
@@ -559,12 +582,8 @@ static void clock_settings_enter(void)
 			break;
 #endif
 		default:
-			/* The watch's Buzzer is On or Off, a motor or not. */
-			action_buzzer_set(zephcore_buzzer_mode_audible(s->buzzer_mode) ?
-					  ZEPHCORE_BUZZER_OFF : ZEPHCORE_BUZZER_ON);
 			break;
 		}
-#endif
 #if UI_CLK_HAS_SCREEN
 	} else if (s->clk_sec == UI_CLK_SEC_SCREEN) {
 		switch (s->clk_sel) {
@@ -586,19 +605,15 @@ static void clock_settings_enter(void)
 	} else {
 		switch (s->clk_sel) {
 		case UI_CLK_BRIGHTNESS:
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
 			mesh_bl_timeout_toggle();
+#else
+			/* Подсветка: on <-> off; Таймаут steps the window. */
+			mesh_setting_step(MESH_SETTING_BACKLIGHT);
+#endif
 			break;
 		case UI_CLK_TIMEOUT:
 			mesh_bl_window_step();
-			break;
-		case UI_CLK_NIGHT:
-			mesh_setting_step(MESH_SETTING_NIGHT);
-			break;
-		case UI_CLK_NIGHT_FROM:
-			mesh_setting_step(MESH_SETTING_NIGHT_FROM);
-			break;
-		case UI_CLK_NIGHT_TO:
-			mesh_setting_step(MESH_SETTING_NIGHT_TO);
 			break;
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		case UI_CLK_NIGHT_LEVEL:
@@ -692,9 +707,7 @@ static void clock_settings_step(int dir)
 			(s->clk_level == 3 ? UI_CLK_ALARM_ITEMS : ALARM_COUNT) :
 #endif
 		s->clk_sec == UI_CLK_SEC_WATCHFACE ? UI_CLK_FACE_ITEMS :
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 		s->clk_sec == UI_CLK_SEC_ALERTS ? UI_CLK_ALERT_ITEMS :
-#endif
 #if UI_CLK_HAS_SCREEN
 		s->clk_sec == UI_CLK_SEC_SCREEN ? UI_CLK_SCREEN_ITEMS :
 #endif

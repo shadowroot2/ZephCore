@@ -20,7 +20,8 @@ LoRa CLI, capability оборудования и ограничения опас
 `CONFIG_ZEPHCORE_NO_GPS`) убирает из прошивки всё, что связано с приёмником:
 команды `gps` (статус), `gps on|off|once|sync|fix|fix_stats|period|firstfix`,
 `gps diag [on|off]`, `get gps diag`, `get/set gps duty|standby`, группы
-`nav` и `geo`, команды `tracking` и экраны GPS/NAV/TRACKING. Ручная позиция
+`nav` и `geo`, команды `tracking` и экраны GPS/NAV/TRACKING, а также сам драйвер
+GNSS (`CONFIG_GNSS=n`), даже если плата объявляет приёмник в devicetree. Ручная позиция
 остаётся — `get/set lat`, `get/set lon`, `gps setloc|advert` (приложение
 задаёт координаты ими). Одинаково для companion и repeater/room server.
 
@@ -270,11 +271,7 @@ help
 │  ├─ get/set tz.offset (при дисплее)
 │  └─ help light (при подсветке)
 ├─ light (при подсветке; в списке групп нет, ссылка — последняя строка ui)
-│  ├─ nightmode [on|off]
 │  ├─ get/set bl.brightness (1-100 %, при PWM-подсветке)
-│  ├─ get/set bl.night (1-100 %, при PWM-подсветке)
-│  ├─ get/set bl.night_end (Ч:ММ)
-│  ├─ get/set bl.night_start (Ч:ММ)
 │  └─ get/set bl.timeout (сек, e-paper frontlight; 0 = off)
 ├─ power
 │  ├─ power
@@ -353,8 +350,8 @@ help
   `lna-bypass-gpios` у радио.
 - SX127x не показывает `cad`, `radio.rxgain`, `rxduty` и `dc.restarts`.
 - LED-команды — при соответствующих светодиодах; `ui` скрыта без LED и дисплея.
-  `display.rotate` требует поддержки поворота панели; `bl [on|off]` и
-  `bl.timeout`, `bl.night_start`, `bl.night_end` и группа `light` — отдельной подсветки
+  `display.rotate` требует поддержки поворота панели; ночного режима (`nightmode`, `night.*`, `bl.night`)
+  у серверных ролей нет, он только у компаньона; `bl [on|off]`, `bl.timeout` и группа `light` — отдельной подсветки
   (`disp_pwr_enable` или `disp_backlight_pwm` в devicetree), `bl.brightness` — PWM-подсветки
   (`disp_backlight_pwm`);
   настройки часов (`clock.*`, `date.format`) — только у компаньона-часов (`UI_WATCH`, ThinkNode M1, M5, M8, LilyGo T-Echo),

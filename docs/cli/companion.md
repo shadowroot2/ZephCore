@@ -124,23 +124,22 @@ help
 │  ├─ display.rotate [on|off] (при дисплее)
 │  ├─ input.rotate [on|off] (при дисплее)
 │  ├─ leds [on|off] (при LED)
+│  ├─ nightmode [on|off] (при зуммере или подсветке)
 │  ├─ voice [on|off] (сборка с голосом)
 │  ├─ get/set leds.hb (при heartbeat LED)
-│  └─ get/set leds.radio (при LED)
+│  ├─ get/set leds.radio (при LED)
+│  └─ get/set night.end | night.start (при зуммере или подсветке)
 ├─ light (при подсветке)
 │  ├─ bl [on|off]
 │  ├─ bl.tap [on|off] (часы с SC7A20)
 │  ├─ bl.wrist [on|off] (часы с акселерометром)
-│  ├─ nightmode [on|off]
 │  ├─ get/set bl.brightness (при PWM-подсветке)
 │  ├─ get/set bl.charge [fade|on|off] (PWM-подсветка без светодиодов)
 │  ├─ get/set bl.night (при PWM-подсветке)
-│  ├─ get/set bl.night_end
-│  ├─ get/set bl.night_start
 │  └─ get/set bl.timeout
 ├─ clock
 │  ├─ clock sync
-│  ├─ hourbeep [on|off] (T1000-E; на платах с будильниками — в `alarm`)
+│  ├─ hourbeep [on|off] (зуммер: часы, M3, T1000-E и платы с будильником)
 │  ├─ sunset [on|off]
 │  ├─ time <epoch>
 │  ├─ tz
@@ -152,7 +151,6 @@ help
 ├─ alarm (зуммер: часы M1, M5, M8; без экрана с RTC: M3, R1 Neo, MeshTracker X1)
 │  ├─ alarm [1-5] [on|off]
 │  ├─ alarm stop
-│  ├─ hourbeep [on|off]
 │  ├─ get/set alarm.<n> (Ч:ММ)
 │  ├─ get/set alarm.<n>.days
 │  ├─ get/set alarm.<n>.name [текст]
@@ -255,17 +253,19 @@ help
 │  └─ get/set fall.sens (1-5)
 ├─ ui
 │  ├─ buzz [on|off] (при buzzer) | leds [on|off] (при LED)
+│  ├─ nightmode [on|off] (при зуммере или подсветке)
 │  ├─ voice [on|off] (сборка с голосом)
-│  └─ get/set leds.hb (при heartbeat LED) | leds.radio (при LED)
+│  ├─ get/set leds.hb (при heartbeat LED) | leds.radio (при LED)
+│  └─ get/set night.end | night.start (при зуммере или подсветке)
 ├─ light (при подсветке)
 │  ├─ bl [on|off]
-│  ├─ nightmode [on|off]
 │  ├─ get/set bl.brightness (при PWM-подсветке)
 │  ├─ get/set bl.charge [fade|on|off] (PWM-подсветка без светодиодов)
 │  ├─ get/set bl.night (при PWM-подсветке)
-│  └─ get/set bl.night_end | bl.night_start | bl.timeout
+│  └─ get/set bl.timeout
 ├─ clock
 │  ├─ sunset [on|off]
+│  ├─ hourbeep [on|off] (зуммер: часы, M3, T1000-E и платы с будильником)
 │  ├─ get/set clock.format [12|24] (часы-заставка)
 │  ├─ get/set clock.snooze (платы с будильником)
 │  ├─ get/set date.format [dd.mm.yyyy|yyyy-mm-dd] (часы-заставка)
@@ -362,11 +362,11 @@ M3-MAMA (`CONFIG_ZEPHCORE_REMOTE_FULL_CLI`) принимает по LoRa все 
 - `autoshutdown [on|off]` — без аргумента показывает, включено ли автоматическое выключение, порог, сообщение перед выключением и его группу (`autoshutdown: on, 3200 mV, alert on, group #zephcore (public)`); `on`/`off` включает и выключает его.
 - `get/set autoshutdown.threshold <mV>` — порог автоматического выключения, 2800..4200 мВ (с профилем LiPo, `CONFIG_ZEPHCORE_BATTERY_LIPO` (ThinkNode M1, M3, M8, T1000-E, LilyGo T-Echo) — по умолчанию 3300, от 3200: минимум платы, `CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MIN_MILLIVOLTS`; сохранённый порог ниже него при загрузке поднимается до него); при включённом автовыключении действует сразу. Только сборки с поддержкой автовыключения.
 - `autoshutdown.alert [on|off]` — без аргумента показывает, отправляется ли сообщение `Отключение!` перед автоматическим выключением и в какую группу (`autoshutdown.alert: on, group #zephcore (public)`, группа — `alerts.group`); `on`/`off` включает и выключает его (само автовыключение не трогает). Удалённо — только чтение.
-- `get/set buzzer off|on|vibrate|sound` — читает/задаёт режим уведомлений: выключено, звук и вибрация, только вибрация, только звук; зависит от оборудования.
+- `buzz [on|off]` — без аргумента показывает режим уведомлений (выключено, звук и вибрация, только вибрация, только звук), с аргументом включает или выключает звук. `get buzzer` и `set buzzer` отвечают `Error: use buzz [on|off]`.
 - `display.rotate [on|off]` — без аргумента выводит, развёрнут ли дисплей на 180°; `on|off` задаёт разворот; только поддерживаемые дисплеи.
 - `get/set bl.brightness` — читает/задаёт яркость PWM-подсветки, пока она горит, 1..100 % (по умолчанию 100); принимает и `40%`. Применяется сразу. На странице BACKLIGHT таких плат нажатие перебирает Выкл → 10 → 20 … 100 % → Выкл. Только платы с `disp_backlight_pwm` в devicetree (ThinkNode M8).
-- `nightmode [on|off]` — ночной режим (по умолчанию выключен): ночью подсветка горит на яркости `bl.night`, вспышки приёма/передачи, мигание о сообщении, индикация зарядки и звук выключены (вибрация остаётся).
-- `get/set bl.night_start`, `get/set bl.night_end` — начало и конец ночи по местному времени, формат `Ч:ММ` или `ЧЧ:ММ` (`23:00`, `8:00`); ответ `> 23:00`. По умолчанию `23:00`…`8:00`; начало равно концу — ночи нет. Пока время не установлено, ночи нет.
+- `nightmode [on|off]` — ночной режим (по умолчанию выключен; платы с зуммером или подсветкой, T1000-E тоже): ночью подсветка горит на яркости `bl.night`, вспышки приёма/передачи, мигание о сообщении, индикация зарядки и звук, включая сигнал каждый час, выключены (вибрация остаётся). Без аргумента и на `nightmode on|off` отвечает состоянием и окном ночи: `> on, 23:00-08:00`.
+- `get/set night.start`, `get/set night.end` (до 2026-12-28 — `bl.night_start`, `bl.night_end`) — начало и конец ночи по местному времени, формат `Ч:ММ` или `ЧЧ:ММ` (`23:00`, `8:00`); ответ `> 23:00`. По умолчанию `23:00`…`8:00`; начало равно концу — ночи нет. Пока время не установлено, ночи нет.
 - `get/set bl.night` — яркость PWM-подсветки ночью, 1-100 % (по умолчанию 10).
 - `get/set bl.timeout` — читает/задаёт окно авто-гашения подсветки после последнего нажатия, секунды (0..3600); `0` — подсветка не включается вовсе. По умолчанию 10 с. Только платы с отдельной подсветкой (e-paper frontlight); экран BACKLIGHT перед LEDS переключает on/off (со звуковым подтверждением, как LEDS) и при включении возвращает последнее выбранное окно.
 - `get/set clock.snooze` — на сколько минут откладывать будильник, любое целое 5..60 (по умолчанию 5). На часах тот же параметр меняет пункт Часы → Повтор будильника, шагом 5 минут. Действует со следующего откладывания. Сохраняется (`snooze`). Платы с будильником: ThinkNode M1, M3, M5, M8, Muzi Works R1 Neo, MeshTracker X1.
