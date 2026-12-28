@@ -89,10 +89,11 @@ void mc_display_backlight_off(void);
 void mc_display_backlight_blink(uint8_t times);
 
 /**
- * Hold the backlight lit or dark on a note of findme, whatever its setting, the
- * charge light aside; _end() puts it back where the display wants it.
+ * Hold the backlight lit or dark on a note of findme or an alarm, whatever its
+ * setting, the charge light aside, with @p full at full brightness; _end() puts it
+ * back where the display wants it.
  */
-void mc_display_backlight_beat(bool on);
+void mc_display_backlight_beat(bool on, bool full);
 void mc_display_backlight_beat_end(void);
 
 /**

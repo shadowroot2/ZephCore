@@ -358,7 +358,7 @@ static void beat_work_handler(struct k_work *work)
 	const int ms = (int)atomic_set(&beat_ms, 0);
 
 	if (ms != 0 && ctx.light) {
-		ui_led_beat(ms);
+		ui_led_beat(ms, ctx.any_key);
 	}
 	if (ms == 0) {
 		haptic_stop();

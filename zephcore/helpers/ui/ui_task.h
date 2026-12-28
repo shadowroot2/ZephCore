@@ -381,10 +381,10 @@ void ui_led_flash_msg(void);
 /**
  * Light a note of findme or an alarm on the LED (an RGB one in the next colour,
  * two LEDs in turn) and on the backlight: past `leds off`, night mode and the charge
- * and low-battery lights, which come back a second after the last note. On the
- * system workqueue.
+ * and low-battery lights, which come back a second after the last note. @p full
+ * blinks the backlight at full brightness. On the system workqueue.
  */
-void ui_led_beat(uint32_t note_ms);
+void ui_led_beat(uint32_t note_ms, bool full);
 
 void ui_led_force_tx(void);
 void ui_led_confirm_state(bool enabled);

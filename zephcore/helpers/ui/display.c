@@ -148,16 +148,20 @@ static const struct device *backlight_reg;
 static bool backlight_on;
 
 /* Optional PWM backlight: lit at backlight_pct of full duty, night_pct at
- * night. */
+ * night, full on the notes of findme. */
 #define CHARGE_BREATH (MC_DISPLAY_HAS_BACKLIGHT_PWM && IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH))
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 static const struct pwm_dt_spec backlight_pwm =
 	PWM_DT_SPEC_GET(DT_NODELABEL(disp_backlight_pwm));
 static uint8_t backlight_pct = 100;
 static uint8_t night_pct = 10;
+static bool beat_full;
 
 static uint8_t lit_pct(void)
 {
+	if (beat_full) {
+		return 100;
+	}
 	return zephcore_night_active() ? night_pct : backlight_pct;
 }
 #endif
@@ -367,7 +371,7 @@ void ui_radio_flash(bool on)
 #endif
 }
 
-void mc_display_backlight_beat(bool on)
+void mc_display_backlight_beat(bool on, bool full)
 {
 	if (!disp_initialized) {
 		return;
@@ -378,10 +382,15 @@ void mc_display_backlight_beat(bool on)
 	k_mutex_lock(&breath_lock, K_FOREVER);
 	k_work_cancel_delayable(&breath_work);
 #endif
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	beat_full = full;
+#else
+	ARG_UNUSED(full);
+#endif
 	backlight_set(on);
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
-	if (!on && pwm_is_ready_dt(&backlight_pwm)) {
-		backlight_pwm_write(false); /* the breath's duty */
+	if (pwm_is_ready_dt(&backlight_pwm)) {
+		backlight_pwm_write(on); /* over the breath's or another level's duty */
 	}
 #endif
 #if CHARGE_BREATH
@@ -391,7 +400,7 @@ void mc_display_backlight_beat(bool on)
 
 void mc_display_backlight_beat_end(void)
 {
-	mc_display_backlight_beat(disp_on && mc_display_get_auto_off_ms() > 0);
+	mc_display_backlight_beat(disp_on && mc_display_get_auto_off_ms() > 0, false);
 	breath_kick();
 }
 

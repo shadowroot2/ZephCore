@@ -1024,7 +1024,7 @@ static void beat_light_work_handler(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(s_beat_light_work, beat_light_work_handler);
 static bool s_beat_lit;
 
-static void beat_light(bool on)
+static void beat_light(bool on, bool full)
 {
 	s_beat_lit = on;
 #if HAS_RGB_LED
@@ -1053,7 +1053,9 @@ static void beat_light(bool on)
 	heartbeat_led_set(on);
 #endif
 #if defined(CONFIG_ZEPHCORE_UI_DISPLAY)
-	mc_display_backlight_beat(on);
+	mc_display_backlight_beat(on, full);
+#else
+	ARG_UNUSED(full);
 #endif
 }
 
@@ -1062,7 +1064,7 @@ static void beat_light_work_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
 	if (s_beat_lit) {
-		beat_light(false);
+		beat_light(false, false);
 		k_work_reschedule(&s_beat_light_work, K_MSEC(BEAT_LIGHT_END_MS));
 		return;
 	}
@@ -1075,7 +1077,7 @@ static void beat_light_work_handler(struct k_work *work)
 #endif
 }
 
-void ui_led_beat(uint32_t note_ms)
+void ui_led_beat(uint32_t note_ms, bool full)
 {
 #if HAS_ANY_HEARTBEAT_LED
 	if (!s_heartbeat_started) {
@@ -1102,7 +1104,7 @@ void ui_led_beat(uint32_t note_ms)
 #endif
 	}
 #endif
-	beat_light(true);
+	beat_light(true, full);
 	k_work_reschedule(&s_beat_light_work,
 			  K_MSEC(note_ms - MIN(BEAT_LIGHT_GAP_MS, note_ms / 2U)));
 }

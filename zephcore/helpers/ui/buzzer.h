@@ -122,7 +122,8 @@ void buzzer_play_msg(const char *rtttl, bool sound);
 
 /** A long tune (an alarm, findme) past the mute, the motor on its beat past
  * the notification mode; with @p light the LEDs and the backlight too;
- * with @p any_key a press of any key ends it (buzzer_tune_input()). */
+ * with @p any_key a press of any key ends it (buzzer_tune_input()) and the
+ * backlight blinks at full brightness. */
 void buzzer_play_tune(const char *rtttl, bool light, bool any_key);
 
 /** The one-button on/off actions, in the order of their beep counts. */
