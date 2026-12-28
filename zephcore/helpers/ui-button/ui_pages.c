@@ -1974,6 +1974,20 @@ static void fmt_duration(char *buf, size_t len, uint32_t secs)
 	}
 }
 
+/* "7 из 18": the satellites in the fix, of those the receiver sees (GSV). */
+static const char *gps_sats_str(char *buf, size_t len)
+{
+	struct gps_state_info gsi;
+
+	gps_get_state_info(&gsi);
+	if (gsi.visible_satellites >= state.gps_satellites && gsi.visible_satellites > 0) {
+		snprintf(buf, len, "%u из %u", state.gps_satellites, gsi.visible_satellites);
+	} else {
+		snprintf(buf, len, "%u", state.gps_satellites);
+	}
+	return buf;
+}
+
 static void render_gps(void)
 {
 	char buf[32];
@@ -2055,11 +2069,13 @@ static void render_gps(void)
 		lines[n][at++] = ',';
 		coord_e7_str(lines[n] + at, sizeof(lines[0]) - at, state.gps_lon_e7);
 		n++;
-		snprintf(lines[n++], sizeof(lines[0]), "Спутники: %u (FIX)", state.gps_satellites);
+		snprintf(lines[n++], sizeof(lines[0]), "Спутн: %s (FIX)",
+			 gps_sats_str(tbuf, sizeof(tbuf)));
 		snprintf(lines[n++], sizeof(lines[0]), "Высота: %d м", (int)(state.gps_alt_mm / 1000));
 	} else if (state.gps_enabled && state.gps_state == 2) {
 		/* Acquiring */
-		snprintf(lines[n++], sizeof(lines[0]), "Поиск... спутн: %u", state.gps_satellites);
+		snprintf(lines[n++], sizeof(lines[0]), "Поиск, спутн: %s",
+			 gps_sats_str(tbuf, sizeof(tbuf)));
 		if (state.gps_last_fix_age_s != UINT32_MAX) {
 			fmt_duration(tbuf, sizeof(tbuf), state.gps_last_fix_age_s);
 			snprintf(lines[n++], sizeof(lines[0]), "Фикс: %s назад", tbuf);

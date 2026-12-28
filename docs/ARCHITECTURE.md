@@ -1473,7 +1473,7 @@ and the bottom row in the 6x8 font at 3x. The top row has on the left a battery 
 terminal to the right, its inside filled to the charge from the left (`face_battery_draw()`, 30x13, 25 px at
 100 %), followed by the percentage, and in the right corner an icon for each thing that is on: BLE (the rune
 between dots while a BLE client is connected), tracking, geofence (`ui_set_geofence()`), navigation and the
-GPS (the pin filled while there is a fix) with the satellites in view, no number at 0 (drawn as last pushed,
+GPS (the pin filled while there is a fix) with the satellites in the fix, no number at 0 (drawn as last pushed,
 never a repaint of its own: it moves with the minute or any other redraw); no top bar or page dots. A new message count repaints the face silently with the display off, as it does the Messages page.
 It is not a page: navigation is unchanged. On the face a press with the display off only lights it and a press
 while it is lit takes the face down (both consumed like a wake, the delayed tap code included); on a two-button board with a
