@@ -401,7 +401,7 @@ static inline const char *companion_app_cli_help(const char *line)
 			"\nget/set night.end\nget/set night.start"
 #endif
 			;
-		static_assert(sizeof(ui) - 2 <= 172, "help ui must fit one app frame");
+		static_assert(sizeof(ui) <= 172 + 2, "help ui must fit one app frame");
 		return ui[0] ? ui + 1 : ui;
 	}
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
