@@ -165,20 +165,72 @@ static void gps_airoha_send(const char *cmd)
 #endif
 }
 
+#if HAS_GPS_IDLE_INT
+#define GPS_SLEEP_ACK_MS     100   /* sentences already on their way */
+#define GPS_SLEEP_QUIET_MS   1100  /* one 1 Hz NMEA cycle and a margin */
+#define GPS_SLEEP_SETTLE_MS  50
+#define GPS_SLEEP_ATTEMPTS   2
+#define GPS_NAV_SAVE_MS      1000  /* the flash write behind $PAIR511 */
+
+extern "C" uint32_t zephcore_gnss_rx_count(void) __attribute__((weak));
+
+/* No sentence parsed for a whole NMEA cycle: the module sleeps. */
+static bool gps_went_quiet(void)
+{
+	k_msleep(GPS_SLEEP_ACK_MS);
+	if (zephcore_gnss_rx_count == NULL) {
+		return true;
+	}
+
+	uint32_t base = zephcore_gnss_rx_count();
+	int64_t end = k_uptime_get() + GPS_SLEEP_QUIET_MS;
+
+	while (k_uptime_get() < end) {
+		k_msleep(20);
+		if (zephcore_gnss_rx_count() != base) {
+			return false;
+		}
+	}
+	return true;
+}
+#endif
+
 /* Upstream stop_gps(). The ack ($PAIR001,650,0) cannot be read here, the GNSS
  * driver owns the UART RX, so the command goes out blind and upstream's 50 ms
- * ack window plus 50 ms grace is waited out (Meshtastic's 100 + 50 with
- * idle_int). A missed command is a plain power cut. */
-static void gps_enter_backup_sleep(void)
+ * ack window plus 50 ms grace is waited out. With idle_int the core supply is
+ * cut only once the NMEA has stopped, as Meshtastic does it: the command can
+ * take longer than any ack window. A missed command is a plain power cut. */
+static void gps_enter_backup_sleep(bool save_nav)
 {
 	static const char pair_sleep[] = "$PAIR650,0*25\r\n";
+
+#if HAS_GPS_IDLE_INT
+	/* The ephemeris goes to flash first ($PAIR511). Not on a duty-cycle
+	 * sleep, which would wear the flash. */
+	if (save_nav) {
+		gps_airoha_send("$PAIR511*3F\r\n");
+		k_msleep(GPS_NAV_SAVE_MS);
+	}
+#else
+	ARG_UNUSED(save_nav);
+#endif
 
 #if !HAS_GPS_IDLE_INT
 	gpio_pin_configure_dt(&gps_vrtc_gpio, GPIO_OUTPUT_ACTIVE);
 	gpio_pin_configure_dt(&gps_rtcint_gpio, GPIO_OUTPUT_INACTIVE);
 #endif
+#if HAS_GPS_IDLE_INT
+	for (int i = 0; i < GPS_SLEEP_ATTEMPTS; i++) {
+		gps_airoha_send(pair_sleep);
+		if (gps_went_quiet()) {
+			break;
+		}
+	}
+	k_msleep(GPS_SLEEP_SETTLE_MS);
+#else
 	gps_airoha_send(pair_sleep);
-	k_msleep(HAS_GPS_IDLE_INT ? 150 : 100);
+	k_msleep(100);
+#endif
 	gpio_pin_configure_dt(&gps_enable_gpio, GPIO_OUTPUT_INACTIVE);
 	gps_module_on = false;
 	gps_backup_sleeping = true;
@@ -349,10 +401,12 @@ void gps_power_control(bool on, bool keep_vrtc)
 #if HAS_GPS_BACKUP_SLEEP
 		/* With no line that cuts the backup supply (ThinkNode M8) a full
 		 * power-off only loses the state: always the backup sleep there. */
+		const bool full_off = !keep_vrtc;
+
 		keep_vrtc = keep_vrtc || !HAS_GPS_VRTC ||
 			    IS_ENABLED(CONFIG_ZEPHCORE_GPS_OFF_KEEPS_STATE);
 		if (keep_vrtc && gps_module_on) {
-			gps_enter_backup_sleep();
+			gps_enter_backup_sleep(full_off);
 			return;
 		}
 		if (keep_vrtc && gps_backup_sleeping) {

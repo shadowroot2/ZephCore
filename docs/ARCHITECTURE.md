@@ -1040,7 +1040,9 @@ Loading also range-checks `freq`/`sf`/`bw` and falls back to the compile-time de
   an upgrade included, and never the PMTK/PCAS/UBX set: it stops the X1's NMEA output after one fix cycle
 - T1000-E / MeshTracker X1 (AG3335): multi-GPIO power sequencing; standby is the module's RTC backup sleep
   (`$PAIR650,0` before `GPS_EN` is cut, VRTC kept, a `GPS_RTC_INT` pulse wakes it). ThinkNode M8 (AG3352Q): the same
-  command, sent with `idle_int` (alias `gps-idle-int`) pulled low, and a reset pulse wakes it;
+  command, sent with `idle_int` (alias `gps-idle-int`) pulled low, `GPS_EN` cut only once
+  the NMEA has stopped (up to two attempts of 1.2 s on the main thread), and a reset pulse wakes it; before a full off
+  (`gps off`, not a duty-cycle sleep) `$PAIR511` first writes the ephemeris to the module's flash (1 s);
   its backup supply is not switched, so this sleep is its only off state, `gps off` included; the X1 does the same by
   `CONFIG_ZEPHCORE_GPS_OFF_KEEPS_STATE`, at the cost of the backup current while the GPS is off
 - Standby depth is decided from the duty interval alone, on every board: up to `prefs.gps_standby_max`

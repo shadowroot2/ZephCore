@@ -307,7 +307,9 @@ static void gnss_data_cb(const struct device *dev, const struct gnss_data *data)
 		data->info.fix_status, data->info.satellites_cnt, gps_current_state);
 
 	k_mutex_lock(&gps_mutex, K_FOREVER);
-	last_gnss_satellites = data->info.satellites_cnt;
+	/* Without a fix the parser leaves the count of the last one in place. */
+	last_gnss_satellites = data->info.fix_status == GNSS_FIX_STATUS_NO_FIX ?
+			       0 : data->info.satellites_cnt;
 
 	if (gps_fix_is_real(data->info.fix_status)) {
 		/* Reject (0,0): the parser can publish a valid fix status with lat/lon not
