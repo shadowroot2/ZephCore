@@ -19,6 +19,7 @@
 #include <zephyr/device.h>
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
+#include <helpers/tap_window.h>
 
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(input_multi_tap, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
@@ -26,9 +27,11 @@ LOG_MODULE_REGISTER(input_multi_tap, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
 struct multi_tap_config {
 	const struct device *input_dev;
 	const uint16_t *input_codes;
+	const uint16_t *press_codes;
 	const uint16_t *tap_codes;
 	uint32_t tap_delay_ms;
 	uint8_t num_input_codes;
+	uint8_t num_press_codes;
 	uint8_t num_tap_codes; /* max taps recognized (length of tap_codes) */
 };
 
@@ -63,6 +66,16 @@ static void multi_tap_deferred(struct k_work *work)
 	multi_tap_emit(data);
 }
 
+static bool code_in(uint16_t code, const uint16_t *codes, uint8_t count)
+{
+	for (int i = 0; i < count; i++) {
+		if (code == codes[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void __maybe_unused multi_tap_cb(struct input_event *evt, void *user_data)
 {
 	const struct device *dev = user_data;
@@ -82,29 +95,19 @@ static void __maybe_unused multi_tap_cb(struct input_event *evt, void *user_data
 		evt->code, cfg->num_input_codes,
 		cfg->num_input_codes > 0 ? cfg->input_codes[0] : 0);
 
-	/* Check if this is a watched input code */
-	bool found = false;
-
-	for (int i = 0; i < cfg->num_input_codes; i++) {
-		if (evt->code == cfg->input_codes[i]) {
-			found = true;
-			break;
-		}
-	}
-	if (!found) {
-		return;
-	}
-
-	data->tap_count++;
-	LOG_DBG("multi-tap: tap %u/%u", data->tap_count, cfg->num_tap_codes);
-
-	if (data->tap_count >= cfg->num_tap_codes) {
-		/* Reached max tap count — emit immediately, no point waiting */
+	switch (tap_window_press(&data->tap_count, cfg->num_tap_codes,
+				 code_in(evt->code, cfg->input_codes, cfg->num_input_codes),
+				 code_in(evt->code, cfg->press_codes, cfg->num_press_codes))) {
+	case TAP_EMIT:
 		k_work_cancel_delayable(&data->work);
 		multi_tap_emit(data);
-	} else {
-		/* Restart window timer */
+		break;
+	case TAP_RESTART:
+		LOG_DBG("multi-tap: tap %u/%u", data->tap_count, cfg->num_tap_codes);
 		k_work_reschedule(&data->work, K_MSEC(cfg->tap_delay_ms));
+		break;
+	default:
+		break;
 	}
 }
 
@@ -146,6 +149,8 @@ static int __maybe_unused multi_tap_init(const struct device *dev)
 	static const uint16_t multi_tap_input_codes_##inst[] =                                     \
 		DT_INST_PROP(inst, input_codes);                                                   \
 																																																	 \
+	static const uint16_t multi_tap_press_codes_##inst[] =                                     \
+		DT_INST_PROP(inst, press_codes);                                                   \
 	static const uint16_t multi_tap_codes_##inst[] =                                           \
 		DT_INST_PROP(inst, tap_codes);                                                     \
 																																																	 \
@@ -155,9 +160,11 @@ static int __maybe_unused multi_tap_init(const struct device *dev)
 		.input_dev = COND_CODE_1(DT_INST_NODE_HAS_PROP(inst, input),                      \
 			(DEVICE_DT_GET_OR_NULL(DT_INST_PHANDLE(inst, input))),                    \
 			(NULL)),                                                                   \
+		.press_codes = multi_tap_press_codes_##inst,                                       \
 		.input_codes = multi_tap_input_codes_##inst,                                       \
 		.tap_codes = multi_tap_codes_##inst,                                               \
 		.tap_delay_ms = DT_INST_PROP(inst, tap_delay_ms),                                  \
+		.num_press_codes = DT_INST_PROP_LEN(inst, press_codes),                            \
 		.num_input_codes = DT_INST_PROP_LEN(inst, input_codes),                            \
 		.num_tap_codes = DT_INST_PROP_LEN(inst, tap_codes),                                \
 	};                                                                                         \

@@ -845,10 +845,16 @@ if(CONFIG_ZEPHCORE_UI_MULTI_TAP)
   )
 endif()
 
-if(CONFIG_ZEPHCORE_UI_BUZZER)
+if(CONFIG_ZEPHCORE_UI_TUNE)
   target_sources(app PRIVATE
     helpers/ui/buzzer.c
     helpers/ui/haptic.c
+  )
+endif()
+
+if(CONFIG_ZEPHCORE_UI_VOICE)
+  target_sources(app PRIVATE
+    helpers/ui/voice_clock.c
   )
 endif()
 
@@ -860,10 +866,16 @@ if(CONFIG_ZEPHCORE_UI_CLOCK_FACE)
 endif()
 
 # Alarm clocks: a buzzer; the file holds code only under UI_ALARM_CLOCK
-# (ui_task.h), which also needs a watch or an RTC chip.
+# (ui_task.h), which also needs a watch or an RTC chip, or UI_HOUR_CHIME.
 if(CONFIG_ZEPHCORE_UI_BUZZER)
   target_sources(app PRIVATE
     helpers/ui/alarm.c
+  )
+endif()
+
+if(CONFIG_ZEPHCORE_UI_TUNE AND CONFIG_ZEPHCORE_ROLE_COMPANION)
+  target_sources(app PRIVATE
+    helpers/ui/new_year.c
   )
 endif()
 

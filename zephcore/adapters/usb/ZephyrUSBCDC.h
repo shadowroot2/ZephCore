@@ -52,6 +52,9 @@ bool zephcore_usbd_is_suspended(void);
 /* Register a callback fired on a bus suspend, resume or reset. */
 void zephcore_usbd_set_bus_cb(zephcore_usbd_cdc_bus_cb_t cb);
 
+/* Register a callback fired when USB power appears or goes, host or charger. */
+void zephcore_usbd_set_vbus_cb(zephcore_usbd_cdc_bus_cb_t cb);
+
 /* Detach from the USB bus (drop the D+ pull-up) so the host sees an unplug.
  * Call before a reset: a soft reset leaves the PHY attached on some SoCs, and
  * the host then keeps a stale endpoint open across the reboot. No-op if the

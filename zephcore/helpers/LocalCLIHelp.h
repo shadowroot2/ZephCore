@@ -9,6 +9,7 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/sys/util.h>
 #include <helpers/CompanionCLIHelp.h>
+#include <helpers/buzzer_gate.h>
 #include <helpers/pm_sleep_guard.h>
 #include <helpers/ChargeWaitPolicy.h>
 
@@ -27,9 +28,12 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
 #define CLI_BL_BRIGHTNESS_HELP "get/set bl.brightness (1-100 %)\r\n"
-#define CLI_BL_NIGHT_HELP "get/set bl.night (1-100 %)\r\n"
 #else
 #define CLI_BL_BRIGHTNESS_HELP ""
+#endif
+#if ZEPHCORE_HAS_NIGHT && IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
+#define CLI_BL_NIGHT_HELP "get/set bl.night (1-100 %)\r\n"
+#else
 #define CLI_BL_NIGHT_HELP ""
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
@@ -49,24 +53,39 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 #define CLI_BACKLIGHT_HELP CLI_BL_BRIGHTNESS_HELP CLI_BL_CHARGE_HELP \
-	CLI_BL_NIGHT_HELP "get/set bl.night_end (H:MM)\r\nget/set bl.night_start (H:MM)\r\n" \
-	"get/set bl.timeout (s)\r\n"
-#define CLI_BL_SWITCH_HELP "bl [on|off]\r\n" CLI_BL_TAP_HELP CLI_BL_WRIST_HELP "nightmode [on|off]\r\n"
+	CLI_BL_NIGHT_HELP "get/set bl.timeout (s)\r\n"
+#define CLI_BL_SWITCH_HELP "bl [on|off]\r\n" CLI_BL_TAP_HELP CLI_BL_WRIST_HELP
 #else
 #define CLI_BACKLIGHT_HELP ""
 #define CLI_BL_SWITCH_HELP ""
 #endif
+#if ZEPHCORE_HAS_NIGHT
+#define CLI_NIGHT_SWITCH_HELP "nightmode [on|off]\r\n"
+#define CLI_NIGHT_WINDOW_HELP "get/set night.end (H:MM)\r\nget/set night.start (H:MM)\r\n"
+#else
+#define CLI_NIGHT_SWITCH_HELP ""
+#define CLI_NIGHT_WINDOW_HELP ""
+#endif
 
+#if UI_ALARM_CLOCK
+#define CLI_SNOOZE_HELP "get/set clock.snooze [5-60 min]\r\n"
+#else
+#define CLI_SNOOZE_HELP ""
+#endif
 #if UI_WATCH
 #define CLI_CLOCK_FACE_HELP \
-	"get/set clock.format [12|24]\r\nget/set date.format [dd.mm.yyyy|yyyy-mm-dd]\r\n" \
+	"get/set clock.format [12|24]\r\n" CLI_SNOOZE_HELP "get/set date.format [dd.mm.yyyy|yyyy-mm-dd]\r\n" \
 	"get/set clock.timeout [off|5-300 s]\r\n"
 #else
-#define CLI_CLOCK_FACE_HELP ""
+#define CLI_CLOCK_FACE_HELP CLI_SNOOZE_HELP
+#endif
+#if UI_HOUR_CHIME
+#define CLI_CHIME_HELP "hourbeep [on|off]\r\n"
+#else
+#define CLI_CHIME_HELP ""
 #endif
 #if UI_ALARM_CLOCK
 #define CLI_ALARM_HELP "alarm [1-5] [on|off]\r\nalarm stop\r\n"
-#define CLI_CHIME_HELP "hourbeep [on|off]\r\n"
 #define CLI_ALARM_GETSET_HELP \
 	"get/set alarm.<n> (H:MM)\r\n" \
 	"get/set alarm.<n>.days [once|daily|weekdays|weekends|mo,tu,...]\r\n" \
@@ -74,7 +93,6 @@ static constexpr size_t REPEATER_CLI_TX_BUF_SIZE = 4096;
 	"get/set alarm.<n>.melody (1-6)\r\n"
 #else
 #define CLI_ALARM_HELP ""
-#define CLI_CHIME_HELP ""
 #define CLI_ALARM_GETSET_HELP ""
 #endif
 
@@ -102,7 +120,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		"fall [on|off]\r\n"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_TUNE)
 		"findme\r\n"
 #endif
 #if LOCAL_HELP_HAS_GPS
@@ -124,13 +142,20 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"geo [on|off|save|log]\r\n"
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-		"buzz [on|off]\r\n"
+		ZEPHCORE_BUZZ_USAGE "\r\n"
 #endif
 #if COMPANION_HAS_LEDS
 		"leds [on|off]\r\n"
 #endif
+#if COMPANION_HAS_VIBRO
+		"vibro [1-3]\r\n"
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE)
+		"voice [on|off]\r\n"
+#endif
 		"meshtimesync [on|off]\r\n"
 		CLI_BL_SWITCH_HELP
+		CLI_NIGHT_SWITCH_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		"display.rotate [on|off]\r\ninput.rotate [on|off]\r\n"
 #endif
@@ -185,6 +210,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 		"get/set lon\r\n"
 		"get/set name\r\n"
+		CLI_NIGHT_WINDOW_HELP
 #if defined(CONFIG_BOARD_HELTEC_WIFI_LORA32_V43)
 		"get/set output.power 22|28|default (nominal dBm)\r\n"
 #endif
@@ -242,6 +268,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"neighbors\r\n"
 		"neighbor.remove <pubkey>\r\n"
 		CLI_BL_SWITCH_HELP
+		CLI_NIGHT_SWITCH_HELP
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		"display.rotate [on|off]\r\n"
 #endif
@@ -402,6 +429,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set loop.detect\r\n"
 		"get/set multi.acks\r\n"
 		"get/set name\r\n"
+		CLI_NIGHT_WINDOW_HELP
 #if defined(CONFIG_BOARD_HELTEC_WIFI_LORA32_V43)
 		"get/set output.power [22|28|default] (nominal dBm)\r\n"
 #endif
@@ -475,6 +503,10 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"uptime\r\nadvert\r\nadvert.zerohop\r\n"
 		"clock\r\nclock sync\r\n"
 		CLI_BL_SWITCH_HELP
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+		ZEPHCORE_BUZZ_USAGE "\r\n"
+#endif
+		CLI_NIGHT_SWITCH_HELP
 		"display.rotate [on|off]\r\ninput.rotate [on|off]\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
 #if LOCAL_HELP_HAS_GPS
@@ -550,7 +582,9 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 #endif
 		"get/set lon\r\n"
 		"get/set loop.detect\r\nget/set multi.acks\r\n"
-		"get/set name\r\nget/set owner.info\r\nget/set path.hash.mode\r\n"
+		"get/set name\r\n"
+		CLI_NIGHT_WINDOW_HELP
+		"get/set owner.info\r\nget/set path.hash.mode\r\n"
 		"get/set prv.key\r\nget/set radio\r\nget/set radio.fem.rxgain\r\n"
 		"get/set radio.rxgain\r\nget/set repeat\r\n"
 #ifdef CONFIG_ZEPHCORE_MAX_UNSYNCED_POSTS

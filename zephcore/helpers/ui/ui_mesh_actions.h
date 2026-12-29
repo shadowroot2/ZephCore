@@ -56,6 +56,11 @@ void mesh_housekeeping_ui_refresh(void);
 void mesh_send_flood_advert(void);
 void mesh_send_zerohop_advert(void);
 void mesh_send_sos(void); /* ZEPHCORE: safety actions */
+void mesh_say_time(void); /* CONFIG_ZEPHCORE_UI_VOICE_CLOCK */
+/* An enum buzzer_toggle in words, once the action's settings are saved. */
+void mesh_say_toggle(int what, bool on);
+/* The charger was plugged in or out: the charge in words. */
+void mesh_charger_changed(void);
 bool mesh_sos_cancel_if_active(void);
 bool companion_sos_cancel_available(void);
 void mesh_fall_alarm_acknowledge(void);
@@ -114,8 +119,8 @@ enum mesh_setting {
 	MESH_SETTING_TZ,		/* tz.offset: the next whole hour, -12..+14 */
 	MESH_SETTING_NIGHT,		/* nightmode on <-> off (23:00..8:00 if no window) */
 	MESH_SETTING_NIGHT_LEVEL,	/* bl.night: 5 -> 10 -> 20 -> 30 -> 50 % */
-	MESH_SETTING_NIGHT_FROM,	/* bl.night_start + 30 min */
-	MESH_SETTING_NIGHT_TO,		/* bl.night_end + 30 min */
+	MESH_SETTING_NIGHT_FROM,	/* night.start + 30 min */
+	MESH_SETTING_NIGHT_TO,		/* night.end + 30 min */
 	MESH_SETTING_FALL,		/* fall on <-> off */
 	MESH_SETTING_FALL_SENS,		/* fall.sens 1..5 */
 	MESH_SETTING_FLASH,		/* leds.radio: off -> tx -> rx -> all -> off */
@@ -126,6 +131,9 @@ enum mesh_setting {
 	MESH_SETTING_CHIME,		/* chime on <-> off */
 	MESH_SETTING_STEPS,		/* steps on <-> off */
 	MESH_SETTING_SUN,		/* sun on <-> off */
+	MESH_SETTING_VOICE,		/* voice on <-> off */
+	MESH_SETTING_SNOOZE,		/* clock.snooze: the next 5 min, 5..60 */
+	MESH_SETTING_BACKLIGHT,		/* bl on <-> off (a backlight without PWM) */
 };
 void mesh_setting_step(enum mesh_setting setting);
 /* The sunrise and sunset notices are on ("sunset"). */

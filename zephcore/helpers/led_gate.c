@@ -5,6 +5,7 @@
  */
 
 #include "led_gate.h"
+#include "ui/ui_timezone.h"
 
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/kernel.h>
@@ -86,10 +87,58 @@ bool zephcore_night_active(void)
 	return atomic_get(&s_night) != 0;
 }
 
-void zephcore_night_set(bool night)
+#if ZEPHCORE_HAS_NIGHT
+static bool s_night_mode;
+static uint16_t s_night_start;
+static uint16_t s_night_end;
+static uint32_t s_night_clock;
+
+__weak void zephcore_night_changed(bool night)
 {
-	atomic_set(&s_night, night ? 1 : 0);
+	ARG_UNUSED(night);
 }
+
+static void night_apply(void)
+{
+	bool now = ui_night_now(s_night_mode, s_night_start, s_night_end, s_night_clock);
+
+	if (now == zephcore_night_active()) {
+		return;
+	}
+	atomic_set(&s_night, now ? 1 : 0);
+	zephcore_night_changed(now);
+}
+
+void zephcore_night_set_mode(bool enabled)
+{
+	s_night_mode = enabled;
+	night_apply();
+}
+
+bool zephcore_night_mode(void)
+{
+	return s_night_mode;
+}
+
+void zephcore_night_set_window(uint16_t start_min, uint16_t end_min)
+{
+	s_night_start = start_min;
+	s_night_end = end_min;
+	night_apply();
+}
+
+void zephcore_night_get_window(uint16_t *start_min, uint16_t *end_min)
+{
+	*start_min = s_night_start;
+	*end_min = s_night_end;
+}
+
+void zephcore_night_clock(uint32_t utc_epoch)
+{
+	s_night_clock = utc_epoch;
+	night_apply();
+}
+#endif
 
 static atomic_t s_led_brightness_pct = ATOMIC_INIT(ZEPHCORE_LED_DEFAULT_BRIGHTNESS_PCT);
 

@@ -64,8 +64,28 @@
 		};
 	};
 
+	/* The same RGB LED on pwm1, for mixed colours. While pwm1 is stopped the
+	 * pins follow the GPIO nodes above. 1 kHz. */
+	rgb_leds: rgb-leds {
+		compatible = "pwm-leds";
+
+		rgb_red: red {
+			pwms = <&pwm1 0 PWM_MSEC(1) PWM_POLARITY_INVERTED>;
+		};
+
+		rgb_green: green {
+			pwms = <&pwm1 1 PWM_MSEC(1) PWM_POLARITY_INVERTED>;
+		};
+
+		rgb_blue: blue {
+			pwms = <&pwm1 2 PWM_MSEC(1) PWM_POLARITY_INVERTED>;
+		};
+	};
+
 	buttons: buttons {
 		compatible = "gpio-keys";
+		/* A quick double tap opens the contact for less than the default 30 ms. */
+		debounce-interval-ms = <15>;
 
 		user_button: button_0 {
 			/* Active-low (USER_BTN_PRESSED = LOW), internal pull-up */
@@ -155,6 +175,9 @@
 		led0 = &led_green;
 		low-battery-led = &led_red;
 		lora-tx-led = &led_blue;
+		rgb-red = &rgb_red;
+		rgb-green = &rgb_green;
+		rgb-blue = &rgb_blue;
 		charge-detect = &charge_detect;
 		charge-usb-detect = &charge_usb_detect;
 		charge-full = &charge_full;
@@ -208,6 +231,13 @@
 };
 
 /* PWM0 for buzzer on P0.23 */
+&pwm1 {
+	status = "okay";
+	pinctrl-0 = <&pwm1_default>;
+	pinctrl-1 = <&pwm1_sleep>;
+	pinctrl-names = "default", "sleep";
+};
+
 &pwm0 {
 	status = "okay";
 	pinctrl-0 = <&pwm0_default>;

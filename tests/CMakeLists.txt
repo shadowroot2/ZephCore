@@ -35,7 +35,7 @@ add_executable(zephcore_unit
   unit/identity_tests.cpp
   unit/timesync_tests.cpp
   unit/clock_slew_tests.cpp
-  unit/helper_tests.cpp
+  unit/helper_tests.cpp unit/remote_full_cli_tests.cpp
   unit/tracking_backlog_tests.cpp
   unit/battery_stat_tests.cpp
   unit/timezone_tests.cpp
@@ -62,6 +62,7 @@ add_executable(zephcore_unit
   unit/steps_text_tests.cpp
   unit/alarm_rules_tests.cpp
   unit/sun_times_tests.cpp
+  unit/voice_clock_tests.cpp
   support/hash_capture.cpp
   support/identity_utils_boundary.cpp
   ${PRODUCTION}/src/Dispatcher.cpp

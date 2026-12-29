@@ -190,8 +190,10 @@ static int cliOnOff(const char* arg, int def_val) {
 #if UI_STEP_COUNTER
 #include <helpers/ui/steps.h>
 #endif
-#if UI_ALARM_CLOCK
+#if UI_HOUR_CHIME
 #include <helpers/ui/alarm.h>
+#endif
+#if UI_ALARM_CLOCK
 #include <helpers/UTF8Helpers.h>
 
 /* Hands one alarm's settings to the ringer. */
@@ -456,7 +458,7 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 #if UI_TAP_WAKE
 		"bl.tap",
 #endif
-#if UI_ALARM_CLOCK
+#if UI_HOUR_CHIME
 		"hourbeep",
 #endif
 		"display.rotate", "input.rotate",
@@ -475,6 +477,19 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 			break;
 		}
 	}
+#ifndef ZEPHCORE_REPEATER
+	if (command != short_line) {
+		const cli_short_result r = cli_buzz_command(command, short_line, sizeof(short_line));
+
+		if (r == CLI_SHORT_OLD_FORM) {
+			strcpy(reply, "Error: use " ZEPHCORE_BUZZ_USAGE);
+			return;
+		}
+		if (r == CLI_SHORT_REWRITTEN) {
+			command = short_line;
+		}
+	}
+#endif
 #if ZEPHCORE_HAS_GPS
 	/* "gps diag [on|off]": bare is upstream's diagnostics; on|off arms the
 	 * module-configuration report that "get gps diag" reads. */
@@ -517,16 +532,23 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 			 (unsigned)(backlightWindowMs(*_prefs) / 1000));
 		return;
 	}
+#endif
+#if ZEPHCORE_HAS_NIGHT
 	if (strcmp(command, "nightmode") == 0) {
-		strcpy(reply, _prefs->night_mode ? "> on" : "> off");
+		snprintf(reply, CLI_REPLY_SIZE, "> %s, %02u:%02u-%02u:%02u", _prefs->night_mode ? "on" : "off",
+			 (unsigned)(_prefs->night_start_min / 60), (unsigned)(_prefs->night_start_min % 60),
+			 (unsigned)(_prefs->night_end_min / 60), (unsigned)(_prefs->night_end_min % 60));
 		return;
 	}
 	if (strcmp(command, "nightmode on") == 0 || strcmp(command, "nightmode off") == 0) {
 		_prefs->night_mode = strcmp(command, "nightmode on") == 0 ? 1 : 0;
 		savePrefs();
-		mc_display_set_night(_prefs->night_mode != 0, _prefs->bl_night);
+		zephcore_night_set_mode(_prefs->night_mode != 0);
 		ui_request_render();
-		snprintf(reply, CLI_REPLY_SIZE, "OK - nightmode %s", _prefs->night_mode ? "on" : "off");
+		snprintf(reply, CLI_REPLY_SIZE, "OK - nightmode %s, %02u:%02u-%02u:%02u",
+			 _prefs->night_mode ? "on" : "off",
+			 (unsigned)(_prefs->night_start_min / 60), (unsigned)(_prefs->night_start_min % 60),
+			 (unsigned)(_prefs->night_end_min / 60), (unsigned)(_prefs->night_end_min % 60));
 		return;
 	}
 #endif
@@ -789,12 +811,14 @@ void CommonCLI::handleCommand(uint32_t sender_timestamp, const char* command, ch
 			 _board->isChargerActive() ? "yes" : "no");
 	} else if (strcmp(command, "bat") == 0) {
 		const uint16_t mv = _board->getBattMilliVolts();
+		const bool charging = ui_external_power_present();
 		if (mv != 0) {
-			snprintf(reply, CLI_REPLY_SIZE, "battery: %u.%02u V (%u%%)", mv / 1000U,
+			snprintf(reply, CLI_REPLY_SIZE, "battery: %u.%02u V (%u%%%s)", mv / 1000U,
 				 (mv % 1000U) / 10U,
-				 (unsigned)battery_curve_lookup(&battery_curve_default, mv));
+				 (unsigned)battery_curve_lookup(&battery_curve_default, mv),
+				 charging ? ", charging" : "");
 		} else {
-			strcpy(reply, "battery: unavailable");
+			strcpy(reply, charging ? "battery: unavailable, charging" : "battery: unavailable");
 		}
 	} else if (memcmp(command, "sensor get ", 11) == 0) {
 		const char* key = command + 11;
@@ -1549,16 +1573,18 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 		snprintf(reply, CLI_REPLY_SIZE, "> %u s",
 			 mc_display_get_auto_off_ms() / 1000);
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-	} else if (memcmp(config, "bl.night_start", 14) == 0 || memcmp(config, "bl.night_end", 12) == 0) {
-		uint16_t m = config[9] == 's' ? _prefs->night_start_min : _prefs->night_end_min;
+#if ZEPHCORE_HAS_NIGHT
+	} else if (memcmp(config, "night.start", 11) == 0 || memcmp(config, "night.end", 9) == 0) {
+		uint16_t m = config[6] == 's' ? _prefs->night_start_min : _prefs->night_end_min;
 
 		snprintf(reply, CLI_REPLY_SIZE, "> %02u:%02u", (unsigned)(m / 60), (unsigned)(m % 60));
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
 	} else if (memcmp(config, "bl.brightness", 13) == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %u%%", (unsigned)_prefs->bl_brightness);
-	} else if (memcmp(config, "bl.night", 8) == 0) {
+#endif
+#if ZEPHCORE_HAS_NIGHT && IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
+	} else if (strcmp(config, "bl.night") == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "> %u%%", (unsigned)_prefs->bl_night);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
@@ -1584,9 +1610,13 @@ void CommonCLI::handleGetCmd(uint32_t sender_timestamp, const char* command, cha
 	} else if (memcmp(config, "bl.wrist", 8) == 0) {
 		strcpy(reply, _prefs->bl_wrist ? "> on" : "> off");
 #endif
-#if UI_ALARM_CLOCK
+#if UI_HOUR_CHIME
 	} else if (strcmp(config, "hourbeep") == 0) {
 		strcpy(reply, _prefs->chime ? "> on" : "> off");
+#endif
+#if UI_ALARM_CLOCK
+	} else if (strcmp(config, "clock.snooze") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %u min", (unsigned)_prefs->snooze_min);
 	} else if (memcmp(config, "alarm.", 6) == 0) {
 		/* alarm.<n>, alarm.<n>.days, alarm.<n>.melody, alarm.<n>.name */
 		const char *rest;
@@ -1834,7 +1864,9 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			strcpy(reply, "Error: 0 (silent), 1 (sound+vib), 2 (vibrate), 3 (sound) or default");
 		} else if ((mode == ZEPHCORE_BUZZER_VIBRATE || mode == ZEPHCORE_BUZZER_SOUND) &&
 			   !zephcore_buzzer_has_vibrate()) {
-			strcpy(reply, "Error: no vibration motor on this board - use 0 or 1");
+			strcpy(reply, ZEPHCORE_HAS_HAPTIC && !ZEPHCORE_HAS_BUZZER ?
+				"Error: no buzzer on this board - use on or off" :
+				"Error: no vibration motor on this board - use on or off");
 		} else {
 			_prefs->buzzer_quiet = zephcore_buzzer_prefs_from_mode((uint8_t)mode);
 			zephcore_buzzer_set_mode((uint8_t)mode, false);
@@ -2245,15 +2277,15 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 				 (unsigned)v);
 		}
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-	} else if (memcmp(config, "bl.night_start ", 15) == 0 || memcmp(config, "bl.night_end ", 13) == 0) {
+#if ZEPHCORE_HAS_NIGHT
+	} else if (memcmp(config, "night.start ", 12) == 0 || memcmp(config, "night.end ", 10) == 0) {
 		/* The night of nightmode, local time; start == end = no night. */
-		bool start = config[9] == 's';
-		int m = ui_parse_hhmm(&config[start ? 15 : 13]);
+		bool start = config[6] == 's';
+		int m = ui_parse_hhmm(&config[start ? 12 : 10]);
 
 		if (m < 0) {
 			snprintf(reply, CLI_REPLY_SIZE, "Error: %s H:MM (0:00..23:59)",
-				 start ? "bl.night_start" : "bl.night_end");
+				 start ? "night.start" : "night.end");
 		} else {
 			if (start) {
 				_prefs->night_start_min = (uint16_t)m;
@@ -2261,9 +2293,9 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 				_prefs->night_end_min = (uint16_t)m;
 			}
 			savePrefs();
-			mc_display_set_night_window(_prefs->night_start_min, _prefs->night_end_min);
+			zephcore_night_set_window(_prefs->night_start_min, _prefs->night_end_min);
 			snprintf(reply, CLI_REPLY_SIZE, "OK - %s=%02d:%02d",
-				 start ? "bl.night_start" : "bl.night_end", m / 60, m % 60);
+				 start ? "night.start" : "night.end", m / 60, m % 60);
 		}
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
@@ -2282,6 +2314,8 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			mc_display_set_backlight_pct(_prefs->bl_brightness);
 			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.brightness=%u%%", (unsigned)v);
 		}
+#endif
+#if ZEPHCORE_HAS_NIGHT && IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
 	} else if (memcmp(config, "bl.night ", 9) == 0) {
 		/* PWM backlight brightness at night, 1..100 %. */
 		const char *val = &config[9];
@@ -2294,7 +2328,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 		} else {
 			_prefs->bl_night = (uint8_t)v;
 			savePrefs();
-			mc_display_set_night(_prefs->night_mode != 0, _prefs->bl_night);
+			mc_display_set_night_pct(_prefs->bl_night);
 			snprintf(reply, CLI_REPLY_SIZE, "OK - bl.night=%u%%", (unsigned)v);
 		}
 #endif
@@ -2395,7 +2429,7 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			}
 		}
 #endif
-#if UI_ALARM_CLOCK
+#if UI_HOUR_CHIME
 	} else if (memcmp(config, "hourbeep ", 9) == 0) {
 		int on = cliOnOff(&config[9], cliDefaults()->chime);
 
@@ -2407,6 +2441,21 @@ void CommonCLI::handleSetCmd(uint32_t sender_timestamp, const char* command, cha
 			alarm_set_chime(on != 0);
 			ui_request_render();
 			snprintf(reply, CLI_REPLY_SIZE, "OK - hourbeep=%s", on ? "on" : "off");
+		}
+#endif
+#if UI_ALARM_CLOCK
+	} else if (memcmp(config, "clock.snooze ", 13) == 0) {
+		char *end;
+		long v = strtol(&config[13], &end, 10);
+
+		if (*cliSkipSpace(end) != '\0' || v < ALARM_SNOOZE_MIN || v > ALARM_SNOOZE_MAX) {
+			strcpy(reply, "Error: clock.snooze <5-60 min>");
+		} else {
+			_prefs->snooze_min = (uint8_t)v;
+			savePrefs();
+			alarm_set_snooze(_prefs->snooze_min);
+			ui_request_render();
+			snprintf(reply, CLI_REPLY_SIZE, "OK - clock.snooze=%u", (unsigned)v);
 		}
 	} else if (memcmp(config, "alarm.", 6) == 0) {
 		/* alarm.<n> H:MM, alarm.<n>.days <repeat>, alarm.<n>.melody <1-6>,

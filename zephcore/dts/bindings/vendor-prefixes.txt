@@ -1,3 +1,4 @@
+airoha	Airoha Technology Corp.
 goertek	Goertek Inc.
 silan	Silan Microelectronics Co., Ltd.
 zephcore	ZephCore

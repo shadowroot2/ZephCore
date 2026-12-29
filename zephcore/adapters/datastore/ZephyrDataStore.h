@@ -29,6 +29,8 @@ public:
 	bool formatFileSystem();
 	bool loadMainIdentity(mesh::LocalIdentity &identity);
 	bool saveMainIdentity(const mesh::LocalIdentity &identity);
+	/* False on a first boot, until loadPrefs() writes the defaults. */
+	bool hasPrefs() const;
 	void loadPrefs(NodePrefs &prefs);
 	void savePrefs(const NodePrefs &prefs);
 	void loadContacts(DataStoreHost *host);
@@ -94,7 +96,6 @@ private:
 	bool hasInitMarker() const;
 	void writeInitMarker();
 	void formatNVSOnly();
-	bool hasPrefs() const;
 	bool prefsRadioImplausible() const;
 	bool hasOldSettingsFile() const;
 	void migrateToExternalFS();

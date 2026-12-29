@@ -1,5 +1,8 @@
 #include "test.h"
 #include <helpers/alarm_rules.h>
+#include <helpers/tap_window.h>
+#include <helpers/tune_key.h>
+#include <helpers/ui/new_year.h>
 
 namespace {
 
@@ -81,6 +84,39 @@ TEST(chime_due_hour, "UNIT-UI-022", "The chime sounds once as a tick passes the 
     CHECK(!chime_due(eight + 60, eight));                           /* clock moved back */
 }
 
+TEST(new_year_lead, "UNIT-UI-NEWYEAR-001", "The New Year tune is armed in the last minute of 2026 only") {
+    /* The Monday of 14 December is 18 days before 1 January 2027. */
+    CHECK(NEW_YEAR_LOCAL == MONDAY + 18 * 86400U);
+    CHECK(new_year_lead_s(NEW_YEAR_LOCAL - 61) == 0);
+    CHECK(new_year_lead_s(NEW_YEAR_LOCAL - 60) == 60);
+    CHECK(new_year_lead_s(NEW_YEAR_LOCAL - 1) == 1);
+    CHECK(new_year_lead_s(NEW_YEAR_LOCAL) == 0);                    /* a boot after midnight is silent */
+    CHECK(new_year_lead_s(NEW_YEAR_LOCAL + 365 * 86400U - 1) == 0);
+}
+
+TEST(tune_key_press, "UNIT-UI-TUNEKEY-001", "The press that ends findme does nothing else; the next one works") {
+    enum { RAW = 11, TAP = 30, ONE = 2, HOLD = 33 };
+    tune_key k = {};
+
+    CHECK(!tune_key_take(&k, false, RAW, true, 1000));          /* no tune */
+    CHECK(!tune_key_take(&k, true, RAW, false, 1100));          /* held since before it */
+    /* A tap, its filter codes, 500 ms late. */
+    CHECK(tune_key_take(&k, true, RAW, true, 2000));
+    CHECK(tune_key_take(&k, false, RAW, false, 2100));
+    CHECK(tune_key_take(&k, false, TAP, true, 2100));
+    CHECK(tune_key_take(&k, false, TAP, false, 2100));
+    CHECK(tune_key_take(&k, false, ONE, true, 2600));
+    CHECK(tune_key_take(&k, false, ONE, false, 2600));
+    CHECK(!tune_key_take(&k, false, RAW, true, 3400));          /* the next press */
+    CHECK(!tune_key_take(&k, false, RAW, false, 3450));
+    /* A hold, however long. */
+    CHECK(tune_key_take(&k, true, RAW, true, 10000));
+    CHECK(tune_key_take(&k, false, HOLD, true, 11000));
+    CHECK(tune_key_take(&k, false, HOLD, false, 11000));
+    CHECK(tune_key_take(&k, false, RAW, false, 15000));
+    CHECK(!tune_key_take(&k, false, RAW, true, 15701));
+}
+
 TEST(timer_lengths, "UNIT-UI-023", "Timer lengths step round the list; readings are M:SS, then H:MM:SS") {
     CHECK(timer_minutes_next(1) == 2);
     CHECK(timer_minutes_next(5) == 10);
@@ -97,4 +133,31 @@ TEST(timer_lengths, "UNIT-UI-023", "Timer lengths step round the list; readings 
     CHECK(std::strcmp(buf, "59:59") == 0);
     timer_format(3600 + 2 * 60 + 3, buf, sizeof(buf));
     CHECK(std::strcmp(buf, "1:02:03") == 0);
+}
+
+TEST(alarm_snooze_step, "UNIT-UI-035", "The snooze steps by 5 min from 5 to 60 and round; a CLI value goes to the next multiple") {
+    uint8_t m = ALARM_SNOOZE_DEFAULT;
+    CHECK(m == 5);
+    for (int want = 10; want <= 60; want += 5) {
+        m = alarm_snooze_next(m);
+        CHECK(m == want);
+    }
+    CHECK(alarm_snooze_next(60) == 5);
+    CHECK(alarm_snooze_next(7) == 10);
+    CHECK(alarm_snooze_next(59) == 60);
+}
+
+TEST(tap_window_press_first, "UNIT-UI-TAPWIN-001", "A second tap counts from its press, not its release") {
+    uint8_t n = 0;
+
+    CHECK(tap_window_press(&n, 5, false, true) == TAP_IDLE);     /* down: no taps yet */
+    CHECK(tap_window_press(&n, 5, true, false) == TAP_RESTART);  /* first tap */
+    CHECK(n == 1);
+    CHECK(tap_window_press(&n, 5, false, true) == TAP_RESTART);  /* down again inside the window */
+    CHECK(n == 1);                                               /* a hold leaves one tap: SOS */
+    CHECK(tap_window_press(&n, 5, true, false) == TAP_RESTART);
+    CHECK(n == 2);
+    CHECK(tap_window_press(&n, 5, false, false) == TAP_IDLE);    /* another key */
+    n = 4;
+    CHECK(tap_window_press(&n, 5, true, true) == TAP_EMIT);      /* the last one: at once */
 }

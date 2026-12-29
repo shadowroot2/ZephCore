@@ -77,6 +77,7 @@ static bool s_dtr_active;
 static bool s_initialized;
 static zephcore_usbd_cdc_dtr_cb_t s_dtr_cb;
 static zephcore_usbd_cdc_bus_cb_t s_bus_cb;
+static zephcore_usbd_cdc_bus_cb_t s_vbus_cb;
 
 /* ZephyrBoard for bootloader-magic write before reset. The class is stateless
  * (only static methods over GPREGRET + sys_reboot), so a local instance here
@@ -133,6 +134,11 @@ static void usbd_msg_callback(struct usbd_context *const ctx,
 		   msg->type == USBD_MSG_CDC_ACM_LINE_CODING ||
 		   msg->type == USBD_MSG_CDC_ACM_CONTROL_LINE_STATE) {
 		host_present(true);
+	}
+
+	if (s_vbus_cb &&
+	    (msg->type == USBD_MSG_VBUS_READY || msg->type == USBD_MSG_VBUS_REMOVED)) {
+		s_vbus_cb();
 	}
 
 	if (msg->type == USBD_MSG_CDC_ACM_LINE_CODING) {
@@ -325,6 +331,11 @@ extern "C" bool zephcore_usbd_is_suspended(void)
 extern "C" void zephcore_usbd_set_bus_cb(zephcore_usbd_cdc_bus_cb_t cb)
 {
 	s_bus_cb = cb;
+}
+
+extern "C" void zephcore_usbd_set_vbus_cb(zephcore_usbd_cdc_bus_cb_t cb)
+{
+	s_vbus_cb = cb;
 }
 
 extern "C" void zephcore_usbd_detach(void)

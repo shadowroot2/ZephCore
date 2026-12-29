@@ -17,13 +17,22 @@
 
 #include "buzzer.h"
 #include "haptic.h"
+#include "new_year.h"
+#include <helpers/tune_key.h>
 #include "buzzer_gate.h"
+#include "display.h"
 #include "led_gate.h"
+#include "ui_task.h"
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+#include "ui_mesh_actions.h"
+#include "voice_clock.h"
+#endif
 
 #include <zephyr/device.h>
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/regulator.h>
+#include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,6 +75,9 @@ struct buzzer_ctx {
 	bool quiet;              /* User preference */
 	bool low_battery_quiet;  /* Temporary automatic power-saving override */
 	bool playing;
+	bool beat;               /* The motor follows the notes */
+	bool light;              /* and the LED and the backlight */
+	bool any_key;            /* Any key ends it */
 	bool initialized;
 };
 
@@ -296,6 +308,7 @@ static void buzzer_set_tone(uint16_t freq_hz)
 		return;
 	}
 
+#if DT_HAS_ALIAS(buzzer)
 	if (freq_hz == 0) {
 		/* Silence - set duty cycle to 0 */
 		pwm_set_dt(&ctx.pwm, PWM_HZ(1000), 0);
@@ -304,6 +317,7 @@ static void buzzer_set_tone(uint16_t freq_hz)
 		uint32_t period_ns = 1000000000UL / freq_hz;
 		pwm_set_dt(&ctx.pwm, period_ns, period_ns / 2);
 	}
+#endif
 }
 
 static void buzzer_silence(void)
@@ -328,6 +342,34 @@ static void safety_work_handler(struct k_work *work)
 	}
 }
 
+/* ========== Beat ========== */
+
+#define BEAT_LONG_MS 500 /* a note this long holds the motor, a shorter one clicks */
+#define BEAT_GAP_MS  80  /* between a held note and the next */
+
+/* On the system workqueue: buzzer_wq has no stack for the motor's bus. */
+static void beat_work_handler(struct k_work *work);
+static K_WORK_DELAYABLE_DEFINE(beat_work, beat_work_handler);
+static atomic_t beat_ms; /* length of the note to play, 0 to end a held one */
+
+static void beat_work_handler(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	const int ms = (int)atomic_set(&beat_ms, 0);
+
+	if (ms != 0 && ctx.light) {
+		ui_led_beat(ms, ctx.any_key);
+	}
+	if (ms == 0) {
+		haptic_stop();
+	} else if (ms < BEAT_LONG_MS) {
+		haptic_alert(HAPTIC_CLICK);
+	} else {
+		haptic_alert(HAPTIC_LONG);
+		k_work_reschedule(&beat_work, K_MSEC(ms - BEAT_GAP_MS));
+	}
+}
+
 /* ========== Note Work Handler ========== */
 
 static void note_work_handler(struct k_work *work)
@@ -347,12 +389,17 @@ static void note_work_handler(struct k_work *work)
 		buzzer_silence();
 		buzzer_amp_off();
 		ctx.playing = false;
+		ctx.beat = false;
 		k_work_cancel_delayable(&ctx.safety_work);
 		return;
 	}
 
 	/* Play this note */
 	buzzer_set_tone(freq);
+	if (ctx.beat && freq != 0) {
+		atomic_set(&beat_ms, dur_ms);
+		k_work_reschedule(&beat_work, K_NO_WAIT);
+	}
 
 	/* Reset safety watchdog — if the next note_work doesn't fire
 	 * within BUZZER_TONE_MAX_MS, the safety handler kills the PWM. */
@@ -364,17 +411,59 @@ static void note_work_handler(struct k_work *work)
 				    K_MSEC(dur_ms));
 }
 
+/* ========== Speech ========== */
+
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+/* Guards the phrase and the player: started on buzzer_wq, stopped from any
+ * thread. ctx.playing is set with voice_active, so a melody stops the phrase. */
+static K_MUTEX_DEFINE(voice_lock);
+static bool voice_active;
+static uint8_t voice_words[VOICE_PHRASE_MAX];
+static int voice_count;
+static bool voice_enabled = true;
+
+static void voice_end(void)
+{
+	k_mutex_lock(&voice_lock, K_FOREVER);
+	if (voice_active) {
+		voice_active = false;
+		voice_pwm_stop();
+		ctx.playing = false;
+		buzzer_amp_off();
+	}
+	k_mutex_unlock(&voice_lock);
+}
+
+static void voice_done_handler(struct k_work *work)
+{
+	voice_end();
+}
+static K_WORK_DEFINE(voice_done_work, voice_done_handler);
+
+static void voice_done(void)
+{
+	k_work_submit_to_queue(&buzzer_wq, &voice_done_work);
+}
+
+static void voice_start_handler(struct k_work *work)
+{
+	k_mutex_lock(&voice_lock, K_FOREVER);
+	if (voice_active) {
+		voice_pwm_stop();
+		voice_pwm_start(voice_words, voice_count, voice_done);
+	}
+	k_mutex_unlock(&voice_lock);
+}
+static K_WORK_DELAYABLE_DEFINE(voice_start_work, voice_start_handler);
+#endif
+
 /* ========== Public API ========== */
 
 int buzzer_init(void)
 {
 	haptic_init();
 
-	if (!DT_HAS_ALIAS(buzzer)) {
-		LOG_INF("no buzzer alias in DT - buzzer disabled");
-		return -ENODEV;
-	}
-
+#if DT_HAS_ALIAS(buzzer)
 	/* PWM spec from the pwm-leds buzzer node. Do not assume the PWM
 	 * controller is named pwm0; ESP32 LEDC boards expose it as ledc0. */
 	ctx.pwm = (struct pwm_dt_spec)PWM_DT_SPEC_GET(DT_ALIAS(buzzer));
@@ -383,6 +472,12 @@ int buzzer_init(void)
 		LOG_ERR("PWM device not ready");
 		return -ENODEV;
 	}
+#else
+	/* A motor or a backlight alone: melodies run silently, for their length. */
+	if (!haptic_available() && !MC_DISPLAY_HAS_BACKLIGHT) {
+		return -ENODEV;
+	}
+#endif
 
 	/* Check for optional buzzer enable regulator (power gate for amplifier) */
 	ctx.enable_reg = NULL;
@@ -416,19 +511,17 @@ int buzzer_init(void)
 	return 0;
 }
 
-static void buzzer_play_internal(const char *rtttl, bool force)
-{
-	if (rtttl && *rtttl) {
-		haptic_pulse();
-	}
+static void melody_stop(void);
 
+static void melody_start(const char *rtttl, bool force, bool beat, bool light, bool any_key)
+{
 	if (!ctx.initialized) {
 		return;
 	}
 
 	/* Stop any current melody */
 	if (ctx.playing) {
-		buzzer_stop();
+		melody_stop();
 	}
 
 	if (!force && buzzer_is_quiet()) {
@@ -446,6 +539,9 @@ static void buzzer_play_internal(const char *rtttl, bool force)
 	}
 
 	ctx.playing = true;
+	ctx.beat = beat;
+	ctx.light = light;
+	ctx.any_key = any_key;
 
 	/* Enable buzzer amplifier power */
 	buzzer_amp_on();
@@ -454,27 +550,216 @@ static void buzzer_play_internal(const char *rtttl, bool force)
 	k_work_reschedule_for_queue(&buzzer_wq, &ctx.note_work, K_NO_WAIT);
 }
 
+static void buzzer_play_internal(const char *rtttl, bool force)
+{
+	melody_start(rtttl, force, false, false, false);
+}
+
+/* The motor is silent where the sound is: at a low battery and at night. */
+static bool vibration_muted(void)
+{
+	return ctx.low_battery_quiet || zephcore_night_active();
+}
+
+static void vibrate(enum haptic_effect effect)
+{
+	if (!vibration_muted()) {
+		haptic_pulse(effect);
+	}
+}
+
 void buzzer_play(const char *rtttl)
 {
+	vibrate(HAPTIC_CLICK);
 	buzzer_play_internal(rtttl, false);
 }
 
 void buzzer_play_force(const char *rtttl)
 {
+	haptic_pulse(HAPTIC_CLICK);
 	buzzer_play_internal(rtttl, true);
 }
 
-void buzzer_stop(void)
+void buzzer_play_with(const char *rtttl, enum haptic_effect effect)
+{
+	vibrate(effect);
+	buzzer_play_internal(rtttl, false);
+}
+
+void buzzer_play_sos(const char *rtttl, enum haptic_effect effect)
+{
+	if (!ctx.low_battery_quiet) {
+		haptic_pulse(effect);
+	}
+	buzzer_play_internal(rtttl, false);
+}
+
+void buzzer_play_canceled(void)
+{
+	haptic_pulse(HAPTIC_LONG);
+	buzzer_play_internal(MELODY_FALL_CANCELED, true);
+}
+
+void buzzer_play_msg(const char *rtttl, bool sound)
+{
+	vibrate(HAPTIC_LONG);
+	if (sound) {
+		buzzer_play_internal(rtttl, false);
+	}
+}
+
+void buzzer_play_tune(const char *rtttl, bool light, bool any_key)
+{
+	melody_start(rtttl, true, true, light, any_key);
+}
+
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+static void voice_say(const uint8_t *words, int count)
+{
+	if (!ctx.initialized) {
+		return;
+	}
+	melody_stop();
+
+	k_mutex_lock(&voice_lock, K_FOREVER);
+	memcpy(voice_words, words, count);
+	voice_count = count;
+	voice_active = true;
+	ctx.playing = true;
+	buzzer_amp_on();
+	k_mutex_unlock(&voice_lock);
+	/* The buzzer's PWM stops at the end of its period, under 10 ms. */
+	k_work_reschedule_for_queue(&buzzer_wq, &voice_start_work, K_MSEC(10));
+}
+
+void buzzer_set_voice(bool on)
+{
+	voice_enabled = on;
+}
+
+bool buzzer_voice_on(void)
+{
+	return voice_enabled;
+}
+
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+void buzzer_say_time(int minute_of_day)
+{
+	uint8_t words[VOICE_PHRASE_MAX] = {VOICE_UNSET};
+	int count = minute_of_day < 0 ? 1 : voice_time(minute_of_day, words);
+
+	voice_say(words, count);
+}
+
+void buzzer_say_toggle(enum buzzer_toggle what, bool on)
+{
+	const uint8_t words[] = {VOICE_TOGGLE + what, on ? VOICE_ON : VOICE_OFF};
+
+	voice_say(words, ARRAY_SIZE(words));
+}
+
+void buzzer_say_charge(int pct)
+{
+	uint8_t words[VOICE_PHRASE_MAX];
+
+	if (voice_enabled && !ctx.quiet && !zephcore_night_active() && !ctx.playing) {
+		voice_say(words, voice_percent(pct, words));
+	}
+}
+
+void buzzer_stop_voice(void)
+{
+	voice_end();
+}
+#endif
+#endif
+
+void buzzer_play_chime(int hour)
+{
+	vibrate(HAPTIC_DOUBLE);
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+	if (voice_enabled) {
+		uint8_t words[VOICE_PHRASE_MAX];
+
+		if (!buzzer_is_quiet()) {
+			voice_say(words, voice_time(hour * 60, words));
+		}
+		return;
+	}
+#endif
+	buzzer_play_internal(MELODY_CHIME, false);
+}
+
+void buzzer_play_toggle(enum buzzer_toggle what, bool on)
+{
+	/* As many clicks as beeps: the taps of the action, two for tracking. */
+	if (!vibration_muted()) {
+		haptic_pulse_toggle((int)what + 2, on);
+	}
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+	if (voice_enabled) {
+		if (!buzzer_is_quiet()) {
+			mesh_say_toggle(what, on);
+		}
+		return;
+	}
+#endif
+	static const char *const melodies[][2] = {
+		[BUZZER_TRACKING] = {MELODY_TRACKING_OFF, MELODY_TRACKING_ON},
+		[BUZZER_SOUND] = {MELODY_BUZZER_OFF, MELODY_BUZZER_ON},
+		[BUZZER_LEDS] = {MELODY_LED_OFF, MELODY_LED_ON},
+		[BUZZER_GPS] = {MELODY_GPS_OFF, MELODY_GPS_ON},
+	};
+
+	buzzer_play_internal(melodies[what][on], false);
+}
+
+/* Leaves the motor alone: the caller may have started an effect of its own. */
+static void melody_stop(void)
 {
 	if (!ctx.initialized) {
 		return;
 	}
 
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+	voice_end();
+#endif
+
 	ctx.playing = false;
+	ctx.beat = false;
+	ctx.any_key = false;
+	k_work_cancel_delayable(&beat_work);
 	k_work_cancel_delayable(&ctx.note_work);
 	k_work_cancel_delayable(&ctx.safety_work);
 	buzzer_silence();
 	buzzer_amp_off();
+}
+
+void buzzer_stop(void)
+{
+	const bool beat = ctx.beat;
+
+	melody_stop();
+	if (beat) {
+		haptic_stop();
+	}
+}
+
+bool buzzer_tune_input(uint16_t code, bool down)
+{
+	static struct tune_key key;
+	const bool findme = ctx.playing && ctx.any_key;
+
+	/* The GPS switch is no press. */
+	if (code == INPUT_KEY_G ||
+	    !tune_key_take(&key, findme || new_year_playing(), code, down, k_uptime_get_32())) {
+		return false;
+	}
+	new_year_stop();
+	if (findme) {
+		buzzer_stop();
+	}
+	return true;
 }
 
 void buzzer_set_quiet(bool quiet)
@@ -517,12 +802,12 @@ void zephcore_buzzer_apply(uint8_t mode, bool deferred)
 	}
 
 	haptic_set_enabled(mode == ZEPHCORE_BUZZER_ON ||
-			   mode == ZEPHCORE_BUZZER_VIBRATE);
+			   mode == ZEPHCORE_BUZZER_VIBRATE, deferred);
 }
 
 bool zephcore_buzzer_has_vibrate(void)
 {
-	return haptic_available();
+	return DT_HAS_ALIAS(buzzer) && haptic_available();
 }
 
 bool buzzer_is_quiet(void)

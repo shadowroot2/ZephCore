@@ -323,10 +323,10 @@ TEST(pjson_shadow_tz_migration, "UNIT-PJSON-010", "ShadoW minute timezones migra
 
 TEST(pjson_geo_radius_guard, "UNIT-PJSON-011", "geo.radius 0 on flash means unset and out-of-range clamps") {
     NodePrefs p = defaults();
-    CHECK(p.geo_radius_m == 300);
+    CHECK(p.geo_radius_m == 200);
     p.geo_radius_m = 0;
     sanitizeNodePrefs(&p);
-    CHECK(p.geo_radius_m == 300);
+    CHECK(p.geo_radius_m == 200);
     p.geo_radius_m = 10;
     sanitizeNodePrefs(&p);
     CHECK(p.geo_radius_m == 50);
@@ -349,7 +349,7 @@ TEST(pjson_geo_defaults, "UNIT-PJSON-012", "initNodePrefs puts the Almaty defaul
     NodePrefs p = defaults();
     CHECK(p.home_lat[0] == 43.241117 && p.home_lon[0] == 76.927301);
     CHECK(p.geo_lat_e7 == 432411170 && p.geo_lon_e7 == 769273010);
-    CHECK(p.geo_saved == 0 && p.geo_radius_m == 300 && p.geo_on == 0);
+    CHECK(p.geo_saved == 0 && p.geo_radius_m == 200 && p.geo_on == 0);
     CHECK(p.geo_last_in_utc == 0 && p.geo_last_out_utc == 0);
 }
 
@@ -407,6 +407,25 @@ TEST(pjson_clock_timeout, "UNIT-PJSON-018", "clock.timeout defaults to off, surv
 	NodePrefs b = defaults();
 	CHECK(companionPrefsFromJson(b, big));
 	CHECK(b.clock_timeout_s == 3600);
+}
+
+TEST(pjson_snooze, "UNIT-PJSON-034", "clock.snooze defaults to 5, survives prefs.json, out of 5..60 is the default") {
+	NodePrefs p = defaults();
+	CHECK(p.snooze_min == 5);
+
+	p.snooze_min = 37;
+	MemStream saved;
+	CHECK(companionPrefsToJson(p, saved));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, saved));
+	CHECK(back.snooze_min == 37);
+
+	for (const char *json : {"{zc:{}}", "{zc:{snooze:4}}", "{zc:{snooze:61}}"}) {
+		MemStream in(json);
+		NodePrefs q = defaults();
+		CHECK(companionPrefsFromJson(q, in));
+		CHECK(q.snooze_min == 5);
+	}
 }
 
 TEST(pjson_backlight_level, "UNIT-PJSON-019", "Backlight brightness and day/night window: defaults, prefs.json, range") {
@@ -657,6 +676,25 @@ TEST(pjson_chime, "UNIT-PJSON-030", "chime: off by default, kept in prefs.json, 
 	CHECK(b.chime == 0);
 }
 
+TEST(pjson_vibro, "UNIT-PJSON-VIBRO-001", "vibro: weak by default, kept in prefs.json, a bad byte back to weak") {
+	NodePrefs p = defaults();
+	CHECK(p.vibro == 1);
+
+	p.vibro = 2;
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, out));
+	CHECK(back.vibro == 2);
+
+	for (const char *json : {"{zc:{vibro:0}}", "{zc:{vibro:4}}"}) {
+		MemStream bad(json);
+		NodePrefs b = defaults();
+		CHECK(companionPrefsFromJson(b, bad));
+		CHECK(b.vibro == 1);
+	}
+}
+
 TEST(pjson_steps, "UNIT-PJSON-031", "steps: off by default, kept in prefs.json, a bad byte back to off") {
 	NodePrefs p = defaults();
 	CHECK(p.steps == 0);
@@ -694,4 +732,26 @@ TEST(pjson_sun, "UNIT-PJSON-032", "sunset: on by default and in an old prefs.jso
 	NodePrefs b = defaults();
 	CHECK(companionPrefsFromJson(b, bad));
 	CHECK(b.sun_notice == 1);
+}
+
+TEST(pjson_voice, "UNIT-PJSON-033", "voice: on by default and in an old prefs.json, kept off, a bad byte back to on") {
+	NodePrefs p = defaults();
+	CHECK(p.voice == 1);
+
+	MemStream old("{zc:{sunset:1}}");
+	NodePrefs o = defaults();
+	CHECK(companionPrefsFromJson(o, old));
+	CHECK(o.voice == 1);
+
+	p.voice = 0;
+	MemStream out;
+	CHECK(companionPrefsToJson(p, out));
+	NodePrefs back = defaults();
+	CHECK(companionPrefsFromJson(back, out));
+	CHECK(back.voice == 0);
+
+	MemStream bad("{zc:{voice:7}}");
+	NodePrefs b = defaults();
+	CHECK(companionPrefsFromJson(b, bad));
+	CHECK(b.voice == 1);
 }

@@ -939,9 +939,6 @@ static void server_event_loop(void)
 				ui_set_timezone_offset_minutes(tz_offset_minutes(server_role->prefs->tz_offset));
 				ui_set_tz(tz_offset_minutes(server_role->prefs->tz_offset));
 			}
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-			mc_display_backlight_clock(rtc_clock.getCurrentTime());
-#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH)
 			mc_display_backlight_breathe(ui_external_power_present());
 #endif
@@ -1010,7 +1007,9 @@ int server_main(const ServerRole &role)
 
 	/* First boot on a volume that is not this role's: erase everything (LittleFS,
 	 * bond NVS, QSPI). Self-limiting: this boot writes the role's data. */
-	if (!data_store.hasRoleData()) {
+	const bool first_boot = !data_store.hasRoleData();
+
+	if (first_boot) {
 		LOG_WRN("Volume holds no data for this role - formatting before first boot");
 		if (!zephcore_fs_format_all(nullptr)) {
 			LOG_ERR("First-boot format failed - /lfs is not mounted");
@@ -1023,6 +1022,7 @@ int server_main(const ServerRole &role)
 	}
 
 	/* Initialize sensor manager */
+	gps_set_first_boot(first_boot);
 	sensors.begin();
 #ifdef ZEPHCORE_LORA
 	zephyr_board.captureBootVoltage();
@@ -1139,8 +1139,6 @@ int server_main(const ServerRole &role)
 	mc_display_set_auto_off_ms(role.prefs->bl_timeout_ms);
 	mc_display_set_auto_off_window_ms(backlightWindowMs(*role.prefs));
 	mc_display_set_backlight_pct(role.prefs->bl_brightness);
-	mc_display_set_night_window(role.prefs->night_start_min, role.prefs->night_end_min);
-	mc_display_set_night(role.prefs->night_mode != 0, role.prefs->bl_night);
 	mc_display_set_charge_light(role.prefs->charge_light);
 #endif
 	ui_set_timezone_offset_minutes(tz_offset_minutes(role.prefs->tz_offset));

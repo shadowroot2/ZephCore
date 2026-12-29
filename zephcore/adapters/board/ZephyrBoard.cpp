@@ -273,6 +273,13 @@ uint16_t ZephyrBoard::getBattMilliVolts()
 	return mv;
 }
 
+void ZephyrBoard::dropBattReading()
+{
+	k_mutex_lock(&s_batt_lock, K_FOREVER);
+	_batt_read_ms = -1;
+	k_mutex_unlock(&s_batt_lock);
+}
+
 uint16_t ZephyrBoard::readBattMilliVolts()
 {
 #if HAS_FUEL_GAUGE

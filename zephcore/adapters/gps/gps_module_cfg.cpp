@@ -36,7 +36,7 @@ enum gps_cfg_path {
 	GPS_CFG_NEVER = 0,  /* configuration has not run yet */
 	GPS_CFG_API,        /* driver implements the GNSS API (air530z, lc76g, ...) */
 	GPS_CFG_UART,       /* passive NMEA listener — raw PMTK + UBX sent */
-	GPS_CFG_BLIND,      /* no GNSS API and no writable UART — module defaults */
+	GPS_CFG_BLIND,      /* nothing sent: an Airoha set up before, or no writable UART */
 };
 
 static struct {
@@ -254,7 +254,7 @@ static void gps_send_nmea(const char *cmd, uint32_t settle_ms = GPS_CFG_SETTLE_M
 }
 
 /* Send a UBX binary frame. */
-static void gps_send_ubx(const uint8_t *frame, size_t len,
+static void __maybe_unused gps_send_ubx(const uint8_t *frame, size_t len,
 			 uint32_t settle_ms = GPS_CFG_SETTLE_MS)
 {
 	gps_uart_send(frame, len);
@@ -286,7 +286,7 @@ static void gps_send_ubx(const uint8_t *frame, size_t len,
  * rather than as eight hard-coded frames — one place to get the checksum
  * right instead of eight. */
 #ifdef UBX_DYNMODEL
-static void gps_send_ubx_nav5(void)
+static void __maybe_unused gps_send_ubx_nav5(void)
 {
 	uint8_t f[sizeof(ubx_cfg_nav5_minelev)];
 
@@ -306,6 +306,19 @@ static void gps_send_ubx_nav5(void)
 }
 #endif
 
+#if HAS_GPS_AIROHA
+/* GPS + GLONASS + Galileo + BeiDou, saved in the module's flash. PAIR066 reboots the module, which hears nothing meanwhile. */
+static void gps_configure_via_uart(void)
+{
+	gps_cfg_diag.cmds = 0;
+	gps_cfg_diag.bytes = 0;
+	gps_cfg_counting = true;
+	gps_send_nmea("$PAIR066,1,1,1,1,0,0*3A\r\n", 1000);
+	gps_send_nmea("$PAIR513*3D\r\n");
+	gps_cfg_counting = false;
+	LOG_INF("GPS: PAIR config sent (constellations, saved)");
+}
+#else
 /* Configure the GPS module with optimal settings for a mesh repeater.
  * Sends both PMTK (Quectel) and UBX (u-blox) commands — the module that
  * isn't present ignores bytes it doesn't understand. */
@@ -365,6 +378,7 @@ static void gps_configure_via_uart(void)
 
 	gps_cfg_counting = false;
 }
+#endif /* HAS_GPS_AIROHA */
 #endif /* HAS_GPS_UART */
 
 /* Re-run module configuration on a GPS enable, only when diagnostics are
@@ -412,14 +426,15 @@ void gps_module_configure(void)
 		LOG_INF("GPS: Multi-constellation enabled via GNSS API");
 		gps_cfg_diag.path = GPS_CFG_API;
 	} else if (ret == -ENOSYS || ret == -ENOTSUP) {
+		gps_cfg_diag.path = GPS_CFG_BLIND;
 #if HAS_GPS_UART
 		/* gnss-nmea-generic is a passive listener — no GNSS API.
-		 * Configure everything via direct UART commands instead. */
-		gps_cfg_diag.path = GPS_CFG_UART;
-		gps_configure_via_uart();
-#else
-		LOG_INF("GPS: No GNSS API and no UART access — using module defaults");
-		gps_cfg_diag.path = GPS_CFG_BLIND;
+		 * Configure everything via direct UART commands instead. An Airoha
+		 * keeps it in flash and restarts on it: on the first boot only. */
+		if (!HAS_GPS_AIROHA || gps_first_boot) {
+			gps_cfg_diag.path = GPS_CFG_UART;
+			gps_configure_via_uart();
+		}
 #endif
 	} else {
 		/* Not retried: the API path is safe at boot only (see
@@ -473,6 +488,9 @@ static const struct reapply_cmd reapply_generic[] = {
 
 uint32_t gps_module_reapply_step(uint8_t step)
 {
+	if (HAS_GPS_AIROHA) {
+		return 0;
+	}
 	bool generic = (gps_cfg_diag.path == GPS_CFG_UART);
 	const struct reapply_cmd *list = generic ? reapply_generic : reapply_casic;
 	size_t n = generic ? ARRAY_SIZE(reapply_generic) : ARRAY_SIZE(reapply_casic);

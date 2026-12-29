@@ -31,6 +31,9 @@ int ui_parse_hhmm(const char *s);
 /* Local minute in [start, end), wrapping midnight when end < start; start == end
  * is the whole day. */
 bool ui_minute_in_window(uint16_t minute, uint16_t start, uint16_t end);
+/* Night mode's rule: enabled, a window (start != end) and a set clock (past
+ * 2025-01-01), with the local minute of utc_epoch inside [start, end). */
+bool ui_night_now(bool enabled, uint16_t start, uint16_t end, uint32_t utc_epoch);
 
 #ifdef __cplusplus
 }

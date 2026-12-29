@@ -19,6 +19,9 @@
 #include "ui_mesh_actions.h"
 #include "display.h"
 #include "alarm.h"
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+#include "buzzer.h"
+#endif
 #include "stopwatch.h"
 #include "steps.h"
 #include <helpers/steps_text.h>
@@ -1971,6 +1974,20 @@ static void fmt_duration(char *buf, size_t len, uint32_t secs)
 	}
 }
 
+/* "7 из 18": the satellites in the fix, of those the receiver sees (GSV). */
+static const char *gps_sats_str(char *buf, size_t len)
+{
+	struct gps_state_info gsi;
+
+	gps_get_state_info(&gsi);
+	if (gsi.visible_satellites >= state.gps_satellites && gsi.visible_satellites > 0) {
+		snprintf(buf, len, "%u из %u", state.gps_satellites, gsi.visible_satellites);
+	} else {
+		snprintf(buf, len, "%u", state.gps_satellites);
+	}
+	return buf;
+}
+
 static void render_gps(void)
 {
 	char buf[32];
@@ -2052,11 +2069,13 @@ static void render_gps(void)
 		lines[n][at++] = ',';
 		coord_e7_str(lines[n] + at, sizeof(lines[0]) - at, state.gps_lon_e7);
 		n++;
-		snprintf(lines[n++], sizeof(lines[0]), "Спутники: %u (FIX)", state.gps_satellites);
+		snprintf(lines[n++], sizeof(lines[0]), "Спутн: %s (FIX)",
+			 gps_sats_str(tbuf, sizeof(tbuf)));
 		snprintf(lines[n++], sizeof(lines[0]), "Высота: %d м", (int)(state.gps_alt_mm / 1000));
 	} else if (state.gps_enabled && state.gps_state == 2) {
 		/* Acquiring */
-		snprintf(lines[n++], sizeof(lines[0]), "Поиск... спутн: %u", state.gps_satellites);
+		snprintf(lines[n++], sizeof(lines[0]), "Поиск, спутн: %s",
+			 gps_sats_str(tbuf, sizeof(tbuf)));
 		if (state.gps_last_fix_age_s != UINT32_MAX) {
 			fmt_duration(tbuf, sizeof(tbuf), state.gps_last_fix_age_s);
 			snprintf(lines[n++], sizeof(lines[0]), "Фикс: %s назад", tbuf);
@@ -2343,6 +2362,23 @@ static const char *clock_alarm_value(int idx, int item, char *buf, size_t len)
 #endif
 
 #if UI_WATCH
+#if ZEPHCORE_HAS_NIGHT
+/* Оповещения -> Ночной режим, Ночь с, Ночь до. */
+static const char *clock_night_value(int item, char *buf, size_t len)
+{
+	uint16_t start, end;
+
+	if (item == UI_CLK_NIGHT) {
+		return zephcore_night_mode() ? "ВКЛ" : "ВЫКЛ";
+	}
+	zephcore_night_get_window(&start, &end);
+	if (start == end) {
+		return "ВЫКЛ";
+	}
+	return clock_minute_text(item == UI_CLK_NIGHT_FROM ? start : end, buf, len);
+}
+#endif
+
 /* The CLOCK page. Level 0 and 1 list the sections (highlighted once
  * entered), level 2 a section's settings: the name left, the value right.
  * The backlight values are the display layer's, which every change goes
@@ -2365,23 +2401,11 @@ static const char *clock_bl_value(int item, char *buf, size_t len)
 	case UI_CLK_TIMEOUT:
 		snprintf(buf, len, "%uс", (unsigned)(mc_display_get_auto_off_window_ms() / 1000U));
 		return buf;
-	case UI_CLK_NIGHT:
-		return mc_display_get_night_mode() ? "ВКЛ" : "ВЫКЛ";
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 	case UI_CLK_NIGHT_LEVEL:
 		snprintf(buf, len, "%u%%", mc_display_get_night_pct());
 		return buf;
 #endif
-	case UI_CLK_NIGHT_FROM:
-	case UI_CLK_NIGHT_TO: {
-		uint16_t start, end;
-
-		mc_display_get_night_window(&start, &end);
-		if (start == end) {
-			return "ВЫКЛ";
-		}
-		return clock_minute_text(item == UI_CLK_NIGHT_FROM ? start : end, buf, len);
-	}
 #if UI_WRIST_WAKE
 	case UI_CLK_WRIST:
 		return state.wrist_wake ? "ВКЛ" : "ВЫКЛ";
@@ -2401,13 +2425,26 @@ static const char *clock_bl_value(int item, char *buf, size_t len)
 	}
 }
 
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 static const char *clock_alert_value(int item, char *buf, size_t len)
 {
 	switch (item) {
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+	case UI_CLK_ALERT_MODE:
+		return zephcore_buzzer_mode_audible(state.buzzer_mode) ? "ВКЛ" : "ВЫКЛ";
+#endif
+#if ZEPHCORE_HAS_NIGHT
+	case UI_CLK_NIGHT:
+	case UI_CLK_NIGHT_FROM:
+	case UI_CLK_NIGHT_TO:
+		return clock_night_value(item, buf, len);
+#endif
 #if UI_ALARMS
 	case UI_CLK_ALERT_CHIME:
 		return alarm_chime() ? "ВКЛ" : "ВЫКЛ";
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+	case UI_CLK_ALERT_VOICE:
+		return buzzer_voice_on() ? "ВКЛ" : "ВЫКЛ";
+#endif
 #endif
 #if UI_CLK_HAS_FLASH
 	case UI_CLK_ALERT_FLASH: {
@@ -2431,10 +2468,9 @@ static const char *clock_alert_value(int item, char *buf, size_t len)
 	default:
 		ARG_UNUSED(buf);
 		ARG_UNUSED(len);
-		return zephcore_buzzer_mode_audible(state.buzzer_mode) ? "ВКЛ" : "ВЫКЛ";
+		return "";
 	}
 }
-#endif
 
 #if UI_CLK_HAS_SCREEN
 static const char *clock_screen_value(int item)
@@ -2462,15 +2498,16 @@ static void render_clock_settings(void)
 		"Будильники",
 #endif
 		"Подсветка",
-#if UI_CLK_HAS_SCREEN
-		"Экран",
-#endif
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 		"Оповещения",
+#if UI_CLK_HAS_SCREEN
+		"Спец. возможности",
 #endif
 	};
 	static const char *const face_items[UI_CLK_FACE_ITEMS] = {
-		"Отображать через", "Часовой пояс", "Формат времени", "Вид даты"
+		"Отображать через", "Часовой пояс", "Формат времени", "Вид даты",
+#if UI_ALARMS
+		"Повтор будильника",
+#endif
 	};
 	static const char *const bl_items[UI_CLK_BL_ITEMS] = {
 		"Таймаут",
@@ -2479,7 +2516,6 @@ static void render_clock_settings(void)
 #else
 		"Подсветка",
 #endif
-		"Ночной режим", "Ночь с", "Ночь до",
 #if UI_WRIST_WAKE
 		"Подъём запястья",
 #endif
@@ -2491,18 +2527,26 @@ static void render_clock_settings(void)
 #endif
 	};
 	static const char *const alert_items[UI_CLK_ALERT_ITEMS] = {
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 		"Звук",
-#if UI_ALARMS
-		"Каждый час",
-#endif
-#ifndef ZEPHCORE_UI_SERVER
-		"Рассвет/закат",
 #endif
 #if UI_CLK_HAS_FLASH
 		"Вспышка",
 #endif
 #if UI_HAS_FALL
 		"Падение", "Чувствит.",
+#endif
+#if ZEPHCORE_HAS_NIGHT
+		"Ночной режим", "Ночь с", "Ночь до",
+#endif
+#if UI_ALARMS
+		"Каждый час",
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+		"Время голосом",
+#endif
+#endif
+#ifndef ZEPHCORE_UI_SERVER
+		"Рассвет/закат",
 #endif
 	};
 #if UI_CLK_HAS_SCREEN
@@ -2523,11 +2567,7 @@ static void render_clock_settings(void)
 	int y = CONTENT_Y;
 	bool in_items = state.clk_level >= 2;
 	bool face = state.clk_sec == UI_CLK_SEC_WATCHFACE;
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 	bool alerts = state.clk_sec == UI_CLK_SEC_ALERTS;
-#else
-	bool alerts = false;
-#endif
 #if UI_ALARMS
 	static const char *const alarm_items[MESH_ALARM_FIELDS] = {
 		"Включён", "Часы", "Минуты", "Повтор", "Мелодия"
@@ -2555,16 +2595,20 @@ static void render_clock_settings(void)
 			if (face && i == UI_CLK_FACE_DELAY) {
 				snprintf(buf, sizeof(buf), "%uс", state.clock_face_timeout_s);
 				v = state.clock_face_timeout_s ? buf : "ВЫКЛ";
+#if UI_ALARMS
+			} else if (face && i == UI_CLK_SNOOZE) {
+				/* Minutes, no unit: the name takes 17 of 20 columns. */
+				snprintf(buf, sizeof(buf), "%u", alarm_snooze_minutes());
+				v = buf;
+#endif
 			} else if (face && i == UI_CLK_FACE_TZ) {
 				tz_offset_format_label(state.tz_offset_min, buf, sizeof(buf));
 				v = buf;
 			} else if (face) {
 				v = i == UI_CLK_TIME_FORMAT ? (state.clock_12h ? "AM/PM" : "24ч") :
 				    (state.date_iso ? "гггг-мм-дд" : "дд.мм.гггг");
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 			} else if (alerts) {
 				v = clock_alert_value(i, buf, sizeof(buf));
-#endif
 #if UI_CLK_HAS_SCREEN
 			} else if (screen) {
 				v = clock_screen_value(i);
@@ -3053,7 +3097,13 @@ void ui_set_external_power(bool present)
 		return;
 	}
 	state.ext_power = present;
-	if (state.current_page == UI_PAGE_DFU || state.clock_face) {
+
+	bool lit = present && !mc_display_is_on();
+
+	if (lit) {
+		mc_display_on_for(UI_POWER_LIGHT_MS);
+	}
+	if (lit || state.current_page == UI_PAGE_DFU || state.clock_face) {
 		ui_request_render();
 	}
 }
@@ -3639,11 +3689,21 @@ static void render_alarm(int idx)
 		clip_cols(name, MAX_CHARS);
 		draw_centered(rows.up_y, name);
 	}
-#if UI_HAS_WHEEL
-	draw_centered((int)DISP_H - LINE_H, "E - выкл, энкодер - 5 мин");
-#else
-	draw_centered((int)DISP_H - LINE_H, "Держи - выкл, нажми - 5 мин");
-#endif
+	char hint[80];
+
+	snprintf(hint, sizeof(hint),
+		 UI_HAS_WHEEL ? "E - %u мин, держи энкодер - выкл" :
+		 ENTER_FROM_HOLD ? "Держи - выкл, нажми - %u мин" :
+		 "E: держи - выкл, нажми - %u мин", alarm_snooze_minutes());
+	const int cols = text_cols(hint);
+
+	/* Too long for the page font: the 6x8 font shows it whole. */
+	if (cols * FONT_W > (int)DISP_W) {
+		mc_display_text_scaled(((int)DISP_W - cols * 6) / 2,
+				       (int)DISP_H - LINE_H + (LINE_H - 8) / 2, hint, 1);
+	} else {
+		draw_centered((int)DISP_H - LINE_H, hint);
+	}
 }
 #endif
 #endif

@@ -14,6 +14,8 @@ public:
 	/* One ADC burst (or fuel-gauge read) serves every caller for
 	 * BATT_CACHE_MS: UI, telemetry, stats, alerts. Any thread. */
 	uint16_t getBattMilliVolts() override;
+	/* The charger came or went: the next getBattMilliVolts() measures again. */
+	void dropBattReading();
 	/* The board's discharge curve (or the fuel gauge's state of charge);
 	 * what both UIs display. Not a MainBoard method: nothing
 	 * upstream-shaped needs it. */

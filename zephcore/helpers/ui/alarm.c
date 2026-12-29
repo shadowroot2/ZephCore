@@ -6,7 +6,7 @@
 
 #include "alarm.h"
 #include "buzzer.h"
-#include "haptic.h"
+#include "new_year.h"
 #include "ui_task.h"
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 #include "display.h"
@@ -18,6 +18,42 @@
 #include <stdio.h>
 #include <string.h>
 #include <zephyr/logging/log.h>
+
+#if UI_HOUR_CHIME
+static uint32_t last_local;
+static bool chime_on;
+
+void alarm_set_chime(bool on)
+{
+	chime_on = on;
+}
+
+bool alarm_chime(void)
+{
+	return chime_on;
+}
+
+static void chime_tick(uint32_t prev, uint32_t local)
+{
+	if (chime_on && chime_due(prev, local) && new_year_lead_s(prev) == 0 && !new_year_playing()) {
+		buzzer_play_chime((int)(local / 3600U % 24U));
+	}
+}
+
+#if !UI_ALARM_CLOCK
+int alarm_tick(uint32_t utc, int16_t tz_minutes)
+{
+	uint32_t local = (uint32_t)((int64_t)utc + tz_minutes * 60);
+	uint32_t prev = last_local;
+
+	last_local = local;
+	if (prev != 0 && utc >= 1735689600U) {
+		chime_tick(prev, local);
+	}
+	return -1;
+}
+#endif
+#endif /* UI_HOUR_CHIME */
 
 #if UI_ALARM_CLOCK
 LOG_MODULE_REGISTER(zephcore_alarm, CONFIG_ZEPHCORE_BOARD_LOG_LEVEL);
@@ -69,10 +105,9 @@ static struct {
 } alarms[ALARM_COUNT];
 static struct k_spinlock name_lock;	/* a name is copied whole */
 
-static uint32_t last_local;
-static bool chime_on;
 static atomic_t ring;		/* index + 1, 0 = silent */
 static uint8_t snoozed;		/* index + 1 of the snoozed one */
+static uint8_t snooze_min = ALARM_SNOOZE_DEFAULT;
 static int64_t ring_until;
 
 static void ring_handler(struct k_work *work);
@@ -157,13 +192,13 @@ static void ring_start(uint8_t idx)
 	atomic_set(&ring, idx + 1);
 	ring_until = k_uptime_get() + ALARM_RING_S * 1000LL;
 	LOG_INF("alarm %u rings", idx + 1U);
-	buzzer_play_force(ring_tune(idx));
+	buzzer_play_tune(ring_tune(idx), true, false);
 	k_work_reschedule(&ring_work, K_NO_WAIT);
 }
 
-/* On the system workqueue, with the rendering: keeps the tune going and
- * the display, if any, lit, its backlight blinking twice a second, until a
- * press or ALARM_RING_S. */
+/* On the system workqueue, with the rendering: keeps the tune going, the
+ * lights on its beat, and the display, if any, on, until a press or
+ * ALARM_RING_S. */
 static void ring_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
@@ -177,15 +212,13 @@ static void ring_handler(struct k_work *work)
 		return;
 	}
 	if (!buzzer_is_playing()) {
-		buzzer_play_force(ring_tune(idx));
+		buzzer_play_tune(ring_tune(idx), true, false);
 	}
-	haptic_alert();
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	if (!mc_display_is_on()) {
 		mc_display_on();
 	}
 	mc_display_reset_auto_off();
-	mc_display_backlight_blink(2, true);
 	ui_request_render();
 #endif
 	k_work_reschedule(&ring_work, K_MSEC(RING_CHECK_MS));
@@ -216,8 +249,8 @@ int alarm_tick(uint32_t utc, int16_t tz_minutes)
 	}
 	if (fired >= 0) {
 		ring_start((uint8_t)fired);
-	} else if (chime_on && alarm_ringing() < 0 && chime_due(prev, local)) {
-		buzzer_play(MELODY_CHIME);
+	} else if (alarm_ringing() < 0) {
+		chime_tick(prev, local);
 	}
 	return fired;
 }
@@ -225,6 +258,16 @@ int alarm_tick(uint32_t utc, int16_t tz_minutes)
 int alarm_ringing(void)
 {
 	return (int)atomic_get(&ring) - 1;
+}
+
+void alarm_set_snooze(uint8_t minutes)
+{
+	snooze_min = minutes;
+}
+
+uint8_t alarm_snooze_minutes(void)
+{
+	return snooze_min;
 }
 
 void alarm_snooze(void)
@@ -242,7 +285,7 @@ void alarm_snooze(void)
 	k_work_cancel_delayable(&ring_work);
 	buzzer_stop();
 	snoozed = (uint8_t)(idx + 1);
-	k_work_reschedule(&snooze_work, K_SECONDS(ALARM_SNOOZE_S));
+	k_work_reschedule(&snooze_work, K_MINUTES(snooze_min));
 	LOG_INF("alarm %d snoozed", idx + 1);
 	ui_request_render();
 }
@@ -264,18 +307,8 @@ void alarm_stop(void)
 void alarm_preview(uint8_t tune)
 {
 	if (tune < ALARM_TUNES && alarm_ringing() < 0) {
-		buzzer_play_force(tunes[tune]);
+		buzzer_play_tune(tunes[tune], false, false);
 	}
-}
-
-void alarm_set_chime(bool on)
-{
-	chime_on = on;
-}
-
-bool alarm_chime(void)
-{
-	return chime_on;
 }
 
 /* Runs out on the system workqueue: rings as ALARM_TIMER and stands ready

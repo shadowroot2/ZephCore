@@ -20,7 +20,8 @@ LoRa CLI, capability оборудования и ограничения опас
 `CONFIG_ZEPHCORE_NO_GPS`) убирает из прошивки всё, что связано с приёмником:
 команды `gps` (статус), `gps on|off|once|sync|fix|fix_stats|period|firstfix`,
 `gps diag [on|off]`, `get gps diag`, `get/set gps duty|standby`, группы
-`nav` и `geo`, команды `tracking` и экраны GPS/NAV/TRACKING. Ручная позиция
+`nav` и `geo`, команды `tracking` и экраны GPS/NAV/TRACKING, а также сам драйвер
+GNSS (`CONFIG_GNSS=n`), даже если плата объявляет приёмник в devicetree. Ручная позиция
 остаётся — `get/set lat`, `get/set lon`, `gps setloc|advert` (приложение
 задаёт координаты ими). Одинаково для companion и repeater/room server.
 
@@ -127,7 +128,7 @@ get/set geo.radius
 ```
 
 - `geo on|off` — тумблер геозоны вокруг одной точки; доступен во всех CLI.
-  `on` держит GPS с duty 500 с, пока geo — единственный пользователь GPS;
+  `on` держит GPS с duty 120 с, пока geo — единственный пользователь GPS;
   `off` гасит GPS и возвращает `gps duty` из памяти, если GPS не используют
   tracking, nav или sos (пользователи GPS проверяют друг друга; tracking, nav и
   sos приоритетнее geo). Тумблер переживает перезагрузку (первый фикс после
@@ -140,7 +141,7 @@ get/set geo.radius
   (местное время по `tz.offset`; `-` пока событий не было) и статистика дня: `today: outside 2ч15м; in 3, out 3` (до часа — только минуты: `outside 8м`)
   (время вне зоны с начала местных суток, счётчики входов/выходов; всё переживает перезагрузку).
 - `geo save` и `set geo.center` без аргументов — центр с текущего GPS-фикса (как `wp save`), со звуковым подтверждением; доступны и удалённо. `set geo.center 43.241117,76.927301` — задать координаты вручную (тоже со звуком), доступно и удалённо.
-- `set geo.radius <m>` — радиус в метрах (50..50000, по умолчанию 300),
+- `set geo.radius <m>` — радиус в метрах (50..50000, по умолчанию 200),
   local-only. Подробности — в [cli/companion.md](cli/companion.md).
 
 ## Быстрые ответы companion (reply)
@@ -270,11 +271,7 @@ help
 │  ├─ get/set tz.offset (при дисплее)
 │  └─ help light (при подсветке)
 ├─ light (при подсветке; в списке групп нет, ссылка — последняя строка ui)
-│  ├─ nightmode [on|off]
 │  ├─ get/set bl.brightness (1-100 %, при PWM-подсветке)
-│  ├─ get/set bl.night (1-100 %, при PWM-подсветке)
-│  ├─ get/set bl.night_end (Ч:ММ)
-│  ├─ get/set bl.night_start (Ч:ММ)
 │  └─ get/set bl.timeout (сек, e-paper frontlight; 0 = off)
 ├─ power
 │  ├─ power
@@ -353,8 +350,8 @@ help
   `lna-bypass-gpios` у радио.
 - SX127x не показывает `cad`, `radio.rxgain`, `rxduty` и `dc.restarts`.
 - LED-команды — при соответствующих светодиодах; `ui` скрыта без LED и дисплея.
-  `display.rotate` требует поддержки поворота панели; `bl [on|off]` и
-  `bl.timeout`, `bl.night_start`, `bl.night_end` и группа `light` — отдельной подсветки
+  `display.rotate` требует поддержки поворота панели; ночного режима (`nightmode`, `night.*`, `bl.night`)
+  у серверных ролей нет, он только у компаньона; `bl [on|off]`, `bl.timeout` и группа `light` — отдельной подсветки
   (`disp_pwr_enable` или `disp_backlight_pwm` в devicetree), `bl.brightness` — PWM-подсветки
   (`disp_backlight_pwm`);
   настройки часов (`clock.*`, `date.format`) — только у компаньона-часов (`UI_WATCH`, ThinkNode M1, M5, M8, LilyGo T-Echo),

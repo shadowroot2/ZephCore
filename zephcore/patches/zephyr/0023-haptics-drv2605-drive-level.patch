@@ -1,0 +1,85 @@
+Subject: [PATCH] haptics: drv2605: LRA in closed loop, drive level at run time
+
+== LRA in closed loop ==
+
+drv2605_hw_config() set LRA_OPEN_LOOP for every LRA, which turns off the
+auto-resonance engine and drives the actuator at the fixed OL_LRA_PERIOD
+(DRV2605L datasheet, 8.3.2.1, 8.3.3 and register 0x1D). The bit is no longer
+set; its reset value, 0, is closed loop, the mode the LRA library this driver
+documents is for and the one Arduino MeshCore runs.
+
+== Drive level ==
+
+drv2605_set_drive_level() scales RATED_VOLTAGE (0x16, the steady full scale in
+closed loop) and OD_CLAMP (0x17, the overdrive bound) together. Nothing the
+driver does after init resets them.
+
+diff --git a/drivers/haptics/ti/drv2605.c b/drivers/haptics/ti/drv2605.c
+--- a/drivers/haptics/ti/drv2605.c
++++ b/drivers/haptics/ti/drv2605.c
+@@ -323,6 +323,25 @@
+ 	}
+ 
+ 	return 0;
++}
++
++int drv2605_set_drive_level(const struct device *dev, uint8_t percent)
++{
++	const struct drv2605_config *config = dev->config;
++	int ret;
++
++	if (percent > 100) {
++		return -EINVAL;
++	}
++
++	ret = i2c_reg_write_byte_dt(&config->i2c, DRV2605_REG_RATED_VOLTAGE,
++				    config->rated_voltage * percent / 100);
++	if (ret < 0) {
++		return ret;
++	}
++
++	return i2c_reg_write_byte_dt(&config->i2c, DRV2605_REG_OVERDRIVE_CLAMP_VOLTAGE,
++				     config->overdrive_clamp_voltage * percent / 100);
+ }
+ 
+ static inline int drv2605_edge_mode_event(const struct device *dev)
+@@ -467,14 +486,6 @@
+ 				    config->overdrive_clamp_voltage);
+ 	if (ret < 0) {
+ 		return ret;
+-	}
+-
+-	if (config->actuator_mode == DRV2605_ACTUATOR_MODE_LRA) {
+-		ret = i2c_reg_update_byte_dt(&config->i2c, DRV2605_REG_CONTROL3,
+-					     DRV2605_LRA_OPEN_LOOP, DRV2605_LRA_OPEN_LOOP);
+-		if (ret < 0) {
+-			return ret;
+-		}
+ 	}
+ 
+ 	return 0;
+diff --git a/include/zephyr/drivers/haptics/drv2605.h b/include/zephyr/drivers/haptics/drv2605.h
+--- a/include/zephyr/drivers/haptics/drv2605.h
++++ b/include/zephyr/drivers/haptics/drv2605.h
+@@ -211,6 +211,21 @@
+ int drv2605_haptic_config(const struct device *dev, enum drv2605_haptics_source source,
+ 			  const union drv2605_config_data *config_data);
+ 
++/**
++ * @brief Scale the drive of every effect
++ *
++ * Sets the rated and the overdrive clamp voltage to a share of vib-rated-mv
++ * and vib-overdrive-mv until the next device init.
++ *
++ * @param dev Pointer to the device structure for haptic device instance
++ * @param percent Share of the full drive, up to 100
++ *
++ * @retval 0 if successful
++ * @retval -EINVAL if the share is out of range
++ * @retval <0 if failed
++ */
++int drv2605_set_drive_level(const struct device *dev, uint8_t percent);
++
+ 
+ /** @} */
+ 

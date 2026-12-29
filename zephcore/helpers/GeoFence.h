@@ -20,9 +20,9 @@
 
 #define GEO_EXIT_CONFIRM_FIXES	1
 #define GEO_REENTER_HYST_M	50.0
-#define GEO_DUTY_SEC		500U
+#define GEO_DUTY_SEC		120U
 #define GEO_FIX_MAX_AGE_MS	30000U
-#define GEO_RADIUS_M_DEFAULT	300U
+#define GEO_RADIUS_M_DEFAULT	200U
 #define GEO_RADIUS_M_MIN	50U
 #define GEO_RADIUS_M_MAX	50000U
 /* The default saved point (Abay × Baitursynov, Almaty): home slots and the

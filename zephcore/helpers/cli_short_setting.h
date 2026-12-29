@@ -40,3 +40,20 @@ static inline cli_short_result cli_short_setting(const char *line, const char *k
 
 	return len > 0 && (size_t)len < cap ? CLI_SHORT_REWRITTEN : CLI_SHORT_NONE;
 }
+
+/* `buzz [on|off|vibrate|sound]`: the short command of the `buzzer` setting (companion and
+ * room server). */
+static inline cli_short_result cli_buzz_command(const char *line, char *out, size_t cap)
+{
+	if (strcmp(line, "get buzzer") == 0 || strcmp(line, "set buzzer") == 0 ||
+	    strncmp(line, "set buzzer ", 11) == 0) {
+		return CLI_SHORT_OLD_FORM;
+	}
+	if (strcmp(line, "buzz") != 0 && strcmp(line, "buzz on") != 0 && strcmp(line, "buzz off") != 0 &&
+	    strcmp(line, "buzz vibrate") != 0 && strcmp(line, "buzz sound") != 0) {
+		return CLI_SHORT_NONE;
+	}
+	const int len = snprintf(out, cap, "%s buzzer%s", line[4] ? "set" : "get", line + 4);
+
+	return len > 0 && (size_t)len < cap ? CLI_SHORT_REWRITTEN : CLI_SHORT_NONE;
+}

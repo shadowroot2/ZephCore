@@ -2,11 +2,11 @@
 set -euo pipefail
 
 usage() {
-	echo "usage: $0 <profile> <companion|repeater|room-server|bridge> [433|868] [nogps] [nowifi] [--run]" >&2
+	echo "usage: $0 <profile> <companion|repeater|room-server|bridge> [433|868] [nogps] [nowifi] [voice] [--run]" >&2
 	exit 2
 }
 
-(( $# >= 2 && $# <= 5 )) || usage
+(( $# >= 2 && $# <= 6 )) || usage
 
 profile=$1
 role=$2
@@ -14,12 +14,14 @@ variant=""
 run=false
 no_gps=false
 no_wifi=false
+voice=false
 shift 2
 for arg in "$@"; do
 	case $arg in
 		433|868) [[ -z $variant ]] || usage; variant=$arg ;;
 		nogps) no_gps=true ;;
 		nowifi) no_wifi=true ;;
+		voice) voice=true ;;
 		--run) run=true ;;
 		*) usage ;;
 	esac
@@ -33,7 +35,7 @@ base_conf=""
 base_variant=""
 
 case $profile in
-	thinknode_m1|thinknode_m3|thinknode_m6|thinknode_m8|t1000_e|heltec_t114|rak4631|xiao_nrf52840|wio_tracker_l1)
+	thinknode_m1|thinknode_m3|thinknode_m6|thinknode_m8|t1000_e|heltec_t114|rak4631|xiao_nrf52840|wio_tracker_l1|meshtracker_x1)
 		target=$profile
 		stem=$profile
 		;;
@@ -138,11 +140,15 @@ if $no_wifi; then
 	confs="${confs:+$confs;}boards/common/no_wifi.conf"
 	role_tag+=-nowifi
 fi
+if $voice; then
+	confs="${confs:+$confs;}boards/common/voice_clock.conf"
+fi
 
 build_tag=$role
 [[ -n $variant ]] && build_tag+="-$variant"
 $no_gps && build_tag+="-nogps"
 $no_wifi && build_tag+="-nowifi"
+$voice && build_tag+="-voice"
 build_dir="builds/${profile}-${build_tag}"
 sdk_dir=${ZEPHYR_SDK_INSTALL_DIR:-"$PWD/zephyr-sdk-1.0.1"}
 ccache_dir=${CCACHE_DIR:-"${TMPDIR:-/tmp}/zephcore-ccache"}

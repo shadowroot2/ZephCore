@@ -115,4 +115,22 @@
 			low-power-enable;
 		};
 	};
+
+	/* RGB LED: red, green, blue */
+	pwm1_default: pwm1_default {
+		group1 {
+			psels = <NRF_PSEL(PWM_OUT0, 0, 3)>,
+			        <NRF_PSEL(PWM_OUT1, 0, 24)>,
+			        <NRF_PSEL(PWM_OUT2, 0, 28)>;
+		};
+	};
+
+	pwm1_sleep: pwm1_sleep {
+		group1 {
+			psels = <NRF_PSEL(PWM_OUT0, 0, 3)>,
+			        <NRF_PSEL(PWM_OUT1, 0, 24)>,
+			        <NRF_PSEL(PWM_OUT2, 0, 28)>;
+			low-power-enable;
+		};
+	};
 };

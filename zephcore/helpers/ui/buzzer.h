@@ -10,6 +10,7 @@
 #ifndef ZEPHCORE_BUZZER_H
 #define ZEPHCORE_BUZZER_H
 
+#include "haptic.h"
 #include <stdbool.h>
 
 #ifdef __cplusplus
@@ -27,8 +28,8 @@ extern "C" {
 /* The stopwatch's full minute and the start or pause of a watch's stopwatch
  * or timer: one short beep. */
 #define MELODY_PIK         "pik:d=32,o=7,b=200:e"
-/* BLE OTA: the DFU rise an octave higher and quicker. */
-#define MELODY_OTA_ENTER   "ota:d=16,o=6,b=180:c6,e6,8g6"
+/* BLE OTA: a tone contour mimicking the word "Bluetooth". */
+#define MELODY_OTA_ENTER   "ota:d=32,o=6,b=160:g5,d,c,8a5,p,c7,g,d,8a5,e7"
 /* Tone contour mimicking the word "Navigation": Nav-i-ga-tion.
  * The tail repeats the buzz/leds-style rising and falling ending. */
 #define MELODY_NAV_ON      "NAVon:d=32,o=6,b=320:16c6,16e6,16g6,16c7,8e7"
@@ -104,6 +105,72 @@ void buzzer_play(const char *rtttl);
  * Intended only for an explicitly requested physical-location alert.
  */
 void buzzer_play_force(const char *rtttl);
+
+/** As buzzer_play(), with @p effect for the vibration. */
+void buzzer_play_with(const char *rtttl, enum haptic_effect effect);
+
+/** The same for an SOS: the vibration comes in night mode too. */
+void buzzer_play_sos(const char *rtttl, enum haptic_effect effect);
+
+/** An SOS or a fall alarm is cancelled: its melody past the mute, with a long
+ * vibration. */
+void buzzer_play_canceled(void);
+
+/** A new message: a long vibration, and with @p sound its melody as
+ * buzzer_play(). No sound while an app is connected to show the message. */
+void buzzer_play_msg(const char *rtttl, bool sound);
+
+/** A long tune (an alarm, findme) past the mute, the motor on its beat past
+ * the notification mode; with @p light the LEDs and the backlight too;
+ * with @p any_key a press of any key ends it (buzzer_tune_input()) and the
+ * backlight blinks at full brightness. */
+void buzzer_play_tune(const char *rtttl, bool light, bool any_key);
+
+/** The one-button on/off actions, in the order of their beep counts. */
+enum buzzer_toggle {
+	BUZZER_TRACKING,
+	BUZZER_SOUND,
+	BUZZER_LEDS,
+	BUZZER_GPS,
+};
+
+/* Speech instead of beeps ("voice"); CONFIG_ZEPHCORE_UI_VOICE only. */
+void buzzer_set_voice(bool on);
+bool buzzer_voice_on(void);
+
+/**
+ * Confirm an on/off action by its melody, or in words when buzzer_voice_on()
+ * (CONFIG_ZEPHCORE_UI_VOICE_CLOCK).
+ * No-op if quiet, as buzzer_play().
+ */
+void buzzer_play_toggle(enum buzzer_toggle what, bool on);
+
+/** The hourly chime: beeps, or the hour in words when buzzer_voice_on(). No-op if quiet. */
+void buzzer_play_chime(int hour);
+
+/**
+ * Say the time (CONFIG_ZEPHCORE_UI_VOICE_CLOCK), past the mute: the user asked.
+ * minute_of_day is local, or -1 if the clock is not set.
+ */
+void buzzer_say_time(int minute_of_day);
+
+/** Say an on/off action, past the mute: buzzer_play_toggle() has checked it. */
+void buzzer_say_toggle(enum buzzer_toggle what, bool on);
+
+/**
+ * Say the charge, 0..100 %. No-op with the voice off, when muted, at night and
+ * over another sound; a low battery does not silence it.
+ */
+void buzzer_say_charge(int pct);
+
+/** Cut a phrase short; a melody plays on. */
+void buzzer_stop_voice(void);
+
+/**
+ * The UI's key events, from the input thread: a press ends findme.
+ * @return true for an event the UI must ignore, as part of that press.
+ */
+bool buzzer_tune_input(uint16_t code, bool down);
 
 /** Stop current melody and silence the buzzer. */
 void buzzer_stop(void);

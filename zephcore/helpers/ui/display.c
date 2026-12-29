@@ -16,7 +16,6 @@
 
 #include "display.h"
 #include "display_charset.h"
-#include "ui_timezone.h"
 #include "led_gate.h"
 #include <zephyr/sys/iterable_sections.h>
 #include "doom_game.h"
@@ -148,27 +147,22 @@ static const struct device *backlight_reg;
 
 static bool backlight_on;
 
-/* Night mode ("nightmode", "bl.night_start" .. "bl.night_end", local time):
- * at night the backlight lights at night_pct and nothing blinks. Off while
- * the clock is not set. */
-static bool night_mode;
-static bool night;
-static uint16_t night_start;
-static uint16_t night_end;
-static uint32_t backlight_clock_utc;
-
 /* Optional PWM backlight: lit at backlight_pct of full duty, night_pct at
- * night. */
+ * night, full on the notes of findme. */
 #define CHARGE_BREATH (MC_DISPLAY_HAS_BACKLIGHT_PWM && IS_ENABLED(CONFIG_ZEPHCORE_UI_CHARGE_BREATH))
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 static const struct pwm_dt_spec backlight_pwm =
 	PWM_DT_SPEC_GET(DT_NODELABEL(disp_backlight_pwm));
 static uint8_t backlight_pct = 100;
 static uint8_t night_pct = 10;
+static bool beat_full;
 
 static uint8_t lit_pct(void)
 {
-	return night ? night_pct : backlight_pct;
+	if (beat_full) {
+		return 100;
+	}
+	return zephcore_night_active() ? night_pct : backlight_pct;
 }
 #endif
 
@@ -246,7 +240,6 @@ static inline void backlight_set(bool on)
  * number of toggles per blink, so the backlight ends where it started. */
 static struct k_work_delayable backlight_blink_work;
 static uint8_t backlight_blink_toggles_left;
-static bool backlight_blink_past_night;
 
 static void backlight_blink_handler(struct k_work *work)
 {
@@ -254,7 +247,7 @@ static void backlight_blink_handler(struct k_work *work)
 	if (backlight_blink_toggles_left == 0 || mc_display_get_auto_off_ms() == 0) {
 		return;
 	}
-	if (night && !backlight_blink_past_night) {
+	if (zephcore_night_active()) {
 		/* Cut short where the display wants it. */
 		backlight_blink_toggles_left = 0;
 		backlight_set(disp_on);
@@ -267,13 +260,12 @@ static void backlight_blink_handler(struct k_work *work)
 	}
 }
 
-void mc_display_backlight_blink(uint8_t times, bool past_night)
+void mc_display_backlight_blink(uint8_t times)
 {
 	if (!disp_initialized || mc_display_get_auto_off_ms() == 0 ||
-	    (night && !past_night) || backlight_blink_toggles_left > 0) {
+	    zephcore_night_active() || backlight_blink_toggles_left > 0) {
 		return;
 	}
-	backlight_blink_past_night = past_night;
 	backlight_blink_toggles_left = (uint8_t)(times * 2U);
 	k_work_reschedule(&backlight_blink_work, K_MSEC(150));
 }
@@ -296,7 +288,7 @@ static uint8_t breath_mode = MC_CHARGE_LIGHT_FADE;
 
 static bool breath_may_run(void)
 {
-	return breath_requested && !disp_on && !backlight_on && !night &&
+	return breath_requested && !disp_on && !backlight_on && !zephcore_night_active() &&
 	       mc_display_get_auto_off_ms() > 0 && pwm_is_ready_dt(&backlight_pwm);
 }
 
@@ -377,6 +369,39 @@ void ui_radio_flash(bool on)
 #else
 	ARG_UNUSED(on);
 #endif
+}
+
+void mc_display_backlight_beat(bool on, bool full)
+{
+	if (!disp_initialized) {
+		return;
+	}
+	k_work_cancel_delayable(&backlight_blink_work);
+	backlight_blink_toggles_left = 0;
+#if CHARGE_BREATH
+	k_mutex_lock(&breath_lock, K_FOREVER);
+	k_work_cancel_delayable(&breath_work);
+#endif
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	beat_full = full;
+#else
+	ARG_UNUSED(full);
+#endif
+	backlight_set(on);
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
+	if (pwm_is_ready_dt(&backlight_pwm)) {
+		backlight_pwm_write(on); /* over the breath's or another level's duty */
+	}
+#endif
+#if CHARGE_BREATH
+	k_mutex_unlock(&breath_lock);
+#endif
+}
+
+void mc_display_backlight_beat_end(void)
+{
+	mc_display_backlight_beat(disp_on && mc_display_get_auto_off_ms() > 0, false);
+	breath_kick();
 }
 
 void mc_display_backlight_breathe(bool on)
@@ -1009,20 +1034,10 @@ void mc_display_set_backlight_pct(uint8_t pct)
 #endif
 }
 
-static void night_apply(void)
+/* led_gate.h: the backlight to its night or day brightness, the charge light
+ * dark at night. */
+void zephcore_night_changed(bool now)
 {
-	bool now = false;
-
-	if (night_mode && night_start != night_end && backlight_clock_utc > 1735689600U) {
-		uint16_t minute = (uint16_t)(ui_local_day_seconds(backlight_clock_utc) / 60U);
-
-		now = ui_minute_in_window(minute, night_start, night_end);
-	}
-	if (now == night) {
-		return;
-	}
-	night = now;
-	zephcore_night_set(now);
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 	if (backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
 		backlight_pwm_write(true);
@@ -1033,27 +1048,22 @@ static void night_apply(void)
 		/* The handler darkens a running charge light. */
 		k_work_reschedule(&breath_work, K_NO_WAIT);
 	}
+#else
+	ARG_UNUSED(now);
 #endif
 	breath_kick();
 }
 
-void mc_display_set_night(bool enabled, uint8_t pct)
+void mc_display_set_night_pct(uint8_t pct)
 {
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 	night_pct = CLAMP(pct, 1U, 100U);
-	if (night && backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
+	if (zephcore_night_active() && backlight_on && pwm_is_ready_dt(&backlight_pwm)) {
 		backlight_pwm_write(true);
 	}
 #else
 	ARG_UNUSED(pct);
 #endif
-	night_mode = enabled;
-	night_apply();
-}
-
-bool mc_display_get_night_mode(void)
-{
-	return night_mode;
 }
 
 uint8_t mc_display_get_night_pct(void)
@@ -1063,25 +1073,6 @@ uint8_t mc_display_get_night_pct(void)
 #else
 	return 100;
 #endif
-}
-
-void mc_display_get_night_window(uint16_t *start_min, uint16_t *end_min)
-{
-	*start_min = night_start;
-	*end_min = night_end;
-}
-
-void mc_display_set_night_window(uint16_t start_min, uint16_t end_min)
-{
-	night_start = start_min;
-	night_end = end_min;
-	night_apply();
-}
-
-void mc_display_backlight_clock(uint32_t utc_epoch)
-{
-	backlight_clock_utc = utc_epoch;
-	night_apply();
 }
 
 uint8_t mc_display_get_backlight_pct(void)
@@ -1540,6 +1531,13 @@ void mc_display_reset_auto_off(void)
 	timeout = mc_display_get_auto_off_ms();
 	if (timeout > 0) {
 		k_work_reschedule(&auto_off_work, K_MSEC(timeout));
+	}
+}
+
+void mc_display_auto_off_now(void)
+{
+	if (disp_initialized) {
+		k_work_reschedule(&auto_off_work, K_NO_WAIT);
 	}
 }
 

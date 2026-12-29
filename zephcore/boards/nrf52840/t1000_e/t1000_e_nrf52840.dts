@@ -50,6 +50,8 @@
 
 	buttons: buttons {
 		compatible = "gpio-keys";
+		/* A quick double tap opens the contact for less than the default 30 ms. */
+		debounce-interval-ms = <15>;
 
 		user_button: button_0 {
 			/* T1000-E button: active HIGH (pressed=VCC), no internal pull
@@ -274,7 +276,7 @@
 	pinctrl-names = "default", "sleep";
 
 	gnss: gnss {
-		compatible = "gnss-nmea-generic";
+		compatible = "airoha,ag3335", "gnss-nmea-generic";
 		/* Defer driver init — AG3335 needs GPIO power-up
 		 * (GPS_EN, GPS_VRTC_EN, GPS_RESET) before NMEA output.
 		 * ZephyrGPSManager handles power-up then calls device_init(). */

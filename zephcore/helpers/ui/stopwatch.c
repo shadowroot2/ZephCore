@@ -49,7 +49,7 @@ static void sw_minute_handler(struct k_work *work)
 	}
 	buzzer_play(MELODY_PIK);
 #endif
-	mc_display_backlight_blink(1, false);
+	mc_display_backlight_blink(1);
 }
 
 void stopwatch_toggle(void)

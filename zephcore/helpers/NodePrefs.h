@@ -244,7 +244,7 @@ struct NodePrefs {
 	uint8_t bl_brightness;
 
 	/* Local minutes since midnight the night of night mode runs from / until
-	 * ("bl.night_start", "bl.night_end"); equal = no night. */
+	 * ("night.start", "night.end"); equal = no night. */
 	uint16_t night_start_min;
 	uint16_t night_end_min;
 
@@ -260,6 +260,8 @@ struct NodePrefs {
 	/* A short chime at the top of every hour ("hourbeep"; prefs.json "chime"), not past the
 	 * buzzer mute or night mode. */
 	uint8_t chime;
+	/* A snoozed alarm rings again after this many minutes ("clock.snooze"). */
+	uint8_t snooze_min;
 	uint16_t alarm_min[ALARM_COUNT];
 	uint8_t alarm_days[ALARM_COUNT];
 	uint8_t alarm_tune[ALARM_COUNT];
@@ -286,6 +288,11 @@ struct NodePrefs {
 
 	/* The v-contact notes sunrise and sunset at node_lat/lon ("sunset"). */
 	uint8_t sun_notice;
+
+	/* The time and the button actions in words, where built ("voice"). */
+	uint8_t voice;
+	/* The vibration motor's strength, 1..3 ("vibro"). */
+	uint8_t vibro;
 
 	/* Hours from UTC, -12..+14 in quarter hours (float, as upstream), applied
 	 * only when formatting a clock for the local display. It must never reach
@@ -795,6 +802,9 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->night_start_min     = clampPref<uint16_t>(p->night_start_min, 0, 1439);
 	p->night_end_min       = clampPref<uint16_t>(p->night_end_min, 0, 1439);
 	p->night_mode          = saneBool<uint8_t>(p->night_mode, 0);
+	if (p->snooze_min < ALARM_SNOOZE_MIN || p->snooze_min > ALARM_SNOOZE_MAX) {
+		p->snooze_min = ALARM_SNOOZE_DEFAULT;
+	}
 	p->alarm_on           &= (uint8_t)((1U << ALARM_COUNT) - 1U);
 	for (int i = 0; i < ALARM_COUNT; i++) {
 		p->alarm_min[i]  = clampPref<uint16_t>(p->alarm_min[i], 0, 1439);
@@ -810,6 +820,8 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 	p->bl_tap              = saneBool<uint8_t>(p->bl_tap, 0);
 	p->steps               = saneBool<uint8_t>(p->steps, 0);
 	p->sun_notice          = saneBool<uint8_t>(p->sun_notice, 1);
+	p->voice               = saneBool<uint8_t>(p->voice, 1);
+	p->vibro               = (p->vibro >= 1 && p->vibro <= 3) ? p->vibro : 1;
 	p->chime               = saneBool<uint8_t>(p->chime, 0);
 	/* Defaults that are on, not off. */
 	p->rx_boost            = saneBool<uint8_t>(p->rx_boost, 1);
@@ -980,6 +992,7 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->night_start_min = 23 * 60; // the night of nightmode: 23:00..8:00
 	prefs->night_end_min = 8 * 60;
 	prefs->night_mode = 0;            // no night mode
+	prefs->snooze_min = ALARM_SNOOZE_DEFAULT;
 	prefs->alarm_on = 0;              // alarms off, 7:00 once
 	for (int i = 0; i < ALARM_COUNT; i++) {
 		prefs->alarm_min[i] = 7 * 60;
@@ -995,6 +1008,8 @@ static inline void initNodePrefs(NodePrefs* prefs) {
 	prefs->bl_tap = 0;                // no double tap
 	prefs->steps = 0;                 // no step counter
 	prefs->sun_notice = 1;            // sunrise and sunset notices
+	prefs->voice = 1;                 // speech, where built
+	prefs->vibro = 1;                 // weak
 	prefs->chime = 0;                 // no hourly chime
 	prefs->v_contact_enabled = 1;     // Default ON — v-contact loopback admin chat (companion)
 	prefs->v_battery_alert_mv = 0xFFFF; // Sentinel: derive from board auto-shutdown threshold

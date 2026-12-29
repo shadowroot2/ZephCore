@@ -39,6 +39,7 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #include "ui_mesh_actions.h"
 #include <helpers/ui/ui_timezone.h>
 #include <helpers/ui/alarm.h>
+#include <helpers/ui/new_year.h>
 #include <helpers/ui/steps.h>
 #include <helpers/sun_notice.h>
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
@@ -50,7 +51,7 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #endif
 #include "led_gate.h"
 #include "buzzer_gate.h"
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_TUNE)
 #include "buzzer.h"
 #endif
 
@@ -130,6 +131,7 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)
 #define MESH_EVENT_GPS_FIX       BIT(MESH_EVENT_ROLE_BASE + 9)
 #define MESH_EVENT_MANUAL_SHUTDOWN BIT(MESH_EVENT_ROLE_BASE + 10)
 #define MESH_EVENT_UI_SEND_FEEDBACK BIT(MESH_EVENT_ROLE_BASE + 11) /* Quick-reply send outcome window closed */
+#define MESH_EVENT_USB_POWER     BIT(MESH_EVENT_ROLE_BASE + 12) /* USB power appeared or went */
 
 #ifdef ZEPHCORE_LORA
 static void save_prefs_to_flash(void);
@@ -163,7 +165,7 @@ static void companion_ota_unpark(void);
 	MESH_EVENT_CONTACT_ITER | MESH_EVENT_LINK | MESH_EVENT_PERSIST | \
 	MESH_EVENT_CUSTOM_TIMER | MESH_EVENT_FALL_DETECTED | \
 	MESH_EVENT_FALL_PREALERT | MESH_EVENT_GPS_FIX | MESH_EVENT_MANUAL_SHUTDOWN | \
-	MESH_EVENT_UI_SEND_FEEDBACK | \
+	MESH_EVENT_UI_SEND_FEEDBACK | MESH_EVENT_USB_POWER | \
 	MESH_EVENT_BLE_OTA)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_JOYSTICK)
 #define MESH_EVENT_ALL           (MESH_EVENT_BASE | MESH_EVENT_JOYSTICK_LOOP)
@@ -211,6 +213,24 @@ static void joystick_signal_tx(void)
 #define CLI_LINE_BUF_SIZE 256
 struct companion_cli_line { char buf[CLI_LINE_BUF_SIZE]; };
 K_MSGQ_DEFINE(companion_cli_queue, sizeof(struct companion_cli_line), 4, 4);
+
+/* The part of the USB help not yet queued: it is longer than the TX ring. */
+static const char *cli_help_rest;
+
+/* Queues what fits of the help; the drained ring brings the loop back here.
+ * False while some is left: the next CLI line waits for it. */
+static bool companion_cli_help_done(void)
+{
+	if (!cli_help_rest) return true;
+	if (zephcore_usb_companion_is_text_session()) {
+		cli_help_rest += zephcore_usb_companion_write_text(cli_help_rest,
+								   strlen(cli_help_rest));
+		if (*cli_help_rest || !zephcore_usb_companion_tx_has_space(0)) return false;
+		zephcore_usb_companion_write_text("\r\n", 2);
+	}
+	cli_help_rest = nullptr;
+	return true;
+}
 #endif
 
 K_TIMER_DEFINE(housekeeping_timer, housekeeping_timer_fn, NULL);
@@ -507,6 +527,12 @@ static void mesh_event_loop(void)
 			process_link_change();
 		}
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+		if (events & MESH_EVENT_USB_POWER) {
+			ui_set_external_power(ui_external_power_present());
+		}
+#endif
+
 #ifdef ZEPHCORE_LORA
 		/* A reboot/power-off on another thread is waiting for this. */
 		if ((events & MESH_EVENT_PERSIST) && companion_mesh_ptr) {
@@ -520,7 +546,7 @@ static void mesh_event_loop(void)
 			 * the advert below waits for its airtime. */
 			if (companion_serial.isConnected() &&
 			    companion_mesh_ptr->isVContactEnabled()) {
-				companion_mesh_ptr->vcontactNotify("Выключение: кнопка");
+				companion_mesh_ptr->vcontactNotify("📴 Выключение: кнопка");
 				queued = true;
 			}
 #if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
@@ -595,11 +621,12 @@ static void mesh_event_loop(void)
 		/* Inbound frames and CLI lines, before loop() drains what they
 		 * queued. */
 		if (events & (MESH_EVENT_BLE_RX | MESH_EVENT_CONTACT_ITER |
-			      MESH_EVENT_HOUSEKEEPING)) {
+			      MESH_EVENT_LINK | MESH_EVENT_HOUSEKEEPING)) {
 			process_companion_rx();
 #if ZEPHCORE_USB_STACK
 			struct companion_cli_line c;
-			while (k_msgq_get(&companion_cli_queue, &c, K_NO_WAIT) == 0) {
+			while (companion_cli_help_done() &&
+			       k_msgq_get(&companion_cli_queue, &c, K_NO_WAIT) == 0) {
 				companion_cli_run(c.buf);
 			}
 #endif
@@ -1248,6 +1275,7 @@ static void companion_fall_alarm_play(void)
 
 static void companion_fall_alarm_start(void)
 {
+	new_year_stop();
 	companion_fall_alarm_state.active = true;
 	companion_fall_alarm_play();
 	companion_fall_alarm_state.next_alarm_ms = k_uptime_get_32() +
@@ -1372,6 +1400,62 @@ static void companion_sun_process(void)
 	}
 	companion_mesh.vcontactNotify(text);
 }
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE)
+/* "voice [on|off]": speech, or the beeps (and the single-tap advert). */
+static bool handle_voice_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "voice") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %s", companion_mesh.prefs.voice ? "on" : "off");
+		return true;
+	}
+	if (strcmp(line, "voice on") == 0 || strcmp(line, "voice off") == 0) {
+		bool on = strcmp(line, "voice on") == 0;
+
+		companion_mesh.prefs.voice = on ? 1 : 0;
+		buzzer_set_voice(on);
+		k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+		snprintf(reply, CLI_REPLY_SIZE, "OK - voice %s", on ? "on" : "off");
+		return true;
+	}
+	return false;
+}
+#endif
+
+#if COMPANION_HAS_VIBRO
+/* "vibro [1-3]": the motor's strength; a set at the node itself is felt at once. */
+static bool handle_vibro_cli(const char *line, char *reply, bool silent)
+{
+	if (strcmp(line, "vibro") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %u", companion_mesh.prefs.vibro);
+		return true;
+	}
+	if (strncmp(line, "vibro ", 6) != 0) {
+		return false;
+	}
+
+	const char *val = line + 6;
+
+	if (val[0] < '1' || val[0] > '0' + HAPTIC_STRENGTH_MAX || val[1] != '\0') {
+		strcpy(reply, "Error: vibro 1..3");
+		return true;
+	}
+
+	const uint8_t level = (uint8_t)(val[0] - '0');
+
+	if (haptic_set_strength(level) != 0) {
+		strcpy(reply, "Error: vibration motor not responding");
+		return true;
+	}
+	companion_mesh.prefs.vibro = level;
+	k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
+	if (!silent) {
+		haptic_alert(HAPTIC_LONG);
+	}
+	snprintf(reply, CLI_REPLY_SIZE, "OK - vibro %u", level);
+	return true;
+}
+#endif
 
 /* "sunset [on|off]": the sunrise and sunset notices. */
 static bool handle_sun_cli(const char *line, char *reply)
@@ -1776,7 +1860,7 @@ extern "C" void companion_sos_cancel_from_ui(void)
 	companion_sos_tone.pending = false;
 	companion_sos_ui_clear();
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-	buzzer_play_force(MELODY_FALL_CANCELED);
+	buzzer_play_canceled();
 #endif
 	companion_send_sos_canceled_message();
 	LOG_INF("SOS canceled by button");
@@ -1794,7 +1878,7 @@ extern "C" void companion_fall_alarm_acknowledge_from_ui(void)
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 	/* Fall acknowledgement must be audible even when ordinary UI sounds mute. */
-	buzzer_play_force(MELODY_FALL_CANCELED);
+	buzzer_play_canceled();
 #endif
 	companion_send_fall_canceled_message();
 	LOG_INF("fall alarm acknowledged by button");
@@ -1965,7 +2049,7 @@ static bool companion_sos_finish(bool fresh_fix)
 		return false;
 	}
 	/* SOS temporarily forces continuous acquisition; the last GPS user out
-	 * powers the GPS down (ADR 0011). */
+	 * hands the GPS back to the user's setting (ADR 0011). */
 	memset(&companion_sos, 0, sizeof(companion_sos));
 	atomic_set(&companion_manual_sos_pending, 0);
 	companion_gps_user_left();
@@ -2034,7 +2118,7 @@ static bool companion_emergency_request(enum companion_emergency_type type,
 		}
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		if (play_confirm) {
-			buzzer_play(MELODY_SOS_CONFIRM);
+			buzzer_play_sos(MELODY_SOS_CONFIRM, HAPTIC_CLICK);
 		}
 #endif
 		strcpy(reply, type == COMPANION_EMERGENCY_FALL ?
@@ -2047,7 +2131,7 @@ static bool companion_emergency_request(enum companion_emergency_type type,
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 	/* SOS accepted: a short rising acknowledgement. The TX-complete alert
 	 * below remains the Morse SOS melody. */
-	buzzer_play(MELODY_SOS_CONFIRM);
+	buzzer_play_sos(MELODY_SOS_CONFIRM, HAPTIC_CLICK);
 #endif
 	}
 
@@ -2187,7 +2271,7 @@ static void companion_sos_tx_done(void)
 		if (play) {
 			/* Fall's repeating alarm is forced separately. The final transmission
 			 * respects the user's buzzer preference for both SOS and Fall. */
-			buzzer_play(MELODY_SOS);
+			buzzer_play_sos(MELODY_SOS, HAPTIC_LONG_DOUBLE);
 		}
 #else
 		ARG_UNUSED(play);
@@ -2237,7 +2321,6 @@ static int64_t tracking_backlog_probe_ms = INT64_MAX;
 struct companion_home_state {
 	bool save_active;
 	bool nav_active;
-	bool save_keep_gps; /* GPS was on for manual use when the save leased it */
 	bool travel_has_last;
 	bool link_lost_sent;
 	uint8_t arrival_hits; /* consecutive in-radius fixes (2 = arrived) */
@@ -2269,8 +2352,9 @@ static struct companion_geo_state companion_geo;
 
 /* A GPS user (tracking, nav, geo, sos, save) has just left. While another
  * holder of the lease remains, the GPS is left alone; while only geo remains,
- * its 500 s pin is re-asserted; with nobody left the GPS powers down and the
- * configured duty (prefs.gps_interval — never written by features) returns. */
+ * its duty pin is re-asserted; with nobody left the GPS returns to the user's
+ * setting (the slide switch, else prefs.gps_enabled) and the configured duty
+ * (prefs.gps_interval). Features write neither. */
 static void companion_gps_user_left(void)
 {
 	switch (gps_lease_held_by(companion_tracking.enabled,
@@ -2286,13 +2370,9 @@ static void companion_gps_user_left(void)
 		break;
 	case GPS_LEASE_FREE:
 		gps_set_poll_interval_sec(companion_mesh.prefs.gps_interval);
-		if (companion_home.save_keep_gps) {
-			/* A manual session was on before the lease took over:
-			 * hand it back instead of killing it. */
-			gps_enable(true);
-		} else {
-			gps_enable(false);
-		}
+		gps_enable(gps_switch_effective_enabled(ui_gps_switch_present(),
+				ui_gps_switch_is_on(),
+				companion_mesh.prefs.gps_enabled != 0));
 		break;
 	default:
 		break;
@@ -2563,7 +2643,7 @@ static void companion_send_tracking_summary(void)
 {
 	struct gps_position pos;
 	bool has_fix = gps_get_last_known_position(&pos);
-	char text[160], vtext[176];
+	char text[160], vtext[200];
 	/* The group copy goes out under the "name: " prefix: reserve it or the
 	 * maps link gets cut mid-URL. */
 	size_t name_prefix = strlen(companion_mesh.prefs.node_name) + 2;
@@ -2577,7 +2657,7 @@ static void companion_send_tracking_summary(void)
 				has_fix ? pos.longitude_ndeg : 0, has_fix);
 	/* The v-contact gets tracking's on/off and the final report — the
 	 * stream itself lives in the group. */
-	snprintf(vtext, sizeof(vtext), "Трекинг завершён\n%s", text);
+	snprintf(vtext, sizeof(vtext), "🔴 Трекинг завершён\n%s", text);
 	companion_mesh.vcontactNotify(vtext);
 
 	ChannelDetails tracks_channel;
@@ -2680,7 +2760,7 @@ static bool companion_tracking_set_enabled(bool enabled, char *reply, bool silen
 		companion_tracking_ui_update();
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		if (!silent) {
-			buzzer_play(MELODY_TRACKING_ON);
+			buzzer_play_toggle(BUZZER_TRACKING, true);
 		}
 #endif
 		companion_send_tracking_start();
@@ -2700,7 +2780,7 @@ static bool companion_tracking_set_enabled(bool enabled, char *reply, bool silen
 	companion_tracking_ui_update();
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 	if (!silent) {
-		buzzer_play(MELODY_TRACKING_OFF);
+		buzzer_play_toggle(BUZZER_TRACKING, false);
 	}
 #endif
 	strcpy(reply, "OK - tracking off");
@@ -2709,7 +2789,7 @@ static bool companion_tracking_set_enabled(bool enabled, char *reply, bool silen
 
 /* Geofence toggle (ADR 0011). Tracking, nav and sos outrank geo: while one
  * of them runs, geo leaves the GPS alone. Duty memory is prefs.gps_interval
- * and the last GPS user out powers the GPS down. */
+ * and the last GPS user out hands the GPS back to the user's setting. */
 static bool companion_geo_set_enabled(bool enabled, char *reply, bool silent);
 
 /* The geofence for the GEO screen: the toggle, the zone, and where a fresh
@@ -2798,7 +2878,7 @@ static bool companion_geo_set_enabled(bool enabled, char *reply, bool silent)
 	companion_geo_ui_update();
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 	if (!silent) {
-		buzzer_play(MELODY_GEO_OFF);
+		buzzer_play_with(MELODY_GEO_OFF, HAPTIC_LONG);
 	}
 #endif
 	strcpy(reply, "OK - geo off");
@@ -2818,45 +2898,11 @@ extern "C" void companion_tracking_toggle_from_ui(void)
 }
 
 #if ZEPHCORE_HAS_GPS
-/* The save's lease is over (ADR 0011: the pipeline is not a user). A feature
- * running now owns the GPS and configured it itself; with nobody left the GPS
- * returns to the manual session it had before the lease, or powers down —
- * whatever a feature churn during the save left underneath. */
-static void companion_home_restore_gps(void)
-{
-	switch (gps_lease_held_by(companion_tracking.enabled,
-				  companion_home.nav_active,
-				  companion_sos.pending,
-				  false,
-				  (companion_geo.flags & GEO_FLAG_ENABLED) != 0)) {
-	case GPS_LEASE_GEO:
-		if (!gps_is_enabled()) {
-			gps_enable(true);
-		}
-		gps_set_poll_interval_sec(GEO_DUTY_SEC);
-		break;
-	case GPS_LEASE_FREE:
-		gps_set_poll_interval_sec(companion_mesh.prefs.gps_interval);
-		gps_enable(companion_home.save_keep_gps);
-		break;
-	default:
-		break;
-	}
-}
-
 static void companion_home_start_save(bool geo_point)
 {
 	if (companion_home.save_active) {
 		return;
 	}
-	/* Remember a manual GPS session (nobody held the lease) so the save can
-	 * hand it back; a feature's receiver state is that feature's business. */
-	companion_home.save_keep_gps = gps_is_enabled() &&
-		gps_lease_held_by(companion_tracking.enabled,
-				 companion_home.nav_active,
-				 companion_sos.pending,
-				 false,
-				 (companion_geo.flags & GEO_FLAG_ENABLED) != 0) == GPS_LEASE_FREE;
 	companion_home.save_active = true;
 	companion_home.save_slot = companion_home.selected;
 	companion_home.save_started_ms = (uint32_t)k_uptime_get();
@@ -2880,7 +2926,7 @@ static void companion_home_start_save(bool geo_point)
 }
 
 /* One save pipeline for wp save and geo save (ADR 0011): force a fix,
- * capture it, return the GPS to what it was. GEO_FLAG_SAVE_IS_GEO picks
+ * capture it, release the GPS. GEO_FLAG_SAVE_IS_GEO picks
  * the target. */
 static void companion_home_save_process(void)
 {
@@ -2926,7 +2972,7 @@ static void companion_home_save_process(void)
 		companion_mesh.vcontactNotify(msg);
 		companion_home.save_active = false;
 		companion_geo.flags &= (uint8_t)~GEO_FLAG_SAVE_IS_GEO;
-		companion_home_restore_gps();
+		companion_gps_user_left();
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		if (geo_point) {
 			ui_set_geo_save(UI_GEO_SAVE_SAVED);
@@ -2938,7 +2984,7 @@ static void companion_home_save_process(void)
 		}
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-		buzzer_play(MELODY_HOME_SAVED);
+		buzzer_play_with(MELODY_HOME_SAVED, HAPTIC_TRIPLE);
 #endif
 		LOG_INF("%s saved: %.6f %.6f", geo_point ? "geo point" : "home point",
 			geo_point ? companion_mesh.prefs.geo_lat_e7 / 1e7
@@ -2950,7 +2996,7 @@ static void companion_home_save_process(void)
 	if (k_uptime_get() - companion_home.save_started_ms >= HOME_FIX_TIMEOUT_MS) {
 		companion_home.save_active = false;
 		companion_geo.flags &= (uint8_t)~GEO_FLAG_SAVE_IS_GEO;
-		companion_home_restore_gps();
+		companion_gps_user_left();
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 		if (geo_point) {
 			ui_set_geo_save(UI_GEO_SAVE_NOFIX);
@@ -3133,7 +3179,7 @@ static void companion_nav_set_enabled(bool enabled, char *reply, bool announce =
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		if (announce) {
 			/* An auto-stop already played the arrival melody. */
-			buzzer_play(MELODY_NAV_OFF);
+			buzzer_play_with(MELODY_NAV_OFF, HAPTIC_LONG);
 		}
 #endif
 	}
@@ -3166,6 +3212,9 @@ static void companion_ota_park(void)
 		 * the firmware, not asking for help. */
 		memset(&companion_sos, 0, sizeof(companion_sos));
 		atomic_set(&companion_manual_sos_pending, 0);
+#if ZEPHCORE_HAS_GPS
+		companion_gps_user_left();
+#endif
 		companion_sos_tone.pending = false;
 		companion_sos_ui_clear();
 		companion_send_sos_canceled_message();
@@ -3389,16 +3438,16 @@ static void companion_nav_fix_process(void)
 		companion_home.ladder_ms = now;
 		if (nav_wrongway_update(&companion_home.ww, dist_m)) {
 			if (notify) {
-				char rep[48], msg[160];
+				char rep[48], msg[176];
 
 				nav_report_str(rep, sizeof(rep), dist_m, bearing_deg);
 				snprintf(msg, sizeof(msg),
-					 "Вы движетесь в неверном направлении!\n📍 %d-%s\n📏 %s",
+					 "⚠️ Вы движетесь в неверном направлении!\n📍 %d-%s\n📏 %s",
 					 home_index + 1, home_name, rep);
 				companion_mesh.vcontactNotify(msg);
 			}
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-			buzzer_play(MELODY_WRONG);
+			buzzer_play_with(MELODY_WRONG, HAPTIC_TRIPLE);
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_BUTTON)
 			ui_pages_set_home_wrong_way(true);
@@ -3437,7 +3486,7 @@ static void companion_nav_fix_process(void)
 			companion_send_nav_telemetry_message(msg);
 		}
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-		buzzer_play(MELODY_ARRIVED);
+		buzzer_play_with(MELODY_ARRIVED, HAPTIC_TRIPLE);
 #endif
 		char reply[CLI_REPLY_SIZE];
 		companion_nav_set_enabled(false, reply, false);
@@ -3810,7 +3859,7 @@ static bool power_notify_shutdown(uint16_t battery_mv)
 	/* The v-contact notice first: the app takes it over BLE while the advert
 	 * below waits for its airtime. */
 	if (companion_transport_up() && companion_mesh.isVContactEnabled()) {
-		companion_mesh.vcontactNotify("Выключение: низкий заряд");
+		companion_mesh.vcontactNotify("🪫 Выключение: низкий заряд");
 		queued = true;
 	}
 #if IS_ENABLED(CONFIG_ZEPHCORE_POWER_ANNOUNCE)
@@ -3834,9 +3883,9 @@ static bool power_notify_shutdown(uint16_t battery_mv)
 
 static void power_battery_alert(uint16_t mv, uint16_t threshold_mv)
 {
-	char msg[48];
+	char msg[80];
 
-	snprintf(msg, sizeof(msg), "Заряд низкий: %u мВ (порог %u мВ)", mv, threshold_mv);
+	snprintf(msg, sizeof(msg), "🪫 Заряд низкий: %u мВ (порог %u мВ)", mv, threshold_mv);
 	companion_mesh.vcontactNotify(msg);
 }
 
@@ -4099,7 +4148,7 @@ static bool handle_fall_cli(const char *line, char *reply)
 		companion_fall_cancel_pending();
 		if (fall_live) {
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-			buzzer_play_force(MELODY_FALL_CANCELED);
+			buzzer_play_canceled();
 #endif
 			companion_send_fall_canceled_message();
 		}
@@ -5015,7 +5064,7 @@ static bool handle_geo_cli(const char *line, char *reply, bool silent)
 		/* The FSM survives a zone change: the next fix resolves the
 		 * transition honestly instead of a reset swallowing it. */
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-		buzzer_play(MELODY_HOME_SAVED);
+		buzzer_play_with(MELODY_HOME_SAVED, HAPTIC_TRIPLE);
 #endif
 		companion_geo_ui_update();
 		snprintf(reply, CLI_REPLY_SIZE, "OK - geo.center %.5f,%.5f",
@@ -5088,7 +5137,28 @@ static bool handle_offgrid_cli(const char *line, char *reply)
 	return true;
 }
 
-/* Locate this companion with a 22-second audible melody.  This explicit
+/* `happy`, in no help: the New Year tune now; again, or a key, stops it. */
+static bool handle_happy_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "happy") != 0) {
+		return false;
+	}
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_TUNE)
+	if (new_year_playing()) {
+		new_year_stop();
+		strcpy(reply, "OK - stopped");
+	} else {
+		new_year_start();
+		strcpy(reply, "OK - Happy New Year! (5 min)");
+	}
+#else
+	strcpy(reply, "ERROR: no buzzer on this board");
+#endif
+	return true;
+}
+
+/* Locate this companion with a 22-second melody, silent and on the
+ * backlight alone without a buzzer.  This explicit
  * request deliberately overrides user mute and the low-battery sound limit. */
 static bool handle_findme_cli(const char *line, char *reply)
 {
@@ -5096,9 +5166,10 @@ static bool handle_findme_cli(const char *line, char *reply)
 		return false;
 	}
 
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-	buzzer_play_force(MELODY_FINDME);
-	strcpy(reply, "OK - findme melody (22 s)");
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_TUNE)
+	buzzer_play_tune(MELODY_FINDME, true, true);
+	strcpy(reply, IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER) ? "OK - findme melody (22 s)"
+							    : "OK - findme light (22 s)");
 #else
 	strcpy(reply, "ERROR: no buzzer on this board");
 #endif
@@ -5147,8 +5218,8 @@ static_assert(COMPANION_CLI_REPLY_SIZE == CLI_REPLY_SIZE,
 	      "companion CLI reply buffer must match CommonCLI reply size");
 
 #if ZEPHCORE_HAS_GPS
-/* `gps off` / `set gps duty` answer to the GPS lease holder; the refusal names
- * it so the user knows what to turn off first. */
+/* `gps off` / `set gps duty` / `gps period` answer to the GPS lease holder; the
+ * refusal names it so the user knows what to turn off first. */
 static bool companion_gps_control_refused(char *reply)
 {
 	switch (gps_lease_held_by(companion_tracking.enabled,
@@ -5206,15 +5277,17 @@ static void companion_cli_notify(const char *line, const char *reply)
 {
 	const char *notice = nullptr;
 	if (strcmp(line, "sos") == 0) {
-		if (strncmp(reply, "ERROR", 5) != 0) notice = "SOS активирован";
+		if (strncmp(reply, "ERROR", 5) != 0) notice = "🆘 SOS активирован";
 	} else if (strcmp(reply, "ok") == 0) {
-		if (strcmp(line, "gps on") == 0) notice = "GPS: вкл";
-		else if (strcmp(line, "gps off") == 0) notice = "GPS: выкл";
+		if (strcmp(line, "gps on") == 0) notice = "🛰️ GPS: вкл";
+		else if (strcmp(line, "gps off") == 0) notice = "🛰️ GPS: выкл";
 	} else if (strcmp(reply, "OK") == 0) {
-		if (strcmp(line, "leds on") == 0) notice = "LEDs: вкл";
-		else if (strcmp(line, "leds off") == 0) notice = "LEDs: выкл";
-		else if (strcmp(line, "buzz on") == 0) notice = "Буззер: вкл";
-		else if (strcmp(line, "buzz off") == 0) notice = "Буззер: выкл";
+		if (strcmp(line, "leds on") == 0) notice = "💡 LEDs: вкл";
+		else if (strcmp(line, "leds off") == 0) notice = "💡 LEDs: выкл";
+		else if (strcmp(line, "buzz on") == 0) notice = "🔔 Буззер: вкл";
+		else if (strcmp(line, "buzz off") == 0) notice = "🔕 Буззер: выкл";
+		else if (strcmp(line, "buzz vibrate") == 0) notice = "📳 Буззер: вибро";
+		else if (strcmp(line, "buzz sound") == 0) notice = "🔊 Буззер: звук";
 	}
 	if (notice != nullptr) companion_mesh.vcontactNotify(notice);
 }
@@ -5233,23 +5306,21 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 #endif
 	    strcmp(line, "get multi.acks") == 0 ||
 	    strcmp(line, "set multi.acks") == 0 ||
-	    strncmp(line, "set multi.acks ", 15) == 0 ||
-	    strncmp(line, "set buzzer ", 11) == 0) return;
+	    strncmp(line, "set multi.acks ", 15) == 0) return;
 #if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 	if (strcmp(line, "display.rotate") == 0 ||
 	    strncmp(line, "display.rotate ", 15) == 0 ||
 	    strcmp(line, "input.rotate") == 0 ||
 	    strncmp(line, "input.rotate ", 13) == 0) return;
 #endif
-	const char *aliased = companion_cli_alias_command(line);
-	if (aliased != nullptr) line = aliased;
 	if (strcmp(line, "shutdown") == 0) {
 		strcpy(reply, "To confirm use shutdown y");
 		return;
 	}
 #if ZEPHCORE_HAS_GPS
 	if ((strcmp(line, "gps off") == 0 ||
-	     strncmp(line, "set gps duty ", 13) == 0) &&
+	     strncmp(line, "set gps duty ", 13) == 0 ||
+	     strncmp(line, "gps period ", 11) == 0) &&
 	    companion_gps_control_refused(reply)) {
 		return;
 	}
@@ -5280,7 +5351,14 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 	    handle_reply_cli(line, reply) ||
 #endif
 	    handle_findme_cli(line, reply) ||
+	    handle_happy_cli(line, reply) ||
 	    handle_sun_cli(line, reply) ||
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE)
+	    handle_voice_cli(line, reply) ||
+#endif
+#if COMPANION_HAS_VIBRO
+	    handle_vibro_cli(line, reply, silent_notifications) ||
+#endif
 	    handle_autoshutdown_alert_cli(line, reply)) return;
 #if IS_ENABLED(CONFIG_BT)
 	if (handle_pin_cli(line, reply)) return;
@@ -5318,8 +5396,7 @@ static void companion_cli_run(const char *line)
 	const char *help = companion_cli_help(line);
 	if (help != nullptr) {
 		zephcore_usb_companion_write_text("\r\n  -> ", 7);
-		zephcore_usb_companion_write_text(help, strlen(help));
-		zephcore_usb_companion_write_text("\r\n", 2);
+		cli_help_rest = help;
 		return;
 	}
 
@@ -5450,6 +5527,7 @@ int main(void)
 #if ZEPHCORE_USB_STACK && DT_HAS_COMPAT_STATUS_OKAY(zephyr_cdc_acm_uart) && \
 	!IS_ENABLED(CONFIG_CDC_ACM_SERIAL_INITIALIZE_AT_BOOT) && \
 	(IS_ENABLED(CONFIG_USB_CDC_ACM) || IS_ENABLED(CONFIG_USBD_CDC_ACM_CLASS))
+	zephcore_usbd_set_vbus_cb([]() { k_event_post(&mesh_events, MESH_EVENT_USB_POWER); });
 	zephcore_usbd_init();
 	zephcore_usbd_wait_dtr(1000);
 #endif
@@ -5465,12 +5543,14 @@ int main(void)
 	/* A low-battery shutdown with no app connected left its reason in flash
 	 * (see companion_shutdown_hook); the hardware cause cannot tell. */
 	if (zephcore_shutdown_reason() == ZC_SHUTDOWN_LOW_VOLTAGE) {
-		boot_notice = "Прошлое выключение: низкий заряд";
+		boot_notice = "🪫 Прошлое выключение: низкий заряд";
 	}
 
 	/* Before bt_enable(): a first boot may have to erase the BLE bond store. */
 	data_store.adoptVolume();
 
+	/* loadPrefs() below writes them. */
+	gps_set_first_boot(!data_store.hasPrefs());
 	sensors.begin();
 #ifdef ZEPHCORE_LORA
 	zephyr_board.captureBootVoltage();
@@ -5529,6 +5609,12 @@ int main(void)
 		uint8_t bmode = zephcore_buzzer_mode_from_prefs(companion_mesh.prefs.buzzer_quiet);
 		zephcore_buzzer_set_mode(bmode, false);
 		ui_set_buzzer_mode(bmode);
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+		buzzer_set_voice(companion_mesh.prefs.voice != 0);
+#endif
+#if COMPANION_HAS_VIBRO
+		(void)haptic_set_strength(companion_mesh.prefs.vibro);
+#endif
 		LOG_INF("buzzer: mode=%u (from prefs)", bmode);
 	}
 	ui_play_startup_chime();
@@ -5620,10 +5706,13 @@ int main(void)
 	mc_display_set_auto_off_ms(companion_mesh.prefs.bl_timeout_ms);
 	mc_display_set_auto_off_window_ms(backlightWindowMs(companion_mesh.prefs));
 	mc_display_set_backlight_pct(companion_mesh.prefs.bl_brightness);
-	mc_display_set_night_window(companion_mesh.prefs.night_start_min,
-				    companion_mesh.prefs.night_end_min);
-	mc_display_set_night(companion_mesh.prefs.night_mode != 0, companion_mesh.prefs.bl_night);
+	mc_display_set_night_pct(companion_mesh.prefs.bl_night);
 	mc_display_set_charge_light(companion_mesh.prefs.charge_light);
+#endif
+#if ZEPHCORE_HAS_NIGHT
+	zephcore_night_set_window(companion_mesh.prefs.night_start_min,
+				  companion_mesh.prefs.night_end_min);
+	zephcore_night_set_mode(companion_mesh.prefs.night_mode != 0);
 #endif
 #if UI_ALARM_CLOCK
 	for (int i = 0; i < ALARM_COUNT; i++) {
@@ -5632,7 +5721,12 @@ int main(void)
 			  companion_mesh.prefs.alarm_tune[i]);
 		alarm_set_name((uint8_t)i, companion_mesh.prefs.alarm_name[i]);
 	}
+#endif
+#if UI_HOUR_CHIME
 	alarm_set_chime(companion_mesh.prefs.chime != 0);
+#if UI_ALARM_CLOCK
+	alarm_set_snooze(companion_mesh.prefs.snooze_min);
+#endif
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	ui_set_clock_face_timeout_s(companion_mesh.prefs.clock_timeout_s);

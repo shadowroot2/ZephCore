@@ -7,8 +7,9 @@
 #if defined(__ZEPHYR__)
 #include <helpers/ui/display.h>
 #include <helpers/ui/ui_task.h>
-#include <helpers/led_gate.h>
 #endif
+#include <helpers/buzzer_gate.h>
+#include <helpers/led_gate.h>
 /* Host tests build no watch: no clock settings to list. */
 #ifndef UI_WATCH
 #define UI_WATCH 0
@@ -25,6 +26,9 @@
 #endif
 #ifndef UI_ALARM_CLOCK
 #define UI_ALARM_CLOCK UI_ALARMS
+#endif
+#ifndef UI_HOUR_CHIME
+#define UI_HOUR_CHIME UI_ALARM_CLOCK
 #endif
 /* Host tests build no devicetree: no backlight window to name. */
 #ifndef MC_DISPLAY_HAS_BACKLIGHT
@@ -197,12 +201,27 @@ static_assert(sizeof(COMPANION_WIFI_HELP) - 1 <= 172,
 static_assert(sizeof(COMPANION_REMOTE_WIFI_HELP) <= 158,
 	      "remote WiFi help must fit prefixed remote CLI");
 
-/* The remote clock group: the sun notices and, on a watch, the CLOCK page's
- * values and the face. */
+#if UI_ALARM_CLOCK
+#define CLOCK_SNOOZE_HELP "get/set clock.snooze\n"
+#else
+#define CLOCK_SNOOZE_HELP ""
+#endif
+#if UI_HOUR_CHIME
+#define CLOCK_CHIME_HELP "hourbeep [on|off]\n"
+#else
+#define CLOCK_CHIME_HELP ""
+#endif
+
+/* The remote clock group: the sun notices, the hourly chime and, on a watch,
+ * the CLOCK page's values and the face. */
 #if UI_WATCH
 #define COMPANION_CLOCK_HELP \
-	"sunset [on|off]\nget/set clock.format [12|24]\n" \
+	"sunset [on|off]\n" CLOCK_CHIME_HELP "get/set clock.format [12|24]\n" CLOCK_SNOOZE_HELP \
 	"get/set date.format [dd.mm.yyyy|yyyy-mm-dd]\nget/set clock.timeout"
+#elif UI_ALARM_CLOCK
+#define COMPANION_CLOCK_HELP "sunset [on|off]\n" CLOCK_CHIME_HELP "get/set clock.snooze"
+#elif UI_HOUR_CHIME
+#define COMPANION_CLOCK_HELP "sunset [on|off]\nhourbeep [on|off]"
 #else
 #define COMPANION_CLOCK_HELP "sunset [on|off]"
 #endif
@@ -211,17 +230,21 @@ static_assert(sizeof(COMPANION_CLOCK_HELP) <= 158,
 	      "clock help must fit the prefixed remote CLI reply");
 
 /* The app's clock group: the wall clock's commands and, on a watch, the
- * CLOCK page's values and the face. */
+ * CLOCK page's values and the face; the date formats do not fit. */
 #if UI_WATCH
 #define COMPANION_APP_CLOCK_HELP \
-	"clock sync\nsunset [on|off]\ntime <epoch>\ntz\nget/set clock.format [12|24]\n" \
-	"get/set clock.timeout\nget/set date.format [dd.mm.yyyy|yyyy-mm-dd]\nget/set tz.offset"
+	"clock sync\n" CLOCK_CHIME_HELP "sunset [on|off]\ntime <epoch>\ntz\nget/set clock.format [12|24]\n" \
+	CLOCK_SNOOZE_HELP "get/set clock.timeout\nget/set date.format\nget/set tz.offset"
 #else
 #define COMPANION_APP_CLOCK_HELP \
-	"clock sync\nsunset [on|off]\ntime <epoch>\ntz\nget/set tz.offset"
+	"clock sync\n" CLOCK_CHIME_HELP "sunset [on|off]\ntime <epoch>\ntz\n" CLOCK_SNOOZE_HELP \
+	"get/set tz.offset"
 #endif
+static_assert(sizeof(COMPANION_APP_CLOCK_HELP) - 1 <= 172, "clock help must fit one app frame");
+#if IS_ENABLED(CONFIG_ZEPHCORE_REMOTE_FULL_CLI)
 static_assert(sizeof(COMPANION_APP_CLOCK_HELP) <= 158,
 	      "clock help must fit the prefixed remote CLI reply");
+#endif
 
 static inline const char *companion_app_cli_help(const char *line)
 {
@@ -335,12 +358,15 @@ static inline const char *companion_app_cli_help(const char *line)
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		       "fall [on|off]\n"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_TUNE)
 		       "findme\n"
 #endif
 		       "offgrid [on|off]\n"
 #if UI_STEP_COUNTER
 		       "steps [on|off]\n"
+#endif
+#if COMPANION_HAS_VIBRO
+		       "vibro [1-3]\n"
 #endif
 #if defined(ZEPHCORE_FALL_DETECTOR)
 		       "get/set fall.sens (1-5)\n"
@@ -351,7 +377,7 @@ static inline const char *companion_app_cli_help(const char *line)
 		/* Each line after a newline: the first is dropped. */
 		static const char ui[] = ""
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-			"\nbuzz [on|off]"
+			"\n" ZEPHCORE_BUZZ_USAGE
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
 			"\ndisplay.rotate [on|off]\ninput.rotate [on|off]"
@@ -359,13 +385,23 @@ static inline const char *companion_app_cli_help(const char *line)
 #if COMPANION_HAS_LEDS
 			"\nleds [on|off]"
 #endif
+#if ZEPHCORE_HAS_NIGHT
+			"\nnightmode [on|off]"
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE)
+			"\nvoice [on|off]"
+#endif
 #if ZEPHCORE_HAS_HB_LED
 			"\nget/set leds.hb"
 #endif
 #if ZEPHCORE_HAS_LEDS
 			"\nget/set leds.radio"
 #endif
+#if ZEPHCORE_HAS_NIGHT
+			"\nget/set night.end\nget/set night.start"
+#endif
 			;
+		static_assert(sizeof(ui) <= 172 + 2, "help ui must fit one app frame");
 		return ui[0] ? ui + 1 : ui;
 	}
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
@@ -377,7 +413,6 @@ static inline const char *companion_app_cli_help(const char *line)
 #if UI_WRIST_WAKE
 		       "bl.wrist [on|off]\n"
 #endif
-		       "nightmode [on|off]\n"
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		       "get/set bl.brightness\n"
 #endif
@@ -387,7 +422,7 @@ static inline const char *companion_app_cli_help(const char *line)
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		       "get/set bl.night\n"
 #endif
-		       "get/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout";
+		       "get/set bl.timeout";
 	}
 #endif
 	if (strcmp(line, "help clock") == 0) {
@@ -395,7 +430,7 @@ static inline const char *companion_app_cli_help(const char *line)
 	}
 #if UI_ALARM_CLOCK
 	if (strcmp(line, "help alarm") == 0) {
-		return "alarm [1-5] [on|off]\nalarm stop\nhourbeep [on|off]\nget/set alarm.<n> (H:MM)\n"
+		return "alarm [1-5] [on|off]\nalarm stop\nget/set alarm.<n> (H:MM)\n"
 		       "get/set alarm.<n>.days\nget/set alarm.<n>.name [text]\n"
 		       "get/set alarm.<n>.melody (1-6)";
 	}
@@ -409,6 +444,62 @@ static inline const char *companion_app_cli_help(const char *line)
 
 static inline const char *companion_remote_cli_help(const char *line)
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_REMOTE_FULL_CLI)
+	/* The app's groups, less what companion_remote_cli_command_allowed() refuses. */
+	if (strcmp(line, "help id") == 0) {
+		return "get public.key\nget role\nget ble.name\nget/set name\n"
+		       "get/set owner.info"
+#if IS_ENABLED(CONFIG_BT)
+		       "\nget/set pin"
+#endif
+		       ;
+	}
+	if (strcmp(line, "help sys") == 0) {
+		return "ver\nboard\nuptime\ntz\nmeshtimesync [on|off]\nget bootloader.ver\n"
+#if COMPANION_HELP_HAS_OTA
+		       "start ota\n"
+#endif
+		       "reboot\nshutdown y";
+	}
+	if (strcmp(line, "help stat") == 0) {
+		return "stats-packets\nstats-radio\nstats-core\nclear stats\nsend.heard <ts>\n"
+		       "get dc.restarts";
+	}
+	if (strcmp(line, "help rf") == 0) {
+		return "get freq\nget radio\nget/set af\nget/set dutycycle\n"
+		       "get/set path.hash.mode\nget/set tx";
+	}
+	if (strcmp(line, "help extra") == 0) {
+		return ""
+#if defined(ZEPHCORE_FALL_DETECTOR)
+		       "fall [on|off]\n"
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_TUNE)
+		       "findme\n"
+#endif
+		       "offgrid\n"
+#if UI_STEP_COUNTER
+		       "steps [on|off]\n"
+#endif
+#if COMPANION_HAS_VIBRO
+		       "vibro [1-3]\n"
+#endif
+#if defined(ZEPHCORE_FALL_DETECTOR)
+		       "get/set fall.sens (1-5)\n"
+#endif
+		       "get/set v.contact";
+	}
+	static const char *const app_groups[] = {
+		"help cad", "help gps", "help nav", "help tracking", "help geo", "help sos",
+		"help alerts", "help clock", "help power",
+	};
+
+	for (const char *group : app_groups) {
+		if (strcmp(line, group) == 0) {
+			return companion_app_cli_help(line);
+		}
+	}
+#endif
 	if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
 		return "Groups: id | rf | rf.adv | cad | advert | flood | gps"
 #if COMPANION_HAS_GPS
@@ -457,11 +548,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 	}
 #if COMPANION_HAS_GPS
 	if (strcmp(line, "help nav") == 0) {
-#if IS_ENABLED(CONFIG_ZEPHCORE_REMOTE_POINT_SAVE_CLI)
-		return "nav\nwp list\nwp save";
-#else
 		return "nav\nwp list";
-#endif
 	}
 	if (strcmp(line, "help tracking") == 0) {
 		return "tracking [on|off]\ntracking join [<token>|y]\nget tracking.group\n"
@@ -487,11 +574,14 @@ static inline const char *companion_remote_cli_help(const char *line)
 #if defined(ZEPHCORE_FALL_DETECTOR)
 			"\nfall [on|off]"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_TUNE)
 			"\nfindme"
 #endif
 #if UI_STEP_COUNTER
 			"\nsteps [on|off]"
+#endif
+#if COMPANION_HAS_VIBRO
+			"\nvibro [1-3]"
 #endif
 #if defined(ZEPHCORE_FALL_DETECTOR)
 			"\nget/set fall.sens (1-5)"
@@ -502,30 +592,34 @@ static inline const char *companion_remote_cli_help(const char *line)
 	if (strcmp(line, "help ui") == 0) {
 		return ""
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-		       "buzz [on|off]\n"
+		       ZEPHCORE_BUZZ_USAGE "\n"
 #endif
 #if COMPANION_HAS_LEDS
 		       "leds [on|off]\n"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+#if ZEPHCORE_HAS_NIGHT
+		       "nightmode [on|off]\n"
 #endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-		       "get buzzer"
-#if ZEPHCORE_HAS_LEDS
-		       "\n"
-#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE)
+		       "voice [on|off]\n"
 #endif
 #if ZEPHCORE_HAS_HB_LED
 		       "get/set leds.hb\n"
 #endif
 #if ZEPHCORE_HAS_LEDS
 		       "get/set leds.radio"
+#if ZEPHCORE_HAS_NIGHT
+		       "\n"
+#endif
+#endif
+#if ZEPHCORE_HAS_NIGHT
+		       "get/set night.end\nget/set night.start"
 #endif
 		       ;
 	}
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
 	if (strcmp(line, "help light") == 0) {
-		return "bl [on|off]\nnightmode [on|off]\n"
+		return "bl [on|off]\n"
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		       "get/set bl.brightness\n"
 #endif
@@ -535,7 +629,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		       "get/set bl.night\n"
 #endif
-		       "get/set bl.night_end\nget/set bl.night_start\nget/set bl.timeout";
+		       "get/set bl.timeout";
 	}
 #endif
 	if (strcmp(line, "help clock") == 0) {
@@ -555,6 +649,19 @@ static inline const char *companion_remote_cli_help(const char *line)
 
 static inline bool companion_remote_cli_command_allowed(const char *cmd)
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_REMOTE_FULL_CLI)
+	/* The space keeps set radio.rxgain and set radio.fem.rxgain; set repeat is
+	 * offgrid under upstream's name. */
+	static const char *const denied[] = {
+		"start dfu", "erase", "get prv.key", "set prv.key", "set ble.name",
+		"set freq ", "set radio ", "offgrid ", "set repeat", "tempradio",
+	};
+
+	for (const char *d : denied) {
+		if (strncmp(cmd, d, strlen(d)) == 0) return false;
+	}
+	return true;
+#endif
 	/* Geofence family: the toggle, geo save and set geo.center <lat>,<lon> over
 	 * the air, the radius stays local. Matched in code so the busy allowlist
 	 * tables below stay as they are (DRAM on RAM-bound companions). */
@@ -580,18 +687,14 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		return true;
 	}
 #if COMPANION_HAS_GPS
-	/* Point saves over the air — only where the product asks for it
-	 * (the M3-MAMA profile). */
-#if IS_ENABLED(CONFIG_ZEPHCORE_REMOTE_POINT_SAVE_CLI)
-	if (strcmp(cmd, "wp save") == 0 ||
-	    strncmp(cmd, "wp save ", 8) == 0) {
+#endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+	if (strcmp(cmd, "bl") == 0 || strcmp(cmd, "bl on") == 0 || strcmp(cmd, "bl off") == 0) {
 		return true;
 	}
 #endif
-#endif
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-	if (strcmp(cmd, "bl") == 0 || strcmp(cmd, "bl on") == 0 || strcmp(cmd, "bl off") == 0 ||
-	    strcmp(cmd, "nightmode") == 0 || strcmp(cmd, "nightmode on") == 0 ||
+#if ZEPHCORE_HAS_NIGHT
+	if (strcmp(cmd, "nightmode") == 0 || strcmp(cmd, "nightmode on") == 0 ||
 	    strcmp(cmd, "nightmode off") == 0) {
 		return true;
 	}
@@ -602,10 +705,27 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		return true;
 	}
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_VOICE)
+	if (strcmp(cmd, "voice") == 0 || strcmp(cmd, "voice on") == 0 ||
+	    strcmp(cmd, "voice off") == 0) {
+		return true;
+	}
+#endif
 	if (strcmp(cmd, "sunset") == 0 || strcmp(cmd, "sunset on") == 0 ||
 	    strcmp(cmd, "sunset off") == 0) {
 		return true;
 	}
+#if COMPANION_HAS_VIBRO
+	if (strcmp(cmd, "vibro") == 0 || strncmp(cmd, "vibro ", 6) == 0) {
+		return true;
+	}
+#endif
+#if UI_HOUR_CHIME
+	if (strcmp(cmd, "hourbeep") == 0 || strcmp(cmd, "hourbeep on") == 0 ||
+	    strcmp(cmd, "hourbeep off") == 0) {
+		return true;
+	}
+#endif
 	static const char *const exact[] = {
 		"get radio", "get freq", "get af", "get dutycycle", "get int.thresh", "get cad",
 		"get radio.rxgain", "get tx", "get rxdelay", "get agc.reset.interval",
@@ -613,12 +733,12 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"get radio.fem.rxgain", "reboot", "shutdown y", "get name",
 		"get wifi.enabled", "get wifi.status", "get wifi.ip", "board", "ver",
 		"get role", "get public.key", "uptime", "tz",
-		"advert", "advert.zerohop", "findme", "sos",
+		"advert", "advert.zerohop", "findme", "happy", "sos",
 #if COMPANION_HAS_GPS
 		"tracking", "tracking on",
 		"tracking off", "nav", "wp list",
 #endif
-		"fall on", "fall off", "buzz on", "buzz off", "buzz",
+		"fall on", "fall off", "buzz on", "buzz off", "buzz vibrate", "buzz sound", "buzz",
 #if ZEPHCORE_HAS_LEDS
 		"leds on", "leds off", "leds",
 #endif
@@ -629,9 +749,6 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"gps period", "gps firstfix",
 #endif
 		"get advert.loc", "get ble.name",
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
-		"get buzzer",
-#endif
 		"get dc.restarts", "get owner.info", "get advert.interval",
 		"meshtimesync", "get flood.advert.interval", "get flood.max",
 		"get flood.max.advert", "get flood.max.unscoped",
@@ -647,13 +764,19 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"get adc.multiplier",
 		"autoshutdown", "autoshutdown.alert", "get autoshutdown.threshold", "bat",
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-		"get bl.timeout", "get bl.night_end", "get bl.night_start",
+		"get bl.timeout",
+#endif
+#if ZEPHCORE_HAS_NIGHT
+		"get night.end", "get night.start",
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
 		"get bl.brightness", "get bl.night",
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		"get bl.charge",
+#endif
+#if UI_ALARM_CLOCK
+		"get clock.snooze",
 #endif
 #if UI_WATCH
 		"get clock.timeout",
@@ -678,13 +801,19 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"set leds.hb ", "set leds.radio ",
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-		"set bl.timeout ", "set bl.night_end ", "set bl.night_start ",
+		"set bl.timeout ",
+#endif
+#if ZEPHCORE_HAS_NIGHT
+		"set night.end ", "set night.start ",
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT_PWM
 		"set bl.brightness ", "set bl.night ",
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		"set bl.charge ",
+#endif
+#if UI_ALARM_CLOCK
+		"set clock.snooze ",
 #endif
 #if UI_WATCH
 		"set clock.timeout ",
@@ -700,12 +829,3 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 	return false;
 }
 
-/* "buzz on|off" rewrites to the config family; bare "buzz" reports the
- * current value via its get form. */
-static inline const char *companion_cli_alias_command(const char *line)
-{
-	if (strcmp(line, "buzz on") == 0) return "set buzzer on";
-	if (strcmp(line, "buzz off") == 0) return "set buzzer off";
-	if (strcmp(line, "buzz") == 0) return "get buzzer";
-	return nullptr;
-}

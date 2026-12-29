@@ -19,9 +19,10 @@
 #endif
 
 /* ========== GNSS Support ========== */
-#if DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
-	DT_HAS_COMPAT_STATUS_OKAY(quectel_lc76g) || \
-	DT_HAS_COMPAT_STATUS_OKAY(luatos_air530z)
+#if !defined(CONFIG_ZEPHCORE_NO_GPS) && \
+	(DT_HAS_COMPAT_STATUS_OKAY(gnss_nmea_generic) || \
+	 DT_HAS_COMPAT_STATUS_OKAY(quectel_lc76g) || \
+	 DT_HAS_COMPAT_STATUS_OKAY(luatos_air530z))
 #define HAS_GNSS 1
 #include <zephyr/drivers/gnss.h>
 #else
@@ -61,6 +62,16 @@
 #define HAS_GPS_WAKEUP 0
 #endif
 
+/* An Airoha receiver soldered to the board, by its compatible. It is
+ * sent its own commands only, once: the other vendors' stop its NMEA output
+ * (seen on the MeshTracker X1). */
+#if DT_NODE_HAS_COMPAT(DT_NODELABEL(gnss), airoha_ag3335) || \
+	DT_NODE_HAS_COMPAT(DT_NODELABEL(gnss), airoha_ag3352q)
+#define HAS_GPS_AIROHA 1
+#else
+#define HAS_GPS_AIROHA 0
+#endif
+
 /* GPS powered from a PMU regulator rail (chosen zephcore,gps-power). */
 #if DT_NODE_EXISTS(DT_CHOSEN(zephcore_gps_power))
 #define HAS_GPS_POWER_REGULATOR 1
@@ -93,6 +104,8 @@ void gps_dump_gpio_states(void);
 #endif
 
 /* ---- gps_module_cfg.cpp ---- */
+/* No settings were stored when this boot began (gps_set_first_boot()). */
+extern bool gps_first_boot;
 /* Boot only: configure the module (see the file). */
 void gps_module_configure(void);
 /* Re-run the UART configuration when `gps diag on` asked for it. */

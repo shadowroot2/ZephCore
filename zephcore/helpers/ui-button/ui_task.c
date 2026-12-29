@@ -34,7 +34,7 @@
  *
  * Notification flow:
  *   LoRa RX → CompanionMesh → ui_notify(UI_EVENT_CONTACT_MSG)
- *     → buzzer_play(MELODY_MSG_CONTACT)
+ *     → buzzer_play_msg(MELODY_MSG_CONTACT)
  *     → mc_display_on() + render
  */
 
@@ -43,7 +43,7 @@
 #include <helpers/buzzer_gate.h>
 #include <time_sync.h>
 
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+#ifdef CONFIG_ZEPHCORE_UI_TUNE
 #include "buzzer.h"
 #endif
 
@@ -489,6 +489,16 @@ void ui_set_motion_wake(bool wrist_wanted, bool tap_wanted)
 #endif
 
 
+#if ZEPHCORE_HAS_NIGHT
+/* Ночной режим, Ночь с, Ночь до: the next value, in whichever section. */
+static void clock_night_step(int sel)
+{
+	mesh_setting_step(sel == UI_CLK_NIGHT ? MESH_SETTING_NIGHT :
+			  sel == UI_CLK_NIGHT_FROM ? MESH_SETTING_NIGHT_FROM :
+			  MESH_SETTING_NIGHT_TO);
+}
+#endif
+
 /* The CLOCK page, ENTER one level down: into the sections, into the
  * highlighted one, then the highlighted setting's next value (on the mesh
  * thread, which owns and saves the prefs). */
@@ -520,16 +530,38 @@ static void clock_settings_enter(void)
 			mesh_date_format_toggle();
 		} else if (s->clk_sel == UI_CLK_FACE_DELAY) {
 			mesh_clock_face_timeout_step();
+#if UI_ALARMS
+		} else if (s->clk_sel == UI_CLK_SNOOZE) {
+			mesh_setting_step(MESH_SETTING_SNOOZE);
+#endif
 		} else {
 			mesh_setting_step(MESH_SETTING_TZ);
 		}
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 	} else if (s->clk_sec == UI_CLK_SEC_ALERTS) {
 		switch (s->clk_sel) {
+#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+		case UI_CLK_ALERT_MODE:
+			/* The watch's Buzzer is On or Off, a motor or not. */
+			action_buzzer_set(zephcore_buzzer_mode_audible(s->buzzer_mode) ?
+					  ZEPHCORE_BUZZER_OFF : ZEPHCORE_BUZZER_ON);
+			break;
+#endif
+#if ZEPHCORE_HAS_NIGHT
+		case UI_CLK_NIGHT:
+		case UI_CLK_NIGHT_FROM:
+		case UI_CLK_NIGHT_TO:
+			clock_night_step(s->clk_sel);
+			break;
+#endif
 #if UI_ALARMS
 		case UI_CLK_ALERT_CHIME:
 			mesh_setting_step(MESH_SETTING_CHIME);
 			break;
+#ifdef CONFIG_ZEPHCORE_UI_VOICE
+		case UI_CLK_ALERT_VOICE:
+			mesh_setting_step(MESH_SETTING_VOICE);
+			break;
+#endif
 #endif
 #if UI_CLK_HAS_FLASH
 		case UI_CLK_ALERT_FLASH:
@@ -550,12 +582,8 @@ static void clock_settings_enter(void)
 			break;
 #endif
 		default:
-			/* The watch's Buzzer is On or Off, a motor or not. */
-			action_buzzer_set(zephcore_buzzer_mode_audible(s->buzzer_mode) ?
-					  ZEPHCORE_BUZZER_OFF : ZEPHCORE_BUZZER_ON);
 			break;
 		}
-#endif
 #if UI_CLK_HAS_SCREEN
 	} else if (s->clk_sec == UI_CLK_SEC_SCREEN) {
 		switch (s->clk_sel) {
@@ -577,19 +605,15 @@ static void clock_settings_enter(void)
 	} else {
 		switch (s->clk_sel) {
 		case UI_CLK_BRIGHTNESS:
+#if MC_DISPLAY_HAS_BACKLIGHT_PWM
 			mesh_bl_timeout_toggle();
+#else
+			/* Подсветка: on <-> off; Таймаут steps the window. */
+			mesh_setting_step(MESH_SETTING_BACKLIGHT);
+#endif
 			break;
 		case UI_CLK_TIMEOUT:
 			mesh_bl_window_step();
-			break;
-		case UI_CLK_NIGHT:
-			mesh_setting_step(MESH_SETTING_NIGHT);
-			break;
-		case UI_CLK_NIGHT_FROM:
-			mesh_setting_step(MESH_SETTING_NIGHT_FROM);
-			break;
-		case UI_CLK_NIGHT_TO:
-			mesh_setting_step(MESH_SETTING_NIGHT_TO);
 			break;
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
 		case UI_CLK_NIGHT_LEVEL:
@@ -683,9 +707,7 @@ static void clock_settings_step(int dir)
 			(s->clk_level == 3 ? UI_CLK_ALARM_ITEMS : ALARM_COUNT) :
 #endif
 		s->clk_sec == UI_CLK_SEC_WATCHFACE ? UI_CLK_FACE_ITEMS :
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
 		s->clk_sec == UI_CLK_SEC_ALERTS ? UI_CLK_ALERT_ITEMS :
-#endif
 #if UI_CLK_HAS_SCREEN
 		s->clk_sec == UI_CLK_SEC_SCREEN ? UI_CLK_SCREEN_ITEMS :
 #endif
@@ -943,6 +965,12 @@ static void headless_single_action_handler(struct k_work *work)
 		return;
 	}
 #endif
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+	/* The tap has said the time already. */
+	if (buzzer_voice_on()) {
+		return;
+	}
+#endif
 	action_flood_advert(1);
 }
 
@@ -1057,6 +1085,17 @@ static bool clock_face_leave(void)
 #endif
 	clock_face_arm();
 	return was_up;
+}
+
+/* On the face: a lit backlight goes out now, the face stays. False if it is
+ * dark or switched off (`bl off`). */
+static bool clock_face_light_out(void)
+{
+	if (!mc_display_is_on() || mc_display_get_auto_off_ms() == 0) {
+		return false;
+	}
+	mc_display_auto_off_now();
+	return true;
 }
 
 void ui_set_clock_12h(bool on)
@@ -1678,11 +1717,11 @@ static void action_buzzer_set(uint8_t mode)
 	if (zephcore_buzzer_mode_audible(mode)) {
 		/* Enable first, then play the ascending confirmation */
 		zephcore_buzzer_set_mode(mode, false);
-		buzzer_play(MELODY_BUZZER_ON);
+		buzzer_play_toggle(BUZZER_SOUND, true);
 	} else {
 		/* Play the descending confirmation while still audible — the
 		 * deferred mute lets it finish before sounds are suppressed. */
-		buzzer_play(MELODY_BUZZER_OFF);
+		buzzer_play_toggle(BUZZER_SOUND, false);
 		zephcore_buzzer_set_mode(mode, true);
 	}
 
@@ -1721,7 +1760,7 @@ static void action_leds_toggle(void)
 	ui_led_confirm_state(!new_disabled);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	buzzer_play(new_disabled ? MELODY_LED_OFF : MELODY_LED_ON);
+	buzzer_play_toggle(BUZZER_LEDS, !new_disabled);
 #endif
 	LOG_INF("LEDs %s (user toggle)", new_disabled ? "disabled" : "enabled");
 	schedule_render();
@@ -1759,7 +1798,7 @@ static void action_gps_toggle(void)
 
 	LOG_INF("GPS toggle → %s", now_enabled ? "on" : "off");
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	buzzer_play(now_enabled ? MELODY_GPS_ON : MELODY_GPS_OFF);
+	buzzer_play_toggle(BUZZER_GPS, now_enabled);
 #endif
 	/* Use persistent wrapper — same path as BLE CMD_SET_CUSTOM_VAR "gps" */
 	mesh_gps_set_enabled(now_enabled);
@@ -1791,6 +1830,12 @@ static struct k_work_delayable light_hold_work;
 static void light_hold_handler(struct k_work *work)
 {
 	ARG_UNUSED(work);
+#if UI_ALARM_CLOCK
+	/* Pressed before the alarm began to ring. */
+	if (alarm_ringing() >= 0) {
+		return;
+	}
+#endif
 	if (ui_external_power_present()) {
 		LOG_INF("light key held on external power: DFU");
 		zephcore_reboot_to_bootloader();
@@ -1849,8 +1894,8 @@ void ui_shutdown(void)
 
 	/* Shutdown melody — blocking wait is fine on this terminal path. */
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-	buzzer_play(MELODY_SHUTDOWN);
-	while (buzzer_is_playing()) {
+	buzzer_play_with(MELODY_SHUTDOWN, HAPTIC_LONG_DOUBLE);
+	while (buzzer_is_playing() || haptic_is_playing()) {
 		k_sleep(K_MSEC(50));
 	}
 	buzzer_stop();
@@ -2071,10 +2116,10 @@ static K_WORK_DELAYABLE_DEFINE(alarm_hold_work, alarm_hold_handler);
  * press does not also send an advert or arm an SOS. */
 static bool alarm_action_pending;
 
-/* Takes the user's keys while an alarm rings: the light key (E) stops it,
- * any other press (the encoder's, the action key) snoozes it, and one held
- * ALARM_HOLD_MS stops it too, for a board without the light key. The
- * status inputs on the bus (GPS switch, charger) pass. */
+/* Takes the user's keys while an alarm rings: a press snoozes it, one held
+ * ALARM_HOLD_MS stops it. The light key (E) only snoozes. On a two-key
+ * watch only ENTER acts; the page key is taken and does nothing. The status
+ * inputs on the bus (GPS switch, charger) pass. */
 static bool alarm_input(const struct input_event *evt)
 {
 	if (evt->type != INPUT_EV_KEY) {
@@ -2082,12 +2127,32 @@ static bool alarm_input(const struct input_event *evt)
 	}
 	bool action = is_ui_action_code(evt->code);
 
+	/* The update key is a hold too: it must not reach DFU from an alarm. */
+	if (evt->code == INPUT_KEY_U) {
+		return alarm_ringing() >= 0;
+	}
+#if UI_MENU_TAPS
+	if (evt->code == INPUT_KEY_0 && alarm_ringing() >= 0) {
+		if (evt->value) {
+			alarm_action_pending = true;
+		}
+		return true;
+	}
+	/* ENTER has its own key here, never a filter's delayed code. */
+	const bool delayed = action && evt->code != INPUT_KEY_ENTER;
+	if (!evt->value && evt->code != INPUT_KEY_ENTER) {
+		return false;
+	}
+#else
+	const bool delayed = action;
+#endif
+
 	if (!action && evt->code != INPUT_KEY_0 && evt->code != INPUT_KEY_A &&
 	    evt->code != INPUT_KEY_L) {
 		return false;
 	}
 	if (evt->value) {
-		if (action && alarm_action_pending) {
+		if (delayed && alarm_action_pending) {
 			alarm_action_pending = false;
 			return true;
 		}
@@ -2095,9 +2160,11 @@ static bool alarm_input(const struct input_event *evt)
 			return false;
 		}
 		if (evt->code == INPUT_KEY_L) {
-			alarm_stop();
+			alarm_snooze();
 		} else {
-			alarm_action_pending = !action;
+			if (!action) {
+				alarm_action_pending = true;
+			}
 			k_work_schedule(&alarm_hold_work, K_MSEC(ALARM_HOLD_MS));
 		}
 		return true;
@@ -2116,6 +2183,24 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 {
 	ARG_UNUSED(user_data);
 
+	/* The charger's lines are no presses. */
+	if (evt->type == INPUT_EV_KEY && evt->code >= INPUT_KEY_F22 && evt->code <= INPUT_KEY_F24) {
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+		mesh_charger_changed();
+#endif
+		return;
+	}
+#ifdef CONFIG_ZEPHCORE_UI_TUNE
+	if (evt->type == INPUT_EV_KEY && buzzer_tune_input(evt->code, evt->value != 0)) {
+		return;
+	}
+#endif
+
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+	if (evt->type == INPUT_EV_KEY && evt->code == INPUT_KEY_0 && evt->value) {
+		buzzer_stop_voice();
+	}
+#endif
 #if UI_ALARM_CLOCK
 	if (alarm_input(evt)) {
 		return;
@@ -2177,7 +2262,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 	/* The light key (KEY_L): a press lights the display and its backlight
 	 * for the auto-off interval and does nothing else; the clock face
-	 * stays up. On an encoder board's entered feed or CLOCK page it steps
+	 * stays up, and there a press while lit puts the light out. On an encoder board's entered feed or CLOCK page it steps
 	 * back; charging with the display off, it steps the charge light
 	 * setting. Held on external power it enters DFU (light_hold_handler). */
 	if (code == INPUT_KEY_L) {
@@ -2260,6 +2345,8 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 			if (!get_state()->clock_face) {
 				clock_face_arm();
+			} else if (clock_face_light_out()) {
+				return;
 			}
 #endif
 			mc_display_on();
@@ -2295,7 +2382,7 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 			ui_led_confirm_state(gps_on);
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-			buzzer_play(gps_on ? MELODY_GPS_ON : MELODY_GPS_OFF);
+			buzzer_play_toggle(BUZZER_GPS, gps_on);
 #endif
 		}
 		return;
@@ -2347,15 +2434,28 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 
 #ifdef CONFIG_ZEPHCORE_UI_CLOCK_FACE
 	/* On the clock face a press with the display off only lights it; a
-	 * press while it is lit takes the face down. Either is consumed like a
-	 * wake. Every other press restarts the face's wait. */
+	 * press while it is lit takes the face down. On a two-button board
+	 * ENTER is the light key there and the page key takes the face down,
+	 * lit or not. Each is consumed like a wake, the action code it resolves
+	 * to included. Every other press restarts the face's wait. */
 	if (get_state()->clock_face) {
-		if (mc_display_is_on()) {
-			clock_face_leave();
-			mc_display_reset_auto_off();
-		} else {
-			mc_display_on();
+		const bool two_keys = UI_MENU_TAPS && MC_DISPLAY_HAS_BACKLIGHT;
+
+		if (display_woken_pending && is_ui_action_code(code)) {
+			display_woken_pending = false;
+			return;
 		}
+		if (two_keys && code == INPUT_KEY_ENTER) {
+			if (!clock_face_light_out()) {
+				mc_display_on();
+				schedule_render();
+			}
+			return;
+		}
+		if (two_keys || mc_display_is_on()) {
+			clock_face_leave();
+		}
+		mc_display_on();
 		display_woken_pending = !is_ui_action_code(code);
 		schedule_render();
 		return;
@@ -2424,6 +2524,12 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 		atomic_set(&headless_sos_deadline, deadline ? deadline : 1);
 		k_work_reschedule(&headless_single_action_work,
 			K_MSEC(HEADLESS_GESTURE_ARM_WINDOW_MS));
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+		if (buzzer_voice_on() &&
+		    !IS_ENABLED(CONFIG_ZEPHCORE_HEADLESS_SINGLE_TAP_TRACKING)) {
+			mesh_say_time();
+		}
+#endif
 #elif !defined(ZEPHCORE_UI_SERVER)
 		headless_sos_armed_until = k_uptime_get_32() + HEADLESS_GESTURE_ARM_WINDOW_MS;
 #endif
@@ -2495,6 +2601,13 @@ static void ui_input_cb(struct input_event *evt, void *user_data)
 
 	case INPUT_KEY_H:
 #if !IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && !defined(ZEPHCORE_UI_SERVER)
+#ifdef CONFIG_ZEPHCORE_UI_VOICE_CLOCK
+		if (IS_ENABLED(CONFIG_ZEPHCORE_HEADLESS_SINGLE_TAP_TRACKING) &&
+		    buzzer_voice_on()) {
+			mesh_say_time();
+			break;
+		}
+#endif
 		if (IS_ENABLED(CONFIG_ZEPHCORE_HEADLESS_SINGLE_TAP_TRACKING)) {
 			action_flood_advert(2);
 		} else {
@@ -2655,7 +2768,7 @@ int ui_init(void)
 	gps_switch_read();
 
 	/* Initialize buzzer (optional - may not be present) */
-#ifdef CONFIG_ZEPHCORE_UI_BUZZER
+#ifdef CONFIG_ZEPHCORE_UI_TUNE
 	ret = buzzer_init();
 	if (ret == 0) {
 		LOG_INF("buzzer ready");
@@ -2873,28 +2986,21 @@ void ui_notify(enum ui_event event)
 	case UI_EVENT_CONTACT_MSG:
 		is_msg_event = true;
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-		/* Only buzz if no phone is connected to receive the message */
-		if (!get_state()->app_connected) {
-			buzzer_play(MELODY_MSG_CONTACT);
-		}
+		buzzer_play_msg(MELODY_MSG_CONTACT, !get_state()->app_connected);
 #endif
 		break;
 
 	case UI_EVENT_CHANNEL_MSG:
 		is_msg_event = true;
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-		if (!get_state()->app_connected) {
-			buzzer_play(MELODY_MSG_CHANNEL);
-		}
+		buzzer_play_msg(MELODY_MSG_CHANNEL, !get_state()->app_connected);
 #endif
 		break;
 
 	case UI_EVENT_ROOM_MSG:
 		is_msg_event = true;
 #ifdef CONFIG_ZEPHCORE_UI_BUZZER
-		if (!get_state()->app_connected) {
-			buzzer_play(MELODY_MSG_CHANNEL);
-		}
+		buzzer_play_msg(MELODY_MSG_CHANNEL, !get_state()->app_connected);
 #endif
 		break;
 
@@ -2921,7 +3027,7 @@ void ui_notify(enum ui_event event)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && !IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 		/* No buzzer to announce a message (e-paper T-Echo): flash the
 		 * backlight twice so it is noticeable without a phone. */
-		mc_display_backlight_blink(2, false);
+		mc_display_backlight_blink(2);
 #endif
 	}
 

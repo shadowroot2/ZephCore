@@ -1,7 +1,7 @@
 # ZephCore Architecture Guide
 
 ShadoW overlay: [custom features and settings migration](SHADOW_FEATURES.md).
-Our repeater GPS default is 12 hours; board-specific SOS/Fall, charge indication
+Repeater GPS default follows the author (48 hours); board-specific SOS/Fall, charge indication
 and repeater-bridge additions are described there. The radio/SDK architecture
 below follows the author release.
 
@@ -862,7 +862,7 @@ grace (8 s) for it to be fetched; a server has nobody to tell and stores the
 reason (`Low Voltage`) for the next boot instead. The UI only draws the warning
 (`ui_show_low_battery()`). A stored 3300 mV (the old default) is migrated to
 3200 once (`zc.aoff_set`). The lowest cutoff and wait-for-charge threshold is the board's
-`CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MIN_MILLIVOLTS` (2800; 3200 with the LiPo profile, which is also the
+`CONFIG_ZEPHCORE_AUTO_SHUTDOWN_MIN_MILLIVOLTS` (2800; 3000 on the MeshTracker X1; 3200 with the LiPo profile, which is also the
 server-role default there); the prefs sanitizer raises a cutoff saved below it to it and leaves auto-shutdown on.
 The LiPo profile, `CONFIG_ZEPHCORE_BATTERY_LIPO` in a board.conf (ThinkNode M1, M3, M8, T1000-E, LilyGo T-Echo), sets the cutoff to
 3300 on nRF52 and the floor to 3200. The policy is wired into the shared server loop
@@ -1033,8 +1033,18 @@ Loading also range-checks `freq`/`sf`/`bw` and falls back to the compile-time de
   GNSS or DGNSS) with ≥4 satellites; an estimated fix (quality 6, dead reckoning) counts as no fix,
   because its time is the module's own clock and its position the last one
 - Multi-constellation: GPS+GLONASS+Galileo+BeiDou with fallback
+- Airoha receivers (`HAS_GPS_AIROHA`: `airoha,ag3335` or `airoha,ag3352q` before `gnss-nmea-generic` in the `gnss`
+  node's compatible; T1000-E, MeshTracker X1, ThinkNode M8): on the first boot, when
+  the device holds no settings (`gps_set_first_boot()`), `$PAIR066` (GPS+GLONASS+Galileo+BeiDou) and `$PAIR513` (save in
+  the module's flash) are sent; the first fix after them can take long. Nothing is sent on any later boot or power-on,
+  an upgrade included, and never the PMTK/PCAS/UBX set: it stops the X1's NMEA output after one fix cycle
 - T1000-E / MeshTracker X1 (AG3335): multi-GPIO power sequencing; standby is the module's RTC backup sleep
-  (`$PAIR650,0` before `GPS_EN` is cut, VRTC kept, a `GPS_RTC_INT` pulse wakes it)
+  (`$PAIR650,0` before `GPS_EN` is cut, VRTC kept, a `GPS_RTC_INT` pulse wakes it). ThinkNode M8 (AG3352Q): the same
+  command, sent with `idle_int` (alias `gps-idle-int`) pulled low, `GPS_EN` cut only once
+  the NMEA has stopped (up to two attempts of 1.2 s on the main thread), and a reset pulse wakes it; before a full off
+  (`gps off`, not a duty-cycle sleep) `$PAIR511` first writes the ephemeris to the module's flash (1 s);
+  its backup supply is not switched, so this sleep is its only off state, `gps off` included; the X1 does the same by
+  `CONFIG_ZEPHCORE_GPS_OFF_KEEPS_STATE`, at the cost of the backup current while the GPS is off
 - Standby depth is decided from the duty interval alone, on every board: up to `prefs.gps_standby_max`
   (`set gps standby`, default 3600 s) the module keeps its state (backup sleep, standby pin, VRTC), beyond it the
   board's full power-off is used, as it is for `gps off`. `gps_power.cpp` maps the two onto the pins a board
@@ -1074,7 +1084,7 @@ Per acquire window: the time from its start to its first good fix (4+ satellites
 
 Two separate timeouts apply to acquisition:
 
-- `CONFIG_ZEPHCORE_GPS_FIRST_FIX_TIMEOUT_SEC` (default 300s): the cold-start window, used for every acquisition that follows a full power-off: the first one after `gps_enable()` (boot, `gps on`; `gps off` is a full power-off on every board) and every wake from a standby longer than `prefs.gps_standby_max`. Longer to allow almanac download and poor reception. `gps firstfix` (`prefs.gps_first_fix`, prefs.json `gps.ffix`) overrides it at runtime, `gps_set_first_fix_timeout_sec()`: 0 = no limit (the window ends at a fix; a `gps once` window keeps the Kconfig bound), at most 86400 s. Repeaters take it for the first window after enable only.
+- `CONFIG_ZEPHCORE_GPS_FIRST_FIX_TIMEOUT_SEC` (default 300s): the cold-start window, used for every acquisition that follows a full power-off: the first one after `gps_enable()` (boot, `gps on`; `gps off` is a full power-off on every board but the ThinkNode M8 and the MeshTracker X1) and every wake from a standby longer than `prefs.gps_standby_max`. Longer to allow almanac download and poor reception. `gps firstfix` (`prefs.gps_first_fix`, prefs.json `gps.ffix`) overrides it at runtime, `gps_set_first_fix_timeout_sec()`: 0 = no limit (the window ends at a fix; a `gps once` window keeps the Kconfig bound), at most 86400 s. Repeaters take it for the first window after enable only.
 - `CONFIG_ZEPHCORE_GPS_FIX_TIMEOUT_SEC` (default 120s): the normal per-wake timeout for all other acquisitions (warm start).
 
 Like the standby depth, the choice follows from the duty interval alone, never from the board.
@@ -1086,17 +1096,17 @@ Repeaters and room servers default to `CONFIG_ZEPHCORE_REPEATER_GPS_INTERVAL_SEC
 **GPS duty users: tracking, nav, geo, sos**
 
 The four features share one GPS. Each on ensures the GPS is powered and sets its own duty (tracking and
-nav 0, geo 500 s); the configured duty lives in `prefs.gps_interval` and no feature writes it, so it
+nav 0, geo 120 s); the configured duty lives in `prefs.gps_interval` and no feature writes it, so it
 survives reboots and nested on/off orders. When a user leaves and one of the higher-rank three is still
-active, nothing is touched; when only geo remains, its 500 s pin is re-asserted; with nobody left the
-GPS powers down and the live duty returns to `prefs.gps_interval` (`companion_gps_user_left` in
+active, nothing is touched; when only geo remains, its 120 s pin is re-asserted; with nobody left the
+GPS returns to the user's setting (the slide switch, else `prefs.gps_enabled`: `gps on` keeps it running,
+`gps off` powers it down) and the live duty to `prefs.gps_interval` (`companion_gps_user_left` in
 main_companion.cpp). Tracking, nav and sos outrank geo. After a reboot
 tracking and nav are gone (runtime state) and the configured duty returns; geo persists (`prefs.geo_on`).
 The `wp save`/`geo save` pipeline is not a user: it force-leases the GPS for one fix and hands the
 receiver back to whoever holds the lease now (`helpers/GpsLease.h` — tracking, nav, sos, save, geo;
 UNIT-GPSLEASE-001). A feature that started while the save waited owns the GPS and configures it
-itself; with nobody left the GPS returns to the manual session it had before the lease (or powers
-down). `gps off`/`set gps duty` and the UI GPS toggle are legal only while the lease is free, and
+itself; with nobody left the GPS returns to the user's setting, as above. `gps off`/`set gps duty`/`gps period <value>` and the UI GPS toggle are legal only while the lease is free, and
 nav and the save pipeline are mutually exclusive (each refuses the other). The target slot is pinned
 when the save is requested — re-selecting points while the fix is pending (`wp <n>`, double-tap
 cycle) does not redirect the save, and a set name is never overwritten (only an unnamed `FREE` slot
@@ -1165,8 +1175,8 @@ the low-battery policy, both keeping their 8 s grace so the notice reaches the a
 **Geofence (`geo`, companion)**
 
 One saved point (`prefs.geo_lat_e7/geo_lon_e7`, via `geo save`, a bare `set geo.center` or `set geo.center <lat>,<lon>`) and one radius in meters
-(`prefs.geo_radius_m`, default 300, range 50..50000) guard the node itself (ADR 0017). `geo on` pins
-the GPS at 500 s when it is the only user (see the ownership rules above) and is refused only while a
+(`prefs.geo_radius_m`, default 200, range 50..50000) guard the node itself (ADR 0017). `geo on` pins
+the GPS at 120 s when it is the only user (see the ownership rules above) and is refused only while a
 point save is running. The toggle persists (`prefs.geo_on`): a stored `on` re-pins the duty at boot and
 the first fix reports the zone state once (`geofence_boot_arm`). `geo save` (also a bare `set geo.center`) is the `wp save` pipeline
 with a geo target; it and a coordinate `set geo.center` play the save melody. Evaluation is per fresh fix (age ≤ 30 s)
@@ -1190,7 +1200,8 @@ not grow.
 - **`ZephyrCompanionUSB`** (companion): the wired companion transport, over the CDC port or a plain UART
   (`zephcore,companion-uart`). Framing: `<` (to the node) or `>` (from it), a little-endian 16-bit length, the payload;
   a first byte that is printable and not `<` starts the text CLI instead. It has its own receive queue and an
-  interrupt-driven 2 KB TX ring whose "drained" callback paces the contact dump.
+  interrupt-driven 2 KB TX ring whose "drained" callback paces the contact dump and the text CLI's `help`, which is
+  longer than the ring; CLI lines received meanwhile wait until it is sent.
 - **Session rule**: a session starts on the first inbound frame or CLI line and ends on a DTR drop as defined above.
   While the bus is suspended (the computer asleep with the port open) the session is kept but is not a connected
   client: nothing is queued for it, and it does not hold up the clean-up that runs when the last client leaves. Each
@@ -1304,23 +1315,24 @@ section, a level per alarm whose first row is the name (`mesh_alarm_step()` → 
 `alarm.c` with `alarm_set()` and `alarm_set_name()`. The UI cuts a name to the panel's width. The mesh thread's clock push calls `alarm_tick()`: an alarm rings when its minute
 on one of its days falls between the previous local time and this one (`alarm_due()`, host-tested; a gap over
 `ALARM_CATCH_UP_S` is a clock jump and rings nothing); the caller switches a once alarm off and saves. Ringing
-runs on the system workqueue: `buzzer_play_force()` (past the mute and night mode) again whenever the tune ends,
-on a watch the display kept lit, its backlight blinking twice each second (`mc_display_backlight_blink(2, true)`, at night
-too, at the night brightness), a vibration motor buzzing each second past the notification mode (`haptic_alert()`;
-a no-op without a `ti,drv2605` node), and `render_alarm()` owning the panel, for `ALARM_RING_S`. While it rings the UI takes
-the user's keys (`alarm_input()`; the GPS switch and charger inputs pass): the light key (`INPUT_KEY_L`) stops it,
-any other press snoozes it `ALARM_SNOOZE_S`, and one held `ALARM_HOLD_MS` stops it too (a board without the light
-key). The action code the longpress / multi-tap filters later make of a raw key press taken for the alarm is
+runs on the system workqueue: `buzzer_play_tune()` (past the mute and night mode) again whenever the tune ends,
+on a watch the display kept on, the LEDs and the backlight on the tune's beat (`ui_led_beat()`, section 8.4; at night too,
+the backlight at the night brightness), a vibration motor on it too, past the notification mode (section 8.4), and `render_alarm()` owning the panel, for `ALARM_RING_S`. While it rings the UI takes
+the user's keys (`alarm_input()`; the GPS switch and charger inputs pass): a press snoozes it
+`clock.snooze` minutes (5..60, `alarm_set_snooze()`; the CLOCK page steps it by 5, `alarm_snooze_next()`), one held `ALARM_HOLD_MS` stops it; the light key (`INPUT_KEY_L`) only snoozes. On a two-key watch (ThinkNode M1, M5) only ENTER does this and the page key does nothing; no key hold
+enters DFU while an alarm rings, on any board. The action code the longpress / multi-tap filters later make of a raw key press taken for the alarm is
 swallowed (`alarm_action_pending`), so a tap does not also arm an SOS or send an advert. `render_alarm()` draws the time and the date where the clock face has them (`face_rows()`, `face_draw_time()`),
 the bell in the messages' row and the name in the uptime's, at twice the font where it fits.
 The same tick sounds the hourly chime (`hourbeep` in the CLI, `chime` in prefs.json, `alarm_set_chime()`): when no alarm fired and none rings and the
 tick passes the top of a local hour (`chime_due()`, host-tested, the same `ALARM_CATCH_UP_S` bound),
-`buzzer_play(MELODY_CHIME)`, which keeps the mute and night mode. The **STOPWATCH** and **TIMER** pages
+`buzzer_play_chime()`: `MELODY_CHIME`, or the hour in words with the voice on, which keeps the mute and night mode.
+`UI_HOUR_CHIME` builds the chime alone, without the alarms, where `CONFIG_ZEPHCORE_UI_HOUR_CHIME` is set (T1000-E, no RTC
+chip: after a reboot it is silent until the clock is set). The **STOPWATCH** and **TIMER** pages
 (`UI_PAGE_STOPWATCH`, `UI_PAGE_TIMER`, after GPS) drive a stopwatch (`stopwatch.c`, every watch, `UI_WATCH`) and a
 countdown timer (`alarm.c`, `UI_ALARMS`), both in RAM (uptime-based under a spinlock, not saved), on the UI thread.
 STOPWATCH: ENTER starts or pauses it, the light key resets it; one action button enters the page first (`sw_focus`,
 "Держи - открыть"), then a tap starts or pauses, the hold resets and a double tap leaves; each full minute
-it runs, `sw_minute_work` flashes the backlight (`mc_display_backlight_blink(1, false)`) and, with a buzzer, beeps
+it runs, `sw_minute_work` flashes the backlight (`mc_display_backlight_blink(1)`) and, with a buzzer, beeps
 once (`buzzer_play(MELODY_PIK)`), both keeping the mute and night mode. TIMER: `tmr_level` 0 the page, 1 its rows (`enum ui_tmr_item`), ENTER runs the highlighted one, the
 encoder walks them, the light key goes back. Lengths step through `TIMER_MINUTES` (`timer_minutes_next()`); readings
 are `timer_format()` (both host-tested). A timer that runs out (`timer_work` on the system workqueue) rings as
@@ -1387,7 +1399,7 @@ the build date, and bottom-anchored
 `Tuned by ShadoW`. The button and joystick paths are separate and must both be
 checked during an upstream rebase.
 
-Battery percentage on both UIs is the board's own (`ZephyrBoard::getBattPercent()`: discharge curve, or the fuel gauge). Low-battery policy is not UI: see `app/PowerPolicy.cpp` (the UI only draws `ui_show_low_battery()`). The heartbeat suppresses its three-pulse low-battery warning while the board reports external power; charging nodes keep the normal one-pulse heartbeat. A board with a `low-battery-led` alias (ThinkNode M3, XIAO nRF52840, ThinkNode M6; T-ECHO has its own scheme) shows the charge level on it in red series while on external power and a full cell as a solid heartbeat LED; the alias may name the heartbeat LED itself (M6), and then both share one pin and one write; the charge indication ignores `leds off` (the heartbeat cycle keeps running unlit under it on these boards); USB presence comes from `charge-usb-detect` when the board has it, otherwise from the board's power-source provider.
+Battery percentage on both UIs is the board's own (`ZephyrBoard::getBattPercent()`: discharge curve, or the fuel gauge). Low-battery policy is not UI: see `app/PowerPolicy.cpp` (the UI only draws `ui_show_low_battery()`). The heartbeat suppresses its three-pulse low-battery warning while the board reports external power; charging nodes keep the normal one-pulse heartbeat. A board with a `low-battery-led` alias (ThinkNode M3, XIAO nRF52840, ThinkNode M6, MeshTracker X1; T-ECHO has its own scheme) shows the charge level on it in red series while on external power and a full cell as a solid heartbeat LED; the alias may name the heartbeat LED itself (M6), and then both share one pin and one write; the charge indication ignores `leds off` (the heartbeat cycle keeps running unlit under it on these boards); USB presence comes from `charge-usb-detect` when the board has it, otherwise from the board's power-source provider. With a `charge-active` alias (the charger's status output, MeshTracker X1) the cell is full when the charger has released it and the curve reads 90% or more, instead of at 100% by voltage alone. A companion board with `rgb-red`, `rgb-green` and `rgb-blue` PWM aliases (`CONFIG_ZEPHCORE_UI_RGB_LED`: ThinkNode M3, MeshTracker X1, T-ECHO, XIAO nRF52840) sweeps the hues for 0.8 s on a new message (`helpers/rgb_wheel.h`, host-tested) and blinks amber for 0.2 s while messages are unread, as upstream on the X1; the PWM runs only then, and stopped it leaves the same pins to the GPIO LEDs.
 
 ```
 Hardware buttons → Zephyr input subsystem → Longpress filter → Multi-tap filter
@@ -1463,10 +1475,11 @@ and the bottom row in the 6x8 font at 3x. The top row has on the left a battery 
 terminal to the right, its inside filled to the charge from the left (`face_battery_draw()`, 30x13, 25 px at
 100 %), followed by the percentage, and in the right corner an icon for each thing that is on: BLE (the rune
 between dots while a BLE client is connected), tracking, geofence (`ui_set_geofence()`), navigation and the
-GPS (the pin filled while there is a fix) with the satellites in view, no number at 0 (drawn as last pushed,
+GPS (the pin filled while there is a fix) with the satellites in the fix, no number at 0 (drawn as last pushed,
 never a repaint of its own: it moves with the minute or any other redraw); no top bar or page dots. A new message count repaints the face silently with the display off, as it does the Messages page.
 It is not a page: navigation is unchanged. On the face a press with the display off only lights it and a press
-while it is lit takes the face down (both consumed like a wake); every other press restarts the wait. It does not
+while it is lit takes the face down (both consumed like a wake, the delayed tap code included); on a two-button board with a
+backlight (ThinkNode M1, M5) ENTER lights it and puts it out, the face staying, and the page key takes the face down at once, lit or not. Every other press restarts the wait. It does not
 come up while navigation is active, nor over the NAV, STOPWATCH and TIMER pages (`clock_face_work_handler()`
 re-arms the wait). While it is up, `ui_set_clock()` schedules a render when the minute turns
 over, so it lags the minute by up to one clock push (companion housekeeping, 5 s). E-paper renders with the display off, so the face stays current after the auto-off
@@ -1497,7 +1510,8 @@ An **update key** is a board's long-press code `INPUT_KEY_U` (ThinkNode M1: the 
 `zephyr,input-longpress` node beside its multi-tap): on external power it reboots into the UF2 bootloader as
 `start dfu` does, on battery it does nothing; the page flip of the release is not reached on USB.
 A **light key** (`INPUT_KEY_L`, ThinkNode M8 button E) only lights the display and backlight for the auto-off
-interval (`mc_display_on()`), the clock face included, which stays up. Held 1 s (the M3 and T1000-E long press)
+interval (`mc_display_on()`), the clock face included, which stays up; on the face a press while lit puts the light
+out (`mc_display_auto_off_now()`). Held 1 s (the M3 and T1000-E long press)
 on external power (`ui_external_power_present()`) it reboots into the UF2 bootloader as `start dfu` does
 (`light_hold_handler()`, `CONFIG_ZEPHCORE_CLI_DFU`). That bootloader stays up with no timeout once the host mounts
 its drive; on the M8 it is left by ejecting the drive, one RESET press, or unplugging USB and plugging it back in
@@ -1526,10 +1540,10 @@ and are saved; the page reads its values back from the display layer (`mc_displa
 `mc_display_get_auto_off_window_ms()`, `mc_display_get_charge_light()`). The same settings are in a watch's `help clock` CLI group, after `sunset [on|off]` that every companion lists there
 (`UI_WATCH` in `ui_task.h` gates them, in `CommonCLI` too, so the server roles have none; `steps` is in `help extra`):
 `clock.format`
-(`12|24`), `date.format` (`dd.mm.yyyy|yyyy-mm-dd`; the group lists no ranges in the app and remote help, which
+(`12|24`), `clock.snooze` (every board with the alarm clocks), `date.format` (`dd.mm.yyyy|yyyy-mm-dd`; the group lists no ranges in the app and remote help, which
 would not fit 158 bytes with them), and
-`clock.timeout` (the clock face delay, 5-300 s), while `bl [on|off]`, `bl.timeout`, `bl.night_start`/`bl.night_end`
-stay on every board with a controllable backlight and `bl.brightness` on every PWM one — the CLOCK page's Brightness has no CLI twin of its own: it is
+`clock.timeout` (the clock face delay, 5-300 s), while `bl [on|off]` and `bl.timeout`
+stay on every board with a controllable backlight, `nightmode`, `night.start`/`night.end` and `bl.night` on every companion with one or a buzzer (the server roles have no night mode), and `bl.brightness` on every PWM one — the CLOCK page's Brightness has no CLI twin of its own: it is
 `bl.brightness`.
 
 The **Backlight** page and the `bl [on|off]` command are one switch
@@ -1545,16 +1559,24 @@ ThinkNode M8); `MC_DISPLAY_HAS_BACKLIGHT` covers both. A PWM one lights at `bl.b
 1..100 %, default 100), and its Backlight page steps off -> 10 -> 20 ... 100 % -> off (`stepBacklightLevel()`),
 on the companion's mesh thread and on the server roles' main thread (`UI_ACTION_BL_STEP`). A backlight without
 PWM steps its page off -> 3 -> 5 -> 10 -> 15 -> 20 -> 30 -> 60 s -> off (`stepBacklightTimeout()`), the presets of
-the CLOCK page's Timeout (`bl_window_next_s()`, `helpers/backlight_steps.h`); its hint names the next one. The PWM needs an
+the CLOCK page's Timeout (`bl_window_next_s()`, `helpers/backlight_steps.h`); its hint names the next one. On a
+watch the CLOCK page's Backlight row of such a backlight is `bl on|off` alone (`MESH_SETTING_BACKLIGHT`): the
+window is the Timeout row's. The PWM needs an
 instance of its own: channels of one instance share the period, which the buzzer changes.
-`bl.night_start` .. `bl.night_end` (`night_start_min`, `night_end_min`, local minutes) is the night of
-night mode (`nightmode`, `night_mode`): with it on, in the night `display.c` lights a PWM backlight at `bl.night`
-(`bl_night`, 1..100 %, default 10) instead of `bl.brightness`, keeps the message blink and the charge light dark,
-and raises `zephcore_night_active()` (`led_gate.c`, every role), which keeps `ZephyrBoard`'s TX/RX flash dark and
-makes `buzzer_is_quiet()` true (vibration stays; `buzzer_play_force()` still sounds). It wraps midnight when
+`night.start` .. `night.end` (`night_start_min`, `night_end_min`, local minutes) is the night of
+night mode (`nightmode`, `night_mode`). It lives in `led_gate.c` (`zephcore_night_*()`), on every companion with a buzzer
+or a controllable backlight (`ZEPHCORE_HAS_NIGHT`, `led_gate.h`), T1000-E included; the repeater and the room
+server have none: with it on, in the night
+`zephcore_night_active()` keeps `ZephyrBoard`'s TX/RX flash dark and makes `buzzer_is_quiet()` true (the hourly
+chime too, and the vibration but for the alarms, SOS and `findme`; `buzzer_play_force()` still sounds), and `display.c`, told through
+`zephcore_night_changed()`, lights a PWM backlight at `bl.night` (`bl_night`, 1..100 %, default 10) instead of
+`bl.brightness` and keeps the message blink and the charge light dark. The rule is `ui_night_now()`
+(`ui_timezone.c`, host-tested): it wraps midnight when
 the end is earlier, start equal to end is no night, and a clock that is not set is day. The window is
-checked against each clock push (`mc_display_backlight_clock()`, next to `ui_set_clock()` on both role loops),
-so it switches up to one push late. With `CONFIG_ZEPHCORE_UI_CHARGE_BREATH` (ThinkNode M8, which has no charge LED),
+checked against each clock push (`zephcore_night_clock()`, next to `ui_set_clock()` in the companion loop),
+so it switches up to one push late. External power appearing lights a dark display for 5 s (`ui_set_external_power()`;
+the companion gets USB power edges at once from `zephcore_usbd_set_vbus_cb()`, servers and the charger-pin boards on
+the housekeeping tick), where the board can see it. With `CONFIG_ZEPHCORE_UI_CHARGE_BREATH` (ThinkNode M8, which has no charge LED),
 while on external power (`ui_external_power_present()`, polled next to the clock push, full charge included) a
 PWM backlight **breathes** (on by default where there is a PWM backlight and no LED — none of `ZEPHCORE_HAS_LEDS`'s
 aliases —, every role; `bl.charge` in the `light` help) with the display off (`mc_display_backlight_breathe()`): 0 -> `bl.brightness`
@@ -1642,7 +1664,7 @@ lands in the ring and the feed jumps to it at once: the ring is only a
 few messages deep, and a page being read can be evicted before any held
 redraw would reach it.
 
-Connection state on these pages: "an app is connected" (`UI_EVENT_APP_CONNECTED` / `_DISCONNECTED`, any transport) gates the buzzer, the message LED flash and the "Connected" line; which transport it is comes from `ui_set_link_transports()` (`UI_LINK_BLE` / `_USB` / `_TCP`, pushed by `process_link_change()` on every link edge). The Messages badge names the transport; the Bluetooth page says "Connected" only for a BLE client. The WiFi page shows the persisted on/off state, station state, SSID, the endpoint as `IPv4:port`, and whether an app is on the socket; there is no separate port row. ENTER toggles `prefs.wifi_enabled`, saves it on the main thread and cold-reboots because the WiFi stack is a boot-time composition. Runtime state is pushed every housekeeping tick by `companion_wifi_ui_refresh()` through `ui_set_wifi()` (redraws only on a change, e-paper included). The joystick UI exposes the same toggle and details under System > Info > WiFi (`WifiScreen`) on WiFi companion builds (ThinkNode M9); elsewhere its hooks are no-ops. WiFi companion builds expose their WiFi settings as a separate `wifi` help group in both BLE and local USB CLI.
+Connection state on these pages: "an app is connected" (`UI_EVENT_APP_CONNECTED` / `_DISCONNECTED`, any transport) gates the message melody (not its vibration), the message LED flash and the "Connected" line; which transport it is comes from `ui_set_link_transports()` (`UI_LINK_BLE` / `_USB` / `_TCP`, pushed by `process_link_change()` on every link edge). The Messages badge names the transport; the Bluetooth page says "Connected" only for a BLE client. The WiFi page shows the persisted on/off state, station state, SSID, the endpoint as `IPv4:port`, and whether an app is on the socket; there is no separate port row. ENTER toggles `prefs.wifi_enabled`, saves it on the main thread and cold-reboots because the WiFi stack is a boot-time composition. Runtime state is pushed every housekeeping tick by `companion_wifi_ui_refresh()` through `ui_set_wifi()` (redraws only on a change, e-paper included). The joystick UI exposes the same toggle and details under System > Info > WiFi (`WifiScreen`) on WiFi companion builds (ThinkNode M9); elsewhere its hooks are no-ops. WiFi companion builds expose their WiFi settings as a separate `wifi` help group in both BLE and local USB CLI.
 
 A board with the `gps-switch` devicetree alias uses that physical switch as
 the authoritative GPS startup state. The GPS page shows `GPS switch: off`
@@ -1700,8 +1722,8 @@ the sound, GPS, tracking and advert are its pages' (LEDS, BUZZER, GPS, TRACKING,
 GPS switch (`INPUT_KEY_G`, ThinkNode M1/M5) is not a tap.
 
 The headless SOS/advert gesture is a capability selected by
-`CONFIG_ZEPHCORE_HEADLESS_SOS_ADVERT_GESTURE`, currently enabled on T1000-E and
-ThinkNode M3 profiles. A single tap normally opens the three-second action/SOS
+`CONFIG_ZEPHCORE_HEADLESS_SOS_ADVERT_GESTURE`, currently enabled on the T1000-E,
+ThinkNode M3 and MeshTracker X1 profiles. A single tap normally opens the three-second action/SOS
 hold window. On M3-MAMA its expiry toggles Tracking instead of sending Advert,
 while a two-tap gesture sends Advert. Holding after the first short press still
 starts SOS. Feedback remains action-bound. While a manual SOS is waiting for
@@ -1709,6 +1731,17 @@ GPS, the single-tap gesture instead queues a main-thread cancel, restores the pr
 GPS state, plays the forced Fall-cancellation tone and sends `❌ SOS отменён`
 to `#sos`; the gesture is consumed and cannot also run its delayed action. Fall
 acknowledgement remains a separate forced-alarm path.
+
+Speech (`voice_clock.c`, experimental, off by default, `boards/common/voice_clock.conf`) plays recorded Russian words,
+IMA ADPCM, by EasyDMA on `pwm3`, which takes the buzzer's pin for the phrase, so it needs `pwm3` free.
+`CONFIG_ZEPHCORE_UI_VOICE` makes the hourly chime say the hour (`buzzer_play_chime()`), about 110 KB of flash; a watch
+gets the Время голосом row in Оповещения. `CONFIG_ZEPHCORE_UI_VOICE_CLOCK`, on with it on a headless SOS/advert board,
+adds the rest of the words (another 110 KB): the charge in percent when external power appears or, 3 s later, goes
+(`buzzer_say_charge()`; not when muted, at night or over another sound), the single tap speaks the local time instead of sending the advert, and
+`buzzer_play_toggle()` confirms tracking, sound, LEDs and GPS in words instead of beeps, on the main thread after the
+settings are saved, as a flash write would break up the speech. On M3-MAMA the single tap stays Tracking and two taps
+say the time instead of sending the advert. A melody or the next press ends the phrase. `voice off` (prefs `voice`, on by
+default) brings back the beeps and the advert at runtime.
 
 Boards with a display also map a 1 s hold to `KEY_ENTER` (a `zephyr,input-longpress` filter), which runs the item on
 the page. On the SOS page, ENTER starts a manual SOS or cancels one while it is
@@ -1728,7 +1761,7 @@ behind it. A board with the clock face has no first (Messages) page, so no SOS p
 
 Non-blocking RTTTL parser on dedicated work queue. Predefined melodies for startup, shutdown, messages, ACKs. 2-second safety watchdog auto-silences on work queue stall.
 
-Boards with a DRV2605 haptic driver (`ti,drv2605` in DT) also vibrate on every notification — `buzzer_play()` pulses the motor. The two outputs share one setting, the notification mode, which lives in `helpers/buzzer_gate.c` (always linked, same pattern as `led_gate.c`, so the CLI resolves its symbols on boards that compile no buzzer). `set buzzer 0|1|2|3` and the 3-tap button action both drive it:
+Boards with a vibration motor also vibrate on every notification: a DRV2605 (`ti,drv2605`, MeshTracker X1) or a motor on a PWM pin (the `vibration-motor` alias, T-Impulse Plus, which has no buzzer: its melodies run silently and the mode is on or off). The effects are the same on both (`helpers/ui/haptic.c`) — `buzzer_play()` one click, a new message (`buzzer_play_msg()`) one second, an app connected or not, a cancelled SOS or fall alarm (`buzzer_play_canceled()`) and `geo off` and `nav stop` one second, the button shutdown two of one second (the power-off waits for them), arrival, wrong way and a saved point three clicks (`buzzer_play_with()`), the hourly chime two clicks, a multi-tap action (`buzzer_play_toggle()`) as many clicks as its taps (2 tracking, 3 notification mode, 4 LEDs, 5 GPS), a pause, then a click for on or one second for off. The long tunes (`buzzer_play_tune()`: alarms, the timer, `findme`) drive the motor on their beat, past the mode: a click per note, a note of 500 ms or more held to 80 ms before its end, rests still. `findme`, an alarm and the timer light each note too (`ui_led_beat()`): the RGB LED in the next of eight hues, `led0` and `led1` in turn, or a lone heartbeat LED, and with it the backlight (for `findme` a PWM one at full brightness, whatever `bl` or `bl.night` say), past `leds off`, night mode, `bl off` and the charge and low-battery lights, which return a second after the last note. A companion with a backlight and no buzzer or motor (T-Echo, T114) builds the player too (`CONFIG_ZEPHCORE_UI_TUNE`): `findme` runs silently, on the lights alone. A key press ends `findme` and does nothing else: `buzzer_tune_input()` takes that press and the codes the input filters make of it (`helpers/tune_key.h`). An SOS (`buzzer_play_sos()`) is a click when it starts and two of one second when its final message is on the air. Where the buzzer is silent for a low battery the motor is too, and in night mode only the alarms, SOS and `findme` vibrate. `vibro` (`NodePrefs::vibro`) scales every effect: 25, 60 or 100 % of the DRV2605's rated and overdrive voltage (`drv2605_set_drive_level()`, patch 0023), or the PWM duty. The DRV2605 runs in closed loop, tracking the LRA's resonance. The two outputs share one setting, the notification mode, which lives in `helpers/buzzer_gate.c` (always linked, same pattern as `led_gate.c`, so the CLI resolves its symbols on boards that compile no buzzer). `buzz on|off|vibrate|sound` (modes 1, 0, 2 and 3; the last two listed in `help` only with a motor, `ZEPHCORE_HAS_HAPTIC`) and the 3-tap button action drive it:
 
 | Mode | Name | Buzzer | Motor |
 |------|------|--------|-------|
@@ -1792,6 +1825,7 @@ Applied automatically at CMake configure time; a failed patch aborts the configu
 | 0019-usb-cdc-acm-poll-out-flush | MEDIUM | USB CDC ACM: a full TX buffer is handed to the stack from `poll_out()` and `fifo_fill()`, and only the current buffer counts as free space while the bus is suspended. Without it console bursts are cut at 64 bytes and a companion can hang on its first reply after boot |
 | 0020-sensor-ina219-suspend-power-down | LOW | INA219 PM suspend writes power-down mode (6 uA typ) instead of ADC-off (0.7 mA typ) |
 | 0021-lora-radio-hooks | **HIGH** | Hooks in upstream's shared LoRa operation handling (`lora_radio.c`) for the SX126x, LR11xx and LR20xx, and the build of `lora_radio_zc.c`: interrupt work queue per radio, exported op primitives, CAD op slot, microsecond duty-cycle periods, RX re-armed before the callback, failed receptions delivered (ADR 0016) |
+| 0023-haptics-drv2605-drive-level | LOW | LRA in closed loop (resonance tracking), which upstream's driver turns off; `drv2605_set_drive_level()` for `vibro` |
 
 **One patch per file.** No upstream file is touched by more than one patch, so
 apply order is irrelevant and no patch can be anchored inside another's added
@@ -1862,7 +1896,7 @@ Build strings: `docs/supported_boards.md`. Flash methods: `docs/BUILDING.md`. Ad
 | XIAO MG24 | EFR32MG24 | SX1262 | - | - | - |
 | Seeed LoRa-E5 mini | STM32WL | STM32WL sub-GHz (SX1262-class) | - | - | UART companion/CLI; contacts capped at 24 |
 
-Contact capacity is `CONFIG_ZEPHCORE_MAX_CONTACTS` (default 350) unless capped per-board as noted. Native-Linux presets (Femtofox, RAK6421) are `EXTRA_CONF_FILE` presets, not boards — see `LINUX_NATIVE.md`.
+Contact capacity is `CONFIG_ZEPHCORE_MAX_CONTACTS` (default 200) unless capped per-board as noted. Native-Linux presets (Femtofox, RAK6421) are `EXTRA_CONF_FILE` presets, not boards — see `LINUX_NATIVE.md`.
 
 ---
 
