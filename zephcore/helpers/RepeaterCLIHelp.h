@@ -127,7 +127,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"get cad\nget cad.stats\nget txdelay\nset cad.reset\n"
 		"get/set cad.auto\nget/set cad.busycap\n"
 #endif
-		"get/set cad.ceiling"
+		"get/set cad.ceiling (5-59 s)"
 #if REPEATER_HELP_HAS_CAD
 		"\nget/set cad.offset\nget/set probe.interval"
 #endif
@@ -187,12 +187,12 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 	 * has no room for it. */
 	REMOTE_HELP_STRING(ui_bl,
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
-		"get/set bl.brightness\n"
+		"get/set bl.brightness (1-100 %)\n"
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		"get/set bl.charge [fade|on|off]\n"
 #endif
-		"get/set bl.timeout");
+		"get/set bl.timeout (s)");
 #endif
 #endif
 	REMOTE_HELP_STRING(power,

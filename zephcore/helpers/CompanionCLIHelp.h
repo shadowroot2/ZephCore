@@ -72,6 +72,21 @@
 #define COMPANION_HAS_LEDS 1
 #endif
 
+/* Lines that show only where the part is: the external receive amplifier's
+ * bypass pin, the LR2021's side detectors, and a joystick, a keyboard or an
+ * encoder wheel for input.rotate. */
+#if defined(__ZEPHYR__)
+#define COMPANION_HELP_HAS_FEM DT_NODE_HAS_PROP(DT_ALIAS(lora0), lna_bypass_gpios)
+#define COMPANION_HELP_HAS_EXTRA_SF IS_ENABLED(CONFIG_ZEPHCORE_RADIO_LR2021)
+#define COMPANION_HELP_HAS_INPUT_ROTATE (IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && \
+	(IS_ENABLED(CONFIG_ZEPHCORE_UI_JOYSTICK) || IS_ENABLED(CONFIG_ZEPHCORE_UI_KEYBOARD) || \
+	 DT_HAS_COMPAT_STATUS_OKAY(gpio_qdec)))
+#else
+#define COMPANION_HELP_HAS_FEM 1
+#define COMPANION_HELP_HAS_EXTRA_SF 1
+#define COMPANION_HELP_HAS_INPUT_ROTATE IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
+#endif
+
 /* ZEPHCORE: arguments of "wp save [n] [name]" and "wp name [n] <name>" — an
  * optional slot 1..10 and a name of at most WP_SAVE_NAME_MAX chars (spaces
  * count; slot 1 is always GPS HOME). A name without a slot names the
@@ -194,7 +209,7 @@ static inline const char *companion_reply_parse(const char *args, int *slot_out,
 	"get/set wifi.ssid <name>"
 
 #define COMPANION_REMOTE_WIFI_HELP \
-	"get wifi.status\nget wifi.ip\nget wifi.enabled"
+	"get wifi.enabled\nget wifi.ip\nget wifi.status"
 
 static_assert(sizeof(COMPANION_WIFI_HELP) - 1 <= 172,
 	      "WiFi help must fit app CLI frame");
@@ -216,14 +231,14 @@ static_assert(sizeof(COMPANION_REMOTE_WIFI_HELP) <= 158,
  * the CLOCK page's values and the face. */
 #if UI_WATCH
 #define COMPANION_CLOCK_HELP \
-	"sunset [on|off]\n" CLOCK_CHIME_HELP "get/set clock.format [12|24]\n" CLOCK_SNOOZE_HELP \
-	"get/set date.format [dd.mm.yyyy|yyyy-mm-dd]\nget/set clock.timeout"
+	CLOCK_CHIME_HELP "sunset [on|off]\nget tz.offset\nget/set clock.format [12|24]\n" \
+	CLOCK_SNOOZE_HELP "get/set clock.timeout\nget/set date.format"
 #elif UI_ALARM_CLOCK
-#define COMPANION_CLOCK_HELP "sunset [on|off]\n" CLOCK_CHIME_HELP "get/set clock.snooze"
+#define COMPANION_CLOCK_HELP CLOCK_CHIME_HELP "sunset [on|off]\nget tz.offset\nget/set clock.snooze"
 #elif UI_HOUR_CHIME
-#define COMPANION_CLOCK_HELP "sunset [on|off]\nhourbeep [on|off]"
+#define COMPANION_CLOCK_HELP "hourbeep [on|off]\nsunset [on|off]\nget tz.offset"
 #else
-#define COMPANION_CLOCK_HELP "sunset [on|off]"
+#define COMPANION_CLOCK_HELP "sunset [on|off]\nget tz.offset"
 #endif
 /* The ranges are in the USB help: with them the group fits neither frame. */
 static_assert(sizeof(COMPANION_CLOCK_HELP) <= 158,
@@ -249,9 +264,13 @@ static_assert(sizeof(COMPANION_APP_CLOCK_HELP) <= 158,
 static inline const char *companion_app_cli_help(const char *line)
 {
 	if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
-		return "Groups: id | rf | cad | mesh | ui"
+		return "Groups: id | rf | cad | mesh"
 #ifdef CONFIG_ZEPHCORE_UI_DISPLAY
 		       " | quick-reply"
+#endif
+		       " | ui"
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+		       " | light"
 #endif
 		       " | gps"
 #if COMPANION_HAS_GPS
@@ -261,9 +280,6 @@ static inline const char *companion_app_cli_help(const char *line)
 		       " | wifi"
 #endif
 		       " | sos | alerts"
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-		       " | light"
-#endif
 		       " | clock"
 #if UI_ALARM_CLOCK
 		       " | alarm"
@@ -283,23 +299,33 @@ static inline const char *companion_app_cli_help(const char *line)
 		return "stats-packets\nstats-radio\nstats-core\nclear stats\nsend.heard <ts>";
 	}
 	if (strcmp(line, "help sys") == 0) {
-		return "ver\nboard\nuptime\nget role\nget dc.restarts\nget bootloader.ver\n"
+		return "ver\nboard\nuptime\nget bootloader.ver\nget dc.restarts\nget role\n"
 #if COMPANION_HELP_HAS_OTA
 		       "start ota\n"
 #endif
 #if !defined(__ZEPHYR__) || defined(CONFIG_ZEPHCORE_CLI_DFU)
 		       "start dfu\n"
 #endif
+#if defined(CONFIG_ZEPHCORE_WIFI_OTA) || defined(CONFIG_ZEPHCORE_BLE_OTA)
+		       "stop ota\n"
+#endif
 		       "reboot\nshutdown\nerase";
 	}
 	if (strcmp(line, "help rf") == 0) {
-		return "get/set af\nget/set dutycycle\nget/set extra.sf\nget/set freq\n"
-		       "get/set path.hash.mode\nget/set radio\n"
-		       "get/set radio.fem.rxgain\nget/set radio.rxgain\nget/set tx";
+		return "get/set af\nget/set dutycycle\n"
+#if COMPANION_HELP_HAS_EXTRA_SF
+		       "get/set extra.sf\n"
+#endif
+		       "get/set freq\nget/set path.hash.mode\nget/set radio\n"
+#if COMPANION_HELP_HAS_FEM
+		       "get/set radio.fem.rxgain\n"
+#endif
+		       "get/set radio.rxgain\nget/set tx";
 	}
 	if (strcmp(line, "help cad") == 0) {
-		return "get cad\nget lbt.stats\nset cad.auto\nset cad.busycap\nset cad.offset\n"
-		       "set cad.reset\nset probe.interval\nget/set cad.ceiling";
+		return "get cad\nget cad.stats\nget lbt.stats\nset cad.reset\nget/set cad.auto\n"
+		       "get/set cad.busycap\nget/set cad.ceiling (5-59 s)\nget/set cad.offset\n"
+		       "get/set probe.interval";
 	}
 	if (strcmp(line, "help mesh") == 0) {
 		return "advert\nadvert.zerohop\nmeshtimesync [on|off]\nget/set advert.interval\n"
@@ -309,7 +335,7 @@ static inline const char *companion_app_cli_help(const char *line)
 	if (strcmp(line, "help gps") == 0) {
 #if COMPANION_HAS_GPS
 		return "gps [on|off|once|sync|fix|setloc|advert]\n"
-		       "gps period [<time>]\ngps firstfix [<time>]\n"
+		       "gps firstfix [<time>]\ngps period [<time>]\n"
 #ifdef CONFIG_ZEPHCORE_GPS_GUARD
 		       "gps [guard|fence|ref]\n"
 #endif
@@ -321,7 +347,7 @@ static inline const char *companion_app_cli_help(const char *line)
 #if COMPANION_HAS_GPS
 	if (strcmp(line, "help nav") == 0) {
 		return "nav [start|stop]\nnav.telemetry [on|off]\nwp [list|n|clear]\n"
-		       "wp save [n [name]]\nwp name [n] <name>\n"
+		       "wp name [n] <name>\nwp save [n [name]]\n"
 		       "get/set nav.interval\nget/set nav.telemetry.interval";
 	}
 	if (strcmp(line, "help tracking") == 0) {
@@ -377,7 +403,10 @@ static inline const char *companion_app_cli_help(const char *line)
 			"\n" ZEPHCORE_BUZZ_USAGE
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
-			"\ndisplay.rotate [on|off]\ninput.rotate [on|off]"
+			"\ndisplay.rotate [on|off]"
+#endif
+#if COMPANION_HELP_HAS_INPUT_ROTATE
+			"\ninput.rotate [on|off]"
 #endif
 #if COMPANION_HAS_LEDS
 			"\nleds [on|off]"
@@ -397,10 +426,8 @@ static inline const char *companion_app_cli_help(const char *line)
 #if ZEPHCORE_HAS_LEDS
 			"\nget/set leds.radio"
 #endif
-#if ZEPHCORE_HAS_NIGHT && COMPANION_HAS_VIBRO && IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY)
-			"\nget/set night.end|start"  /* two lines do not fit the frame */
-#elif ZEPHCORE_HAS_NIGHT
-			"\nget/set night.end\nget/set night.start"
+#if ZEPHCORE_HAS_NIGHT
+			"\nget/set night.end (H:MM)\nget/set night.start"
 #endif
 			;
 		static_assert(sizeof(ui) <= 172 + 2, "help ui must fit one app frame");
@@ -416,15 +443,15 @@ static inline const char *companion_app_cli_help(const char *line)
 		       "bl.wrist [on|off]\n"
 #endif
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
-		       "get/set bl.brightness\n"
+		       "get/set bl.brightness (1-100 %)\n"
 #endif
 #ifdef CONFIG_ZEPHCORE_UI_CHARGE_BREATH
 		       "get/set bl.charge [fade|on|off]\n"
 #endif
 #if MC_DISPLAY_HAS_BACKLIGHT_PWM
-		       "get/set bl.night\n"
+		       "get/set bl.night (1-100 %)\n"
 #endif
-		       "get/set bl.timeout";
+		       "get/set bl.timeout (s)";
 	}
 #endif
 	if (strcmp(line, "help clock") == 0) {
@@ -433,12 +460,12 @@ static inline const char *companion_app_cli_help(const char *line)
 #if UI_ALARM_CLOCK
 	if (strcmp(line, "help alarm") == 0) {
 		return "alarm [1-5] [on|off]\nalarm stop\nget/set alarm.<n> (H:MM)\n"
-		       "get/set alarm.<n>.days\nget/set alarm.<n>.name [text]\n"
-		       "get/set alarm.<n>.melody (1-6)";
+		       "get/set alarm.<n>.days\nget/set alarm.<n>.melody (1-6)\n"
+		       "get/set alarm.<n>.name [text]";
 	}
 #endif
 	if (strcmp(line, "help power") == 0) {
-		return "bat\nautoshutdown [on|off]\nget/set adc.multiplier\n"
+		return "bat\nautoshutdown [on|off]\nget pwrmgt.bootreason\nget/set adc.multiplier\n"
 		       "get/set autoshutdown.threshold\nget/set v.batteryalert";
 	}
 	return nullptr;
@@ -457,7 +484,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 		       ;
 	}
 	if (strcmp(line, "help sys") == 0) {
-		return "ver\nboard\nuptime\nmeshtimesync [on|off]\nget role\nget bootloader.ver\n"
+		return "ver\nboard\nuptime\nmeshtimesync [on|off]\nget bootloader.ver\nget role\n"
 #if COMPANION_HELP_HAS_OTA
 		       "start ota\n"
 #endif
@@ -500,7 +527,11 @@ static inline const char *companion_remote_cli_help(const char *line)
 	}
 #endif
 	if (strcmp(line, "help") == 0 || strcmp(line, "?") == 0) {
-		return "Groups: id | rf | rf.adv | cad | advert | flood | ui | gps"
+		return "Groups: id | rf | rf.adv | cad | advert | flood | ui"
+#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
+		       " | light"
+#endif
+		       " | gps"
 #if COMPANION_HAS_GPS
 		       " | nav | tracking | geo"
 #endif
@@ -508,9 +539,6 @@ static inline const char *companion_remote_cli_help(const char *line)
 		       " | wifi"
 #endif
 		       " | sos | alerts"
-#if IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && MC_DISPLAY_HAS_BACKLIGHT
-		       " | light"
-#endif
 		       " | clock"
 		       " | extra | power | stat | sys";
 	}
@@ -522,7 +550,13 @@ static inline const char *companion_remote_cli_help(const char *line)
 		       "get/set path.hash.mode";
 	}
 	if (strcmp(line, "help rf.adv") == 0) {
-		return "get/set extra.sf\nget/set radio.fem.rxgain\n"
+		return ""
+#if COMPANION_HELP_HAS_EXTRA_SF
+		       "get/set extra.sf\n"
+#endif
+#if COMPANION_HELP_HAS_FEM
+		       "get/set radio.fem.rxgain\n"
+#endif
 		       "get/set radio.rxgain";
 	}
 	if (strcmp(line, "help cad") == 0) {
@@ -539,7 +573,7 @@ static inline const char *companion_remote_cli_help(const char *line)
 	if (strcmp(line, "help gps") == 0) {
 #if COMPANION_HAS_GPS
 		return "gps [on|off|once|sync|fix|setloc|advert]\n"
-		       "gps period\ngps firstfix\nget advert.loc\nget/set gps duty\n"
+		       "gps firstfix\ngps period\nget advert.loc\nget/set gps duty\n"
 		       "get/set lat\nget/set lon";
 #else
 		return "gps setloc|advert\nget/set lat\nget/set lon";
@@ -731,7 +765,7 @@ static inline bool companion_remote_cli_command_allowed(const char *cmd)
 		"get path.hash.mode", "get txdelay", "get direct.txdelay", "get extra.sf",
 		"get radio.fem.rxgain", "reboot", "shutdown", "shutdown y", "get name",
 		"get wifi.enabled", "get wifi.status", "get wifi.ip", "board", "ver",
-		"get role", "get public.key", "uptime",
+		"get role", "get public.key", "get tz.offset", "uptime",
 		"advert", "advert.zerohop", "findme", "happy", "sos",
 #if COMPANION_HAS_GPS
 		"tracking", "tracking on",

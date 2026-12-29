@@ -22,12 +22,8 @@
 #else
 #define LOCAL_HELP_HAS_DFU 0
 #endif
-/* The external receive amplifier's bypass pin. */
-#define LOCAL_HELP_HAS_FEM DT_NODE_HAS_PROP(DT_ALIAS(lora0), lna_bypass_gpios)
-/* A joystick, a keyboard or an encoder wheel: what input.rotate turns. */
-#define LOCAL_HELP_HAS_INPUT_ROTATE (IS_ENABLED(CONFIG_ZEPHCORE_UI_DISPLAY) && \
-	(IS_ENABLED(CONFIG_ZEPHCORE_UI_JOYSTICK) || IS_ENABLED(CONFIG_ZEPHCORE_UI_KEYBOARD) || \
-	 DT_HAS_COMPAT_STATUS_OKAY(gpio_qdec)))
+#define LOCAL_HELP_HAS_FEM COMPANION_HELP_HAS_FEM
+#define LOCAL_HELP_HAS_INPUT_ROTATE COMPANION_HELP_HAS_INPUT_ROTATE
 
 enum class LocalCLIHelpRole {
 	Companion,
@@ -263,9 +259,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set nav.interval\r\nget/set nav.telemetry.interval\r\n"
 #endif
 		CLI_NIGHT_WINDOW_HELP
-#if defined(CONFIG_BOARD_HELTEC_WIFI_LORA32_V43)
-		"get/set output.power [22|28|default] (nominal dBm)\r\n"
-#endif
 		"get/set owner.info\r\n"
 		"get/set path.hash.mode\r\n"
 #if IS_ENABLED(CONFIG_BT)
@@ -488,9 +481,6 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"get/set multi.acks\r\n"
 		"get/set name\r\n"
 		CLI_NIGHT_WINDOW_HELP
-#if defined(CONFIG_BOARD_HELTEC_WIFI_LORA32_V43)
-		"get/set output.power [22|28|default] (nominal dBm)\r\n"
-#endif
 		"get/set owner.info\r\n"
 		"get/set path.hash.mode\r\n"
 		"get/set probe.interval\r\n"
@@ -599,7 +589,7 @@ static inline const char *local_cli_help(LocalCLIHelpRole role, const char *line
 		"powersaving [on|off]\r\n"
 #endif
 		"region [def|get|put|remove|list|load|save]\r\n"
-		"region [allowf|denyf|home|default]\r\n"
+		"region [allowf|denyf|home|default]\r\nroom.post <message>\r\n"
 #if !defined(CONFIG_BOARD_RPI_PICO)
 		"sensor get <key>\r\nsensor list <start>\r\nsensor set <key> <value>\r\n"
 #endif

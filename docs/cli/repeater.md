@@ -52,7 +52,7 @@ help
 │  ├─ set cad.reset (кроме SX127x)
 │  ├─ get/set cad.auto (кроме SX127x)
 │  ├─ get/set cad.busycap (кроме SX127x)
-│  ├─ get/set cad.ceiling
+│  ├─ get/set cad.ceiling (5-59 s)
 │  ├─ get/set cad.offset (кроме SX127x)
 │  └─ get/set probe.interval (кроме SX127x)
 ├─ mesh
@@ -257,7 +257,6 @@ help
 - `alerts join [<token>|y]` — без аргумента выводит токен `alerts join ZJ1…` текущей группы (тот же формат, что у `tracking join`; у закрытой в нём ключ). С токеном показывает имя и маску ключа (`0f3c…4f60`), `alerts join y` подтверждает и сразу переключает группу, без перезагрузки. Работает локально и удалённо. После любой смены группы (`set alerts.group`, `alerts.private`, `alerts.group.key`, `alerts join y`) узел сам отправляет в новую группу сообщение `<имя>: alerts join ZJ1…` — его можно скопировать и выполнить на остальных узлах.
 - `get/set multi.acks` — читает/задаёт параметр повторных ACK.
 - `get/set name` — читает/задаёт имя узла.
-- `get/set output.power 22|28|default (nominal dBm)` — выбирает номинальную выходную мощность Heltec V4.3: 22 → SX1262 10 dBm, 28 → SX1262 22 dBm. Это не измеренная мощность; default возвращает штатный TX.
 - `get/set owner.info` — читает/задаёт текстовую информацию о владельце.
 - `get/set path.hash.mode` — читает/задаёт формат хешей узлов в маршруте: 0..2.
 - `get/set prv.key` — читает/задаёт секретный ключ identity. Не публикуйте ответ; изменение меняет идентичность узла.

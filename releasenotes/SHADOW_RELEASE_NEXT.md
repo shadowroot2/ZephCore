@@ -179,7 +179,7 @@ CLI (и удалённо), а на экране с зуммером — НАСТ
 `help id` начинается с `get public.key`; `sunset [on|off]` — в `help clock`, `steps [on|off]` — в `help extra`.
 
 `get role` переехал из `help id` в `help sys`, `vibro [1-3]` — из `help extra` в `help ui`, а группа `ui` стоит
-сразу после `mesh` (где `flood` отдельно — после `flood`), `extra` — перед `power`. Сами команды не изменились.
+после `mesh` и `quick-reply` (где `flood` отдельно — после `flood`), `extra` — перед `power`. Сами команды не изменились.
 
 Команда `nav telemetry [on|off]` теперь `nav.telemetry [on|off]`, как `nav.telemetry.interval`; старая запись не
 работает. Сохранённая настройка остаётся.
@@ -199,6 +199,20 @@ USB-`help` всех ролей: `cad.auto`, `cad.busycap`, `cad.offset` и `prob
 Репитер показывает `get pm`, `get pwrmgt.source`, `get pwrmgt.bootmv` и `start dfu` только там, где они работают. `int.thresh` убрана из справки компаньона (USB, BLE, LoRa): на нём она не
 действует. У репитера и рум-сервера первыми стоят `ver`, `board`, `bat`, `uptime`, остальные команды
 идут по алфавиту.
+
+Группы BLE и LoRa CLI компаньона: `light` стоит сразу после `ui`; строки внутри групп — по алфавиту; `extra.sf`,
+`radio.fem.rxgain` и `input.rotate` видны только на платах с этим железом. В BLE в `help cad` добавлена `get cad.stats`,
+а `cad.auto`, `cad.busycap`, `cad.offset`, `probe.interval` — `get/set`; в `help power` добавлена `get pwrmgt.bootreason`,
+в `help sys` — `stop ota` (платы с WiFi или BLE OTA). У `cad.ceiling`, `bl.brightness`, `bl.night`, `bl.timeout` и
+`night.end` показаны допустимые значения.
+
+В USB-справку рум-сервера добавлена `room.post <message>` — пост от имени сервера. В LoRa-справке репитера показаны
+допустимые значения `cad.ceiling`, `bl.brightness` и `bl.timeout`.
+
+`get tz.offset` на компаньоне теперь отвечает и по LoRa (`help clock`); менять пояс удалённо по-прежнему нельзя. На часах
+строка `date.format` в этой группе стала короче, без перечня форматов.
+
+Из USB-справки Heltec V4.3 убрана `output.power`: команды в прошивке нет, мощность задаёт `set tx`.
 
 `alarm` перечисляет пять будильников без названий, чтобы список помещался в один ответ; название показывают
 `alarm <n>` и `get alarm.<n>.name`.
@@ -1002,18 +1016,15 @@ LoRa-справка репитера `help rf` больше не склеива�
 
 ## Справка CLI в фиксированном порядке
 
-USB-`help` на компаньоне перечисляет сначала команды, а затем все настройки `get/set` одним
-алфавитным блоком; `geo.point` и `geo.radius` переехали в этот блок. На репитерах и
-рум-серверах команды заканчиваются `tempradio` и `time`, затем идут все строки `get`, все `set` и все `get/set`,
-каждая группа по алфавиту; команды соседей идут после `clock sync`, `password <value>`, `power` и
-`powersaving` — после `gps`, `sensor` — перед `setperm`, а в конце идут `stats-*`, `clear stats`, `start dfu` и `reboot`;
-`gps` там занимает одну строку. На репитерах и рум-серверах `bl [on|off]` идёт перед `gps`, за ним `leds [on|off]`, а все списки альтернатив в USB-справке записаны в
-скобках, как уже было с `gps [on|off|sync|setloc|advert]` (`region [def|get|put|remove|list|load|save]`, `powersaving [on|off]`,
-`bat.stats [on|off]`). Удалённая (LoRa) справка записывает альтернативы так же (`gps [on|off|sync|setloc|advert]`,
-`region [def|get|put|remove|list|load|save]`, `powersaving [on|off]`, `bridge [on|off|ping|unpair|bonds]`). Группы CLI приложения перечисляют команды перед
-их настройками, а настройки — по алфавиту, `wifi` идёт в порядке `get`, `set`, затем
-`get/set`, а группа быстрых ответов теперь `help quick-reply`, сразу после
-`ui`; сами команды `reply get|set` не изменились. Каждая справка показывает `buzz`,
+USB-`help` всех ролей начинается с главных команд (`ver`, `board`, `bat`, `uptime`; на компаньоне ещё `findme` и
+`sos`). Дальше идут остальные команды, затем строки `get`, `set` и `get/set` — каждый блок по алфавиту. В конце стоят
+`stats-*`, `clear stats`, `start ota`, `start dfu`, `stop ota`, `reboot`, `shutdown` и `erase`.
+
+Альтернативы во всех справках (USB, BLE, LoRa) записаны в квадратных скобках: `gps [on|off|once|sync|fix|setloc|advert]`,
+`region [def|get|put|remove|list|load|save]`, `powersaving [on|off]`, `bridge [on|off|ping|unpair|bonds]`.
+
+Группы справки компаньона перечисляют команды перед настройками, а настройки — по алфавиту. Группа быстрых ответов —
+`help quick-reply`, сразу после `mesh`; сами команды `reply get|set` не изменились. Каждая справка показывает `buzz`,
 `leds` и команды Fall, только если на плате есть зуммер, heartbeat-LED или
 акселерометр.
 

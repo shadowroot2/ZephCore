@@ -153,7 +153,7 @@ reply set <n> <text>
 
 Только сборки с дисплеем (`CONFIG_ZEPHCORE_UI_DISPLAY`): без экрана нет
 ни ленты, ни слотов, ни команд `reply`. В BLE/app CLI они в группе
-`quick-reply` (`help quick-reply`), сразу после `ui`.
+`quick-reply` (`help quick-reply`), сразу после `mesh`.
 
 - Семь готовых фраз для отправки с экрана ленты сообщений; слоты `1..7`
   (`qr0..qr6` в prefs.json), лимит — 30 символов, пробелы считаются.
