@@ -76,12 +76,11 @@
 static inline const char *repeater_remote_cli_help(const char *line, bool bridge_ble = true)
 {
 	REMOTE_HELP_STRING(groups,
-		"id | access | alerts | rf | region | cad | mesh | flood | find | gps"
+		"id | access | alerts | rf | region | cad | mesh | flood"
 #if REPEATER_HELP_HAS_UI
 		" | ui"
 #endif
-		" | "
-		"power | bat"
+		" | find | gps | power | bat"
 #if REPEATER_HELP_HAS_GNSS
 		" | sensor"
 #endif
@@ -97,7 +96,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 #endif
 		" | sys\nhelp <grp>");  /* <grp>, not <group>: the full list is 158 bytes */
 	REMOTE_HELP_STRING(id,
-		"get public.key\nget role\nget/set name\nget/set owner.info\nset prv.key");
+		"get public.key\nget/set name\nget/set owner.info\nset prv.key");
 	/* As the companion's rf / rf.adv; rf.adv is reached from the last line
 	 * of rf, the group list has no room for it. */
 	REMOTE_HELP_STRING(rf,
@@ -150,7 +149,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"get/set alerts.group.key\nget/set alerts.private\nget/set guest.password");
 #if REPEATER_HELP_HAS_GNSS
 	REMOTE_HELP_STRING(gps,
-		"gps [on|off|once|sync|fix|fix_stats|period|firstfix|setloc|advert]\n"
+		"gps [on|off|once|sync|fix|period|firstfix|setloc|advert]\n"
 		"get/set gps duty\nget/set gps standby\nget/set lat\nget/set lon\nhelp gps.diag");
 	/* Reached from the last line of gps: the group list has no room for it. */
 	REMOTE_HELP_STRING(gps_diag, "gps diag [on|off]\nget gps diag");
@@ -258,7 +257,7 @@ static inline const char *repeater_remote_cli_help(const char *line, bool bridge
 		"log start\nlog stop");
 #endif
 	REMOTE_HELP_STRING(sys,
-		"ver\nboard\nuptime\nclock\nclock sync\ntime <epoch>\n"
+		"ver\nboard\nuptime\nclock\nclock sync\ntime <epoch>\nget role\n"
 #if REPEATER_HELP_HAS_CAD
 		"get dc.restarts\n"
 #endif

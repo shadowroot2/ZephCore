@@ -447,7 +447,7 @@ void ui_refresh_battery(void);
  */
 void ui_show_low_battery(bool hold);
 
-/** The same screen for a `shutdown y` / `poweroff` from any CLI (USB, app,
+/** The same screen for a `shutdown` / `poweroff` from any CLI (USB, app,
  *  remote): "Батарея 3.9В" / "Удалённое выкл." and the uptime. E-paper only. */
 void ui_show_cli_shutdown(void);
 

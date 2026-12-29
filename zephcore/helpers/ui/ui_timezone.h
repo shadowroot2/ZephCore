@@ -13,7 +13,6 @@
 extern "C" {
 #endif
 
-int16_t ui_get_timezone_offset_minutes(void);
 void ui_set_timezone_offset_minutes(int16_t offset_minutes);
 uint32_t ui_local_epoch(uint32_t utc_epoch);
 uint32_t ui_local_day_seconds(uint32_t utc_epoch);

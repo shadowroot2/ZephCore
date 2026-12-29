@@ -12,7 +12,7 @@
 `get/set v.contact` управляет наличием контакта уведомлений, а не возвращает в
 него командный обработчик.
 
-На XIAO nRF52840 `shutdown y` переводит плату в System OFF и не оставляет пробуждение кнопкой D0; запуск происходит при новом подключении USB VBUS (или аппаратном RESET). Если USB уже подключён, его нужно отключить и подключить снова. Падение и последующий рост напряжения солнечной панели электрически равнозначны переподключению USB.
+На XIAO nRF52840 `shutdown` переводит плату в System OFF и не оставляет пробуждение кнопкой D0; запуск происходит при новом подключении USB VBUS (или аппаратном RESET). Если USB уже подключён, его нужно отключить и подключить снова. Падение и последующий рост напряжения солнечной панели электрически равнозначны переподключению USB.
 
 У репитера `get prv.key` и `set freq` выполняются только локально; поэтому удалённый help их не предлагает. `stats-packets`, `stats-radio` и `stats-core` доступны и удалённому администратору.
 
@@ -20,13 +20,12 @@
 
 ### BLE CLI: Companion
 
-Полная строка групп: `Groups: id | rf | cad | mesh | quick-reply | gps | tracking | nav | geo | wifi | sos | alerts | extra | ui | light | clock | alarm | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `light` — при подсветке, `clock` — всегда (`sunset`; на часах — ещё `clock.format`, `clock.timeout`, `date.format`), `steps` — в `extra` на M8, M3, T1000-E, `alarm` — у companion с зуммером на часах или без экрана с RTC (ThinkNode M1, M3, M5, M8, Muzi Works R1 Neo, MeshTracker X1); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
+Полная строка групп: `Groups: id | rf | cad | mesh | ui | quick-reply | gps | tracking | nav | geo | wifi | sos | alerts | light | clock | alarm | extra | power | stat | sys`. `quick-reply` есть только на сборках с дисплеем, `nav`, `tracking` и `geo` — при GPS, `wifi` — на WiFi companion, `light` — при подсветке, `clock` — всегда (`sunset`; на часах — ещё `clock.format`, `clock.timeout`, `date.format`), `steps` — в `extra` на M8, M3, T1000-E, `alarm` — у companion с зуммером на часах или без экрана с RTC (ThinkNode M1, M3, M5, M8, Muzi Works R1 Neo, MeshTracker X1); команды группы выводятся по `help <group>`. В сборке без GPS (`nogps`) группы `nav`, `geo` и команда `tracking` отсутствуют полностью, группа `gps` сокращается до ручной позиции (`gps setloc|advert`, `get/set lat`, `get/set lon`):
 
 ```text
 help
 ├─ id
 │  ├─ get public.key
-│  ├─ get role
 │  ├─ get/set ble.name
 │  ├─ get/set name
 │  ├─ get/set owner.info
@@ -37,7 +36,6 @@ help
 │  ├─ get/set dutycycle
 │  ├─ get/set extra.sf
 │  ├─ get/set freq
-│  ├─ get/set int.thresh
 │  ├─ get/set path.hash.mode
 │  ├─ get/set radio
 │  ├─ get/set radio.fem.rxgain
@@ -61,11 +59,22 @@ help
 │  ├─ get/set flood.max
 │  ├─ get/set flood.max.advert
 │  └─ get/set flood.max.unscoped
+├─ ui
+│  ├─ buzz [on|off] (при buzzer; с вибромотором — [on|off|vibrate|sound])
+│  ├─ display.rotate [on|off] (при дисплее)
+│  ├─ input.rotate [on|off] (при дисплее)
+│  ├─ leds [on|off] (при LED)
+│  ├─ nightmode [on|off] (при зуммере или подсветке)
+│  ├─ vibro [1-3] (при вибромоторе: MeshTracker X1, T-Impulse Plus)
+│  ├─ voice [on|off] (сборка с голосом)
+│  ├─ get/set leds.hb (при heartbeat LED)
+│  ├─ get/set leds.radio (при LED)
+│  └─ get/set night.end | night.start (при зуммере или подсветке)
 ├─ quick-reply                  (при дисплее)
 │  ├─ reply get <n> (1..7)
 │  └─ reply set <n> <text> (max 30 chars)
 ├─ gps
-│  ├─ gps [on|off|once|sync|fix|fix_stats|setloc|advert]
+│  ├─ gps [on|off|once|sync|fix|setloc|advert]
 │  ├─ gps period [<time>]
 │  ├─ gps firstfix [<time>]
 │  ├─ gps [guard|fence|ref]      (при CONFIG_ZEPHCORE_GPS_GUARD)
@@ -82,7 +91,7 @@ help
 │  └─ get/set tracking.private
 ├─ nav                         (при GPS)
 │  ├─ nav [start|stop]
-│  ├─ nav telemetry [on|off]
+│  ├─ nav.telemetry [on|off]
 │  ├─ wp [list|n|clear]
 │  ├─ wp save [n [name]]
 │  ├─ wp name [n] <name>
@@ -112,24 +121,6 @@ help
 │  ├─ get/set alerts.group
 │  ├─ get/set alerts.group.key
 │  └─ get/set alerts.private
-├─ extra
-│  ├─ fall [on|off]
-│  ├─ findme (при buzzer или подсветке)
-│  ├─ offgrid [on|off]
-│  ├─ steps [on|off] (акселерометр: M8, M3, T1000-E)
-│  ├─ vibro [1-3] (при вибромоторе: MeshTracker X1, T-Impulse Plus)
-│  ├─ get/set fall.sens (1-5)
-│  └─ get/set v.contact
-├─ ui
-│  ├─ buzz [on|off] (при buzzer; с вибромотором — [on|off|vibrate|sound])
-│  ├─ display.rotate [on|off] (при дисплее)
-│  ├─ input.rotate [on|off] (при дисплее)
-│  ├─ leds [on|off] (при LED)
-│  ├─ nightmode [on|off] (при зуммере или подсветке)
-│  ├─ voice [on|off] (сборка с голосом)
-│  ├─ get/set leds.hb (при heartbeat LED)
-│  ├─ get/set leds.radio (при LED)
-│  └─ get/set night.end | night.start (при зуммере или подсветке)
 ├─ light (при подсветке)
 │  ├─ bl [on|off]
 │  ├─ bl.tap [on|off] (часы с SC7A20)
@@ -143,7 +134,6 @@ help
 │  ├─ hourbeep [on|off] (зуммер: часы, M3, T1000-E и платы с будильником)
 │  ├─ sunset [on|off]
 │  ├─ time <epoch>
-│  ├─ tz
 │  ├─ get/set clock.format [12|24] (часы: M1, M5, M8, T-Echo)
 │  ├─ get/set clock.snooze (платы с будильником)
 │  ├─ get/set clock.timeout (часы)
@@ -156,6 +146,13 @@ help
 │  ├─ get/set alarm.<n>.days
 │  ├─ get/set alarm.<n>.name [текст]
 │  └─ get/set alarm.<n>.melody (1-6)
+├─ extra
+│  ├─ fall [on|off]
+│  ├─ findme (при buzzer или подсветке)
+│  ├─ offgrid [on|off]
+│  ├─ steps [on|off] (акселерометр: M8, M3, T1000-E)
+│  ├─ get/set fall.sens (1-5)
+│  └─ get/set v.contact
 ├─ power
 │  ├─ bat
 │  ├─ autoshutdown [on|off]
@@ -172,16 +169,17 @@ help
    ├─ ver
    ├─ board
    ├─ uptime
+   ├─ get role
    ├─ get dc.restarts
    ├─ get bootloader.ver
    ├─ start ota (где есть OTA)
    ├─ start dfu (nRF52)
    ├─ reboot
-   ├─ shutdown y
+   ├─ shutdown
    └─ erase
 ```
 
-Команды Fall во всех help показываются на платах с акселерометром (alias `accel-power` или узел `silan,sc7a20` в devicetree; сейчас T1000-E, ThinkNode M3 и M8); `buzz` — при buzzer (`CONFIG_ZEPHCORE_UI_BUZZER`), `leds [on|off]` — при heartbeat LED (`led0`/`led1` с `gpios`), `leds.hb` и `leds.radio` — при любом светодиоде платы (`led0`, `led1`, `lora-tx-led`, `lora-tx-pwm-led`, `heartbeat-pwm-led`, `low-battery-led`, `ble-status-led`; без них LED-команд нет и в USB-справке, и сами команды не принимаются); `display.rotate` и `input.rotate` добавляются в `ui` на сборках с дисплеем, `bl [on|off]` и `bl.timeout` — на платах с отдельной подсветкой (`disp_pwr_enable` в devicetree). Группа `quick-reply` (команды `reply get|set`) есть только на сборках с дисплеем и стоит в `help` сразу после `mesh`.
+Команды Fall во всех help показываются на платах с акселерометром (alias `accel-power` или узел `silan,sc7a20` в devicetree; сейчас T1000-E, ThinkNode M3 и M8); `buzz` — при buzzer (`CONFIG_ZEPHCORE_UI_BUZZER`), `leds [on|off]` — при heartbeat LED (`led0`/`led1` с `gpios`), `leds.hb` и `leds.radio` — при любом светодиоде платы (`led0`, `led1`, `lora-tx-led`, `lora-tx-pwm-led`, `heartbeat-pwm-led`, `low-battery-led`, `ble-status-led`; без них LED-команд нет и в USB-справке, и сами команды не принимаются); `display.rotate` и `input.rotate` добавляются в `ui` на сборках с дисплеем, `bl [on|off]` и `bl.timeout` — на платах с отдельной подсветкой (`disp_pwr_enable` в devicetree). Группа `quick-reply` (команды `reply get|set`) есть только на сборках с дисплеем и стоит в `help` сразу после `ui`.
 
 ### Remote LoRa CLI: Companion
 
@@ -194,7 +192,6 @@ help
 help
 ├─ id
 │  ├─ get public.key
-│  ├─ get role
 │  ├─ get ble.name
 │  ├─ get/set name
 │  └─ get/set owner.info
@@ -207,7 +204,6 @@ help
 │  └─ get/set path.hash.mode
 ├─ rf.adv
 │  ├─ get/set extra.sf
-│  ├─ get/set int.thresh
 │  ├─ get/set radio.fem.rxgain
 │  └─ get/set radio.rxgain
 ├─ cad
@@ -222,8 +218,15 @@ help
 │  ├─ get/set flood.max
 │  ├─ get/set flood.max.advert
 │  └─ get/set flood.max.unscoped
+├─ ui
+│  ├─ buzz [on|off] (при buzzer; с вибромотором — [on|off|vibrate|sound]) | leds [on|off] (при LED)
+│  ├─ nightmode [on|off] (при зуммере или подсветке)
+│  ├─ vibro [1-3] (при вибромоторе: MeshTracker X1, T-Impulse Plus)
+│  ├─ voice [on|off] (сборка с голосом)
+│  ├─ get/set leds.hb (при heartbeat LED) | leds.radio (при LED)
+│  └─ get/set night.end | night.start (при зуммере или подсветке)
 ├─ gps
-│  ├─ gps [on|off|once|sync|fix|fix_stats|setloc|advert]
+│  ├─ gps [on|off|once|sync|fix|setloc|advert]
 │  ├─ gps period
 │  ├─ gps firstfix
 │  ├─ get advert.loc
@@ -247,18 +250,6 @@ help
 │  ├─ alerts join [<token>|y]
 │  ├─ autoshutdown.alert
 │  └─ get alerts.group
-├─ extra
-│  ├─ fall [on|off]
-│  ├─ findme (при buzzer или подсветке)
-│  ├─ steps [on|off] (акселерометр: M8, M3, T1000-E)
-│  ├─ vibro [1-3] (при вибромоторе: MeshTracker X1, T-Impulse Plus)
-│  └─ get/set fall.sens (1-5)
-├─ ui
-│  ├─ buzz [on|off] (при buzzer; с вибромотором — [on|off|vibrate|sound]) | leds [on|off] (при LED)
-│  ├─ nightmode [on|off] (при зуммере или подсветке)
-│  ├─ voice [on|off] (сборка с голосом)
-│  ├─ get/set leds.hb (при heartbeat LED) | leds.radio (при LED)
-│  └─ get/set night.end | night.start (при зуммере или подсветке)
 ├─ light (при подсветке)
 │  ├─ bl [on|off]
 │  ├─ get/set bl.brightness (при PWM-подсветке)
@@ -272,6 +263,11 @@ help
 │  ├─ get/set clock.snooze (платы с будильником)
 │  ├─ get/set date.format [dd.mm.yyyy|yyyy-mm-dd] (часы-заставка)
 │  └─ get/set clock.timeout (часы-заставка)
+├─ extra
+│  ├─ fall [on|off]
+│  ├─ findme (при buzzer или подсветке)
+│  ├─ steps [on|off] (акселерометр: M8, M3, T1000-E)
+│  └─ get/set fall.sens (1-5)
 ├─ power
 │  ├─ bat | autoshutdown
 │  ├─ get adc.multiplier
@@ -280,13 +276,14 @@ help
 │  ├─ stats-packets | stats-radio | stats-core
 │  └─ get dc.restarts
 └─ sys
-   ├─ ver | board | uptime | tz
+   ├─ ver | board | uptime
    ├─ meshtimesync [on|off]
+   ├─ get role
    ├─ reboot
-   └─ shutdown y
+   └─ shutdown
 ```
 
-`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `get bootloader.ver`, `autoshutdown.alert on|off`, `display.rotate [on|off]`, `input.rotate [on|off]`, `get/set v.contact`, `set wifi.enabled`, `clock sync`, `time <epoch>`, `get/set tz.offset`, `set tracking.interval`, `get/set v.batteryalert`, `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `set tracking.group`, `set tracking.private`, `get/set tracking.group.key`, `offgrid on|off`, `clear stats`, `shutdown` без `y`, `poweroff`, OTA/DFU и `erase`. `shutdown y` удалённо выполняется.
+`wifi`, Fall и display/input rotation показываются только при наличии соответствующей возможности сборки. Удалённо не выполняются `get bootloader.ver`, `autoshutdown.alert on|off`, `display.rotate [on|off]`, `input.rotate [on|off]`, `get/set v.contact`, `set wifi.enabled`, `clock sync`, `time <epoch>`, `get/set tz.offset`, `set tracking.interval`, `get/set v.batteryalert`, `get/set prv.key`, `get/set pin`, `get/set wifi.pwd`, `get/set wifi.ssid`, `set wifi.clear`, `set freq`, `set radio`, `set tx`, `set adc.multiplier`, `set autoshutdown`, `set tracking.group`, `set tracking.private`, `get/set tracking.group.key`, `offgrid on|off`, `clear stats`, `poweroff`, OTA/DFU и `erase`. `shutdown` удалённо выполняется.
 
 M3-MAMA (`CONFIG_ZEPHCORE_REMOTE_FULL_CLI`) принимает по LoRa все команды, кроме `start dfu`, `erase`, `get/set prv.key`, `set ble.name`, `set freq`, `set radio`, `tempradio`, `offgrid on|off` и `set repeat` (тот же офгрид); удалённый `help` показывает то же. После `start ota` загрузчик ждёт телефон без ограничения времени: пока прошивка не залита или плату не сбросили, узла нет в сети, поэтому запускайте, когда рядом с ним есть телефон с пакетом `-OTA-<commit>.zip`.
 
@@ -295,7 +292,6 @@ M3-MAMA (`CONFIG_ZEPHCORE_REMOTE_FULL_CLI`) принимает по LoRa все 
 - `ver` — выводит версию прошивки.
 - `board` — выводит модель платы.
 - `uptime` — выводит время работы после загрузки.
-- `tz` — выводит текущий часовой пояс экрана в формате `GMT+5`, `GMT+5:30`, `GMT-3:30` или `GMT+0`; доступна через USB CLI, BLE/app CLI и удалённый LoRa CLI.
 - `advert` — отправляет объявление узла с распространением по сети.
 - `advert.zerohop` — отправляет объявление только ближайшим узлам, без ретрансляции.
 - `clock sync` — синхронизирует часы по метке времени отправителя команды; более раннее время принимается и применяется плавно: часы идут на 11/12 скорости, пока не сравняются (ADR 0013). Время раньше даты сборки прошивки отклоняется.
@@ -326,7 +322,7 @@ M3-MAMA (`CONFIG_ZEPHCORE_REMOTE_FULL_CLI`) принимает по LoRa все 
 - `wp name [n] <name>` — меняет имя выбранной точки или точки `n`, не трогая координаты; имя применяется сразу, те же ограничения (10 символов, точка 1 не переименовывается). Локально (USB/BLE).
 - `nav [start|stop]` — без аргумента отдаёт состояние навигации с выбранной точкой; при `start` — ещё расстояние и направление (`nav: on  1-GPS HOME  2.34 km  NE`, без свежего фикса `nav: on  1-GPS HOME  ?? km  ?`), при `stop` — `nav: off  1-GPS HOME`. `nav start` отвечает `OK - Navigation to 1-GPS HOME  43.24112,76.92730` (только локально, удалённо доступен лишь статус): GPS и `gps duty 0`, обновление расстояния и направления раз в 5 секунд. `nav stop` и прибытие выключают GPS и возвращают `gps duty` из памяти, если GPS не используют tracking, geo или sos (остаётся один geo — duty снова 120 с). Тик навигации работает на всех GNSS-платах, включая headless: неверный маршрут (рост расстояния на 30/60/90 м без подхода) шлёт в vContact `⚠️ Вы движетесь в неверном направлении!` со строкой точки и `📏 2.34 км  СВ  ↗️` и пищит, прибытие на дистанции 25 м — `🏁 Вы прибыли в точку назначения!` с точкой, временем в пути, пройденным расстоянием и ссылкой на Google Maps, мелодия «Ta-Da!» и авто-STOP. Ещё в vContact идёт отчёт `📍 1-GPS HOME` + `📏 2.34 км  СВ  ↗️` сразу после первого фикса и затем по интервалу.
 - `get/set nav.interval <min>` — интервал этих vContact-отчётов в минутах (`nav.interval: 1 min`), по умолчанию 1, можно 0–1440. `0` (`nav.interval: off`) выключает все уведомления о навигации в vContact — отчёт, неверный маршрут и прибытие; писк и авто-STOP при прибытии остаются. Локально (USB/BLE).
-- `nav telemetry [on|off]` — LoRa-телеметрия навигации в группу tracking (`tracking_group`, по умолчанию `#tracks`), по умолчанию выключена. При активной навигации шлёт в группу отчёт `📍 1-GPS HOME` + `📏 2.34 км  СВ  ↗️` со ссылкой на текущую позицию по первому фиксу и далее раз в `nav.telemetry.interval`, и сообщение о прибытии (`🏁 Прибыл!` с точкой, временем в пути, пройденным расстоянием и ссылкой на Google Maps) при подходе на 25 м. Отчёт уходит, только когда расстояние до точки изменилось на 50 м (правило движения tracking); при потере фикса — одно сообщение `🛰️ Связь со спутниками потеряна...`, отправка возобновляется по его восстановлении. Неверный маршрут и сохранение точки по LoRa не отправляются. Локально (USB/BLE).
+- `nav.telemetry [on|off]` — LoRa-телеметрия навигации в группу tracking (`tracking_group`, по умолчанию `#tracks`), по умолчанию выключена. При активной навигации шлёт в группу отчёт `📍 1-GPS HOME` + `📏 2.34 км  СВ  ↗️` со ссылкой на текущую позицию по первому фиксу и далее раз в `nav.telemetry.interval`, и сообщение о прибытии (`🏁 Прибыл!` с точкой, временем в пути, пройденным расстоянием и ссылкой на Google Maps) при подходе на 25 м. Отчёт уходит, только когда расстояние до точки изменилось на 50 м (правило движения tracking); при потере фикса — одно сообщение `🛰️ Связь со спутниками потеряна...`, отправка возобновляется по его восстановлении. Неверный маршрут и сохранение точки по LoRa не отправляются. Локально (USB/BLE).
 - `get/set nav.telemetry.interval <min>` — интервал LoRa-телеметрии в минутах (`nav.telemetry.interval: 10 min`), по умолчанию 10, минимум 5 — как у `tracking.interval`. Локально (USB/BLE).
 - `geo on|off` — геозона вокруг одной точки (тумблер, доступен во всех CLI; на плате с баззером переключение звучит 6 писками с хвостом вверх/вниз, кроме тихих удалённых команд, как у tracking). `on` держит GPS включённым с duty 120 с, пока geo — единственный пользователь GPS, и проверяет расстояние до точки по каждому свежему фиксу; `off` возвращает GPS к настройке `gps on|off` и `gps duty` из памяти, если GPS не используют tracking, nav или sos. Пользователи GPS (tracking, nav, geo, sos) проверяют друг друга перед выключением; tracking, nav и sos приоритетнее geo — при них `geo on|off` не трогает GPS и duty. Тумблер переживает перезагрузку: при `on` в prefs после ребута duty снова пинится, а первый фикс один раз сообщает состояние зоны — `✅ Вернулся в геозону` внутри или `🚪 Вышел из геозоны` за радиусом. При уходе за радиус (с первого фикса) и возврате (ниже радиуса − 50 м) в группу tracking уходит по LoRa и скрытно (не в исходящих, без vContact): `🚪 Вышел из геозоны` / `✅ Вернулся в геозону` с `📐 <радиус>`, `📏 <расстояние>` и ссылкой на Google Maps. Локального сигнала нет.
 - `geo save` и `set geo.center` без аргументов — одно и то же: сохраняют текущий GPS-фикс как центр геозоны, со звуковым подтверждением (тот же конвейер, что у `wp save`: ожидание фикса, тайм-аут 5 минут). Доступны и удалённо; запрещено при навигации, сохранении и активном tracking. `geo log` отдаёт время последних входа и выхода: `last in: 22.12.2006 17:44:22; out: 22.12.2006 17:50:03` (местное время по `tz.offset`; `-` пока событий не было) и статистику дня — `today: outside 2ч15м; in 3, out 3` (до часа — только минуты: `outside 8м`; время вне зоны с начала местных суток и счётчики входов/выходов; стартовый отчёт после перезагрузки не считается). Всё переживает перезагрузку.
@@ -388,7 +384,7 @@ M3-MAMA (`CONFIG_ZEPHCORE_REMOTE_FULL_CLI`) принимает по LoRa все 
 - `get/set freq` — читает/задаёт частоту LoRa.
 - `get/set gps duty` — читает/задаёт интервал GPS в секундах; 0 — постоянная работа.
 - `input.rotate [on|off]` — без аргумента выводит инверсию направлений джойстика/кнопок навигации; `on|off` задаёт её; только устройства с дисплеем.
-- `get/set int.thresh` — читает/задаёт порог обработки помех; set не поддерживается на companion, хотя присутствует в его help.
+- `get/set int.thresh` — читает/задаёт порог обработки помех; на companion не действует: set отвечает ошибкой, в его help команды нет.
 - `get/set lat` — читает/задаёт сохранённую широту в десятичных градусах.
 - `get/set leds.hb` — читает/задаёт режим heartbeat: all|hb|unread|off.
 - `get/set leds.radio` — читает/задаёт режим индикатора радио: tx|rx|all|off.
@@ -418,6 +414,6 @@ M3-MAMA (`CONFIG_ZEPHCORE_REMOTE_FULL_CLI`) принимает по LoRa все 
 - `start dfu` — переводит устройство в режим обновления загрузчика (DFU); способ подключения зависит от платы.
 - `stop ota` — закрывает WiFi OTA сервер или окно BLE OTA; `Not supported` без активного OTA.
 - `reboot` — перезагружает устройство.
-- `shutdown y` — выключает устройство при поддержке платой; y подтверждает действие.
+- `shutdown` — сразу выключает устройство при поддержке платой, без подтверждения; старая запись `shutdown y` тоже работает.
 - `erase` — стирает файловое хранилище и перезагружает устройство. Опасная команда: удаляет сохранённые данные; доступна локально.
 - `help` — выводит список доступных команд; ? — синоним в общем CLI.

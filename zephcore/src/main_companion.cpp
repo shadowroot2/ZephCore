@@ -3356,7 +3356,7 @@ extern "C" bool companion_nav_active(void)
 }
 
 #if ZEPHCORE_HAS_GPS
-/* ZEPHCORE: navigation telemetry to the tracking group ("nav telemetry"). */
+/* ZEPHCORE: navigation telemetry to the tracking group ("nav.telemetry"). */
 static bool companion_send_nav_telemetry_message(const char *text)
 {
 	ChannelDetails tracks_channel;
@@ -3366,10 +3366,10 @@ static bool companion_send_nav_telemetry_message(const char *text)
 		return false;
 	}
 	if (!companion_send_visible_group_message(tracks_channel, text)) {
-		LOG_WRN("nav telemetry: unable to queue %s message", group_name);
+		LOG_WRN("nav.telemetry: unable to queue %s message", group_name);
 		return false;
 	}
-	LOG_INF("nav telemetry: queued %s message: %s", group_name, text);
+	LOG_INF("nav.telemetry: queued %s message: %s", group_name, text);
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_BUZZER)
 	buzzer_play(MELODY_NAV_ON);
 #endif
@@ -4079,26 +4079,6 @@ static bool handle_send_heard_cli(const char *line, char *reply)
 	return true;
 }
 
-static bool handle_tz_cli(const char *line, char *reply)
-{
-	if (strcmp(line, "tz") != 0) {
-		return false;
-	}
-
-	int offset = ui_get_timezone_offset_minutes();
-	char sign = offset < 0 ? '-' : '+';
-	int abs_minutes = offset < 0 ? -offset : offset;
-	int hours = abs_minutes / 60;
-	int minutes = abs_minutes % 60;
-
-	if (minutes == 0) {
-		snprintf(reply, CLI_REPLY_SIZE, "tz: GMT%c%d", sign, hours);
-	} else {
-		snprintf(reply, CLI_REPLY_SIZE, "tz: GMT%c%d:%02d", sign, hours, minutes);
-	}
-	return true;
-}
-
 static bool handle_sos_cli(const char *line, char *reply, bool silent)
 {
 	if (strcmp(line, "sos") != 0) {
@@ -4772,17 +4752,17 @@ static bool handle_tracking_cli(const char *line, char *reply, bool silent)
 		}
 		return true;
 	}
-	if (strcmp(line, "nav telemetry") == 0 ||
-	    strcmp(line, "nav telemetry on") == 0 ||
-	    strcmp(line, "nav telemetry off") == 0) {
-		if (strcmp(line, "nav telemetry on") == 0) {
+	if (strcmp(line, "nav.telemetry") == 0 ||
+	    strcmp(line, "nav.telemetry on") == 0 ||
+	    strcmp(line, "nav.telemetry off") == 0) {
+		if (strcmp(line, "nav.telemetry on") == 0) {
 			companion_mesh.prefs.nav_telemetry_enabled = 1;
 			k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
-			strcpy(reply, "OK - nav telemetry on");
-		} else if (strcmp(line, "nav telemetry off") == 0) {
+			strcpy(reply, "OK - nav.telemetry on");
+		} else if (strcmp(line, "nav.telemetry off") == 0) {
 			companion_mesh.prefs.nav_telemetry_enabled = 0;
 			k_event_post(&mesh_events, MESH_EVENT_PREFS_DIRTY);
-			strcpy(reply, "OK - nav telemetry off");
+			strcpy(reply, "OK - nav.telemetry off");
 		} else {
 			snprintf(reply, CLI_REPLY_SIZE, "nav.telemetry: %s (%u min)",
 				 companion_mesh.prefs.nav_telemetry_enabled ?
@@ -5261,7 +5241,7 @@ static void companion_sos_flush_on_shutdown(void)
 	atomic_set(&companion_manual_sos_pending, 0);
 }
 
-/* The CLI shutdown paths (poweroff/shutdown y/reboot) never pass the
+/* The CLI shutdown paths (poweroff/shutdown/reboot) never pass the
  * manual-shutdown event: give the family the same off notice and drop the
  * boot notice before silence. */
 static void companion_shutdown_prepare(void)
@@ -5313,10 +5293,6 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 	    strcmp(line, "input.rotate") == 0 ||
 	    strncmp(line, "input.rotate ", 13) == 0) return;
 #endif
-	if (strcmp(line, "shutdown") == 0) {
-		strcpy(reply, "To confirm use shutdown y");
-		return;
-	}
 #if ZEPHCORE_HAS_GPS
 	if ((strcmp(line, "gps off") == 0 ||
 	     strncmp(line, "set gps duty ", 13) == 0 ||
@@ -5325,11 +5301,12 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 		return;
 	}
 #endif
-	if (strcmp(line, "shutdown y") == 0) line = "poweroff";
+	/* "shutdown y": the older spelling. */
+	if (strcmp(line, "shutdown") == 0 || strcmp(line, "shutdown y") == 0) line = "poweroff";
 	if (strcmp(line, "poweroff") == 0 || strcmp(line, "reboot") == 0) {
 		companion_shutdown_prepare();
 	}
-	if (handle_uptime_cli(line, reply) || handle_tz_cli(line, reply) ||
+	if (handle_uptime_cli(line, reply) ||
 	    handle_send_heard_cli(line, reply)) return;
 	if (companion_group_cli(&grp_sos, line, reply) ||
 	    companion_group_cli(&grp_alerts, line, reply)) {

@@ -60,7 +60,9 @@ remote_start = companion.index("companion_remote_cli_help")
 allow_start = companion.index("companion_remote_cli_command_allowed")
 app_help = companion[app_start:remote_start]
 remote_help = companion[remote_start:allow_start]
-allowed = companion[allow_start:]
+# The full remote CLI's branch names what it refuses; the allowlist follows it.
+full_start = companion.index("CONFIG_ZEPHCORE_REMOTE_FULL_CLI", allow_start)
+allowed = companion[companion.index("#endif", full_start):]
 
 check_unique("companion app", help_commands(app_help))
 check_unique("companion remote", help_commands(remote_help))
@@ -83,7 +85,7 @@ for command in set(help_commands(repeater)):
 for forbidden in (
 	'"get prv.key"', '"set prv.key ', '"set freq ', '"get wifi.ssid"',
 	'"set wifi.ssid ', '"clear stats"', '"start ota"', '"start dfu"',
-	'"erase"', '"shutdown y"', '"offgrid on"', '"offgrid off"',
+	'"erase"', '"offgrid on"', '"offgrid off"',
 	'"clkreboot"', '"get gps diag"', '"get multi.acks"', '"set multi.acks ',
 ):
 	if forbidden in allowed:

@@ -13,11 +13,6 @@
 
 static int16_t s_timezone_offset_minutes = CONFIG_ZEPHCORE_UI_TIMEZONE_OFFSET_MINUTES;
 
-int16_t ui_get_timezone_offset_minutes(void)
-{
-	return s_timezone_offset_minutes;
-}
-
 void ui_set_timezone_offset_minutes(int16_t offset_minutes)
 {
 	if (offset_minutes < -1439) {

@@ -8,7 +8,6 @@
 help
 ├─ id
 │  ├─ get public.key
-│  ├─ get role
 │  ├─ get/set name
 │  ├─ get/set owner.info
 │  └─ set prv.key
@@ -70,21 +69,6 @@ help
 │  ├─ get/set flood.max
 │  ├─ get/set flood.max.advert
 │  └─ get/set flood.max.unscoped
-├─ find
-│  ├─ discover.neighbors
-│  ├─ neighbors
-│  └─ neighbor.remove <pubkey>
-├─ gps
-│  ├─ gps [on|off|once|sync|fix|fix_stats|period|firstfix|setloc|advert] (при GNSS)
-│  ├─ gps advert (без GNSS)
-│  ├─ get/set gps duty (при GNSS)
-│  ├─ get/set gps standby (при GNSS)
-│  ├─ get/set lat
-│  ├─ get/set lon
-│  └─ help gps.diag (при GNSS)
-├─ gps.diag (при GNSS; в списке групп нет, ссылка — последняя строка gps)
-│  ├─ gps diag [on|off]
-│  └─ get gps diag
 ├─ ui (при светодиодах или дисплее)
 │  ├─ display.rotate [on|off] (при поддержке поворота панели)
 │  ├─ input.rotate [on|off] (при дисплее)
@@ -97,6 +81,21 @@ help
 ├─ light (при подсветке; ссылка — последняя строка ui)
 │  ├─ get/set bl.brightness (1-100 %, при PWM-подсветке)
 │  └─ get/set bl.timeout (сек; 0 = off)
+├─ find
+│  ├─ discover.neighbors
+│  ├─ neighbors
+│  └─ neighbor.remove <pubkey>
+├─ gps
+│  ├─ gps [on|off|once|sync|fix|period|firstfix|setloc|advert] (при GNSS)
+│  ├─ gps advert (без GNSS)
+│  ├─ get/set gps duty (при GNSS)
+│  ├─ get/set gps standby (при GNSS)
+│  ├─ get/set lat
+│  ├─ get/set lon
+│  └─ help gps.diag (при GNSS)
+├─ gps.diag (при GNSS; в списке групп нет, ссылка — последняя строка gps)
+│  ├─ gps diag [on|off]
+│  └─ get gps diag
 ├─ power
 │  ├─ power
 │  ├─ powersaving [on|off] (при ESP32 light sleep)
@@ -153,6 +152,7 @@ help
    ├─ clock
    ├─ clock sync
    ├─ time <epoch>
+   ├─ get role
    ├─ get dc.restarts (кроме SX127x)
    ├─ get bootloader.ver
    ├─ start dfu (при поддержке)
@@ -185,7 +185,7 @@ help
 - `gps on|off|setloc|advert` — включает/выключает GPS; setloc сохраняет текущие координаты; advert none|share|prefs выбирает координаты в объявлении (без координат / текущие / сохранённые).
 - `gps once` — один поиск фикса: включает GPS на окно холодного старта и выключает после фикса; ничего не сохраняет.
 - `gps sync` — запрашивает свежий фикс; фикс выставляет часы.
-- `gps fix` / `gps fix_stats` — последний фикс и статистика времени до фикса.
+- `gps fix` / `gps fix_stats` — последний фикс и статистика времени до фикса (`fix_stats` в help не перечислен).
 - `gps period [<time>]` — интервал поиска, имя MeshCore для `set gps duty` (`30m`, `1h`); значение включает GPS.
 - `gps firstfix [<time>]` — сколько искать первый фикс после выключения (по умолчанию 5 мин, `0` — до фикса).
 - `gps guard [on|off|accept]`, `gps fence [<m>]`, `gps ref` — защита от подмены GPS; только в сборках с `CONFIG_ZEPHCORE_GPS_GUARD` (в релизах выключена).
@@ -242,7 +242,7 @@ help
 - `get/set gps duty` — читает/задаёт интервал GPS в секундах; 0 — постоянная работа.
 - `get/set guest.password` — читает/задаёт пароль гостевого доступа; пустой пароль допускает открытый гостевой вход.
 - `input.rotate [on|off]` — без аргумента выводит инверсию направлений джойстика/кнопок навигации; `on|off` задаёт её.
-- `get/set int.thresh` — читает/задаёт порог обработки помех; set не поддерживается на companion, хотя присутствует в его help.
+- `get/set int.thresh` — читает/задаёт порог обработки помех; на companion не действует: set отвечает ошибкой, в его help команды нет.
 - `get/set lat` — читает/задаёт сохранённую широту в десятичных градусах.
 - `get/set leds.hb` — читает/задаёт режим heartbeat: all|hb|unread|off.
 - `get/set leds.radio` — читает/задаёт режим индикатора радио: tx|rx|all|off.

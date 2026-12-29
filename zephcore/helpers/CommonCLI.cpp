@@ -214,17 +214,15 @@ static int alarmIndex(const char *s, const char **rest)
 	return s[0] - '1';
 }
 
-/* "1 on 7:30 weekdays melody 1 На работу" */
+/* "1 on 7:30 weekdays melody 1" */
 static int alarmLine(const NodePrefs *p, int i, char *buf, size_t len)
 {
 	char days[24];
-	char name[ALARM_NAME_SIZE];
 
 	alarm_days_format(p->alarm_days[i], days, sizeof(days));
-	alarm_name((uint8_t)i, name, sizeof(name));
-	return snprintf(buf, len, "%d %s %u:%02u %s melody %u %s", i + 1,
+	return snprintf(buf, len, "%d %s %u:%02u %s melody %u", i + 1,
 			(p->alarm_on & (1U << i)) ? "on" : "off", (unsigned)(p->alarm_min[i] / 60),
-			(unsigned)(p->alarm_min[i] % 60), days, (unsigned)p->alarm_tune[i] + 1U, name);
+			(unsigned)(p->alarm_min[i] % 60), days, (unsigned)p->alarm_tune[i] + 1U);
 }
 
 /* "alarm", "alarm <n>", "alarm <n> on|off", "alarm stop"; arg is past
@@ -258,7 +256,10 @@ static bool alarmCommand(NodePrefs *p, const char *arg, char *reply)
 		return false;
 	}
 	if (*rest == '\0') {
-		alarmLine(p, i, reply, CLI_REPLY_SIZE);
+		int n = alarmLine(p, i, reply, CLI_REPLY_SIZE);
+
+		reply[n++] = ' ';
+		alarm_name((uint8_t)i, &reply[n], CLI_REPLY_SIZE - n);
 		return false;
 	}
 	int on = *rest == ' ' ? cliOnOff(rest + 1, -1) : -1;

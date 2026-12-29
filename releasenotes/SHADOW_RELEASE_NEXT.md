@@ -178,6 +178,34 @@ CLI (и удалённо), а на экране с зуммером — НАСТ
 (`fall [on|off]`, `findme`, `offgrid [on|off]`, `steps [on|off]`); `help rf` и `rf.adv` — по алфавиту;
 `help id` начинается с `get public.key`; `sunset [on|off]` — в `help clock`, `steps [on|off]` — в `help extra`.
 
+`get role` переехал из `help id` в `help sys`, `vibro [1-3]` — из `help extra` в `help ui`, а группа `ui` стоит
+сразу после `mesh` (где `flood` отдельно — после `flood`), `extra` — перед `power`. Сами команды не изменились.
+
+Команда `nav telemetry [on|off]` теперь `nav.telemetry [on|off]`, как `nav.telemetry.interval`; старая запись не
+работает. Сохранённая настройка остаётся.
+
+USB-`help` компаньона с GPS теперь перечисляет `nav.telemetry [on|off]`, `get/set nav.interval` и
+`get/set nav.telemetry.interval`, `wp save [n [name]]`, `wp name [n] <name>`, на платах с Bluetooth — `get/set pin`, а на всех — `send.heard <ts>`;
+первыми стоят основные команды `ver`, `board`, `bat`, `uptime`, `findme`, `sos`, остальные команды и строки `get` идут
+по алфавиту. `gps fix_stats` убрана из справки всех ролей; сама команда работает.
+
+Команда `tz` компаньона удалена: часовой пояс показывает и задаёт `get/set tz.offset` (в часах). По LoRa обычный
+компаньон часовой пояс больше не отвечает.
+
+USB-`help` всех ролей: `cad.auto`, `cad.busycap`, `cad.offset` и `probe.interval` — одной строкой `get/set`;
+`radio.fem.rxgain`, `extra.sf` и `input.rotate` видны только на платах с усилителем, LR2021 и джойстиком, клавиатурой
+или энкодером. У компаньона добавлены `get cad.stats` и `get pwrmgt.bootreason`, у рум-сервера — `get cad.stats`,
+`get bootloader.ver`, `get gps`, `get pwrmgt.bootreason`, `get/set gps standby`, `get/set leds.brightness` и `shutdown`.
+Репитер показывает `get pm`, `get pwrmgt.source`, `get pwrmgt.bootmv` и `start dfu` только там, где они работают. `int.thresh` убрана из справки компаньона (USB, BLE, LoRa): на нём она не
+действует. У репитера и рум-сервера первыми стоят `ver`, `board`, `bat`, `uptime`, остальные команды
+идут по алфавиту.
+
+`alarm` перечисляет пять будильников без названий, чтобы список помещался в один ответ; название показывают
+`alarm <n>` и `get alarm.<n>.name`.
+
+Компаньон выключается командой `shutdown`, сразу и без подтверждения, в том числе по LoRa; `shutdown y` тоже
+работает.
+
 ## Нет сообщения о перезапуске при загрузке
 
 Компаньон больше не присылает `Перезагрузка: <cause>` в vContact после каждого запуска. Причина остаётся в
@@ -303,14 +331,14 @@ MeshTracker X1 — получают пять будильников часов �
 ## CLI: `alarm.<n>.melody`, группа clock, tracking перед nav
 
 `set alarm.<n>.tune` теперь `set alarm.<n>.melody` (строка списка — `melody 1`); сохранённые будильники сохраняют свою
-мелодию. В справке приложения всегда есть группа `clock`: `tz`, `clock sync`, `time <epoch>` и `get/set tz.offset`
+мелодию. В справке приложения всегда есть группа `clock`: `clock sync`, `time <epoch>` и `get/set tz.offset`
 перенесены туда из `help sys` (работают как прежде), а часы добавляют настройки циферблата. Список групп называет
 `tracking` перед `nav`.
 
 ## Справка репитера перечисляет `shutdown`
 
 Справка репитера и моста (USB и удалённая) перечисляет `shutdown` вместо `shutdown y`: в серверных ролях
-`shutdown` выключает сразу, без подтверждения, как и всегда. Компаньон по-прежнему просит `shutdown y`.
+`shutdown` выключает сразу, без подтверждения, как и всегда. Компаньон теперь — тоже.
 
 ## ThinkNode M5: BLE OTA работает
 
@@ -937,7 +965,7 @@ LoRa-справка репитера `help rf` больше не склеива�
 (они по-прежнему работают).
 
 Удалённый `help` компаньона меняется так же: `help rf` перечисляет по одной настройке на строку (`get freq`, `get radio`, `get tx`, `get/set af`, ...), а его расширенные настройки (`extra.sf`, `int.thresh`, `radio.rxgain`, `radio.fem.rxgain`) переехали в новую `help rf.adv`,
-`help mesh` теперь `help advert`, со строкой `get/set` на каждую настройку (`meshtimesync` переехал в `help sys`, после `tz`), а настройки `flood.*` — в новую `help flood`.
+`help mesh` теперь `help advert`, со строкой `get/set` на каждую настройку (`meshtimesync` переехал в `help sys`), а настройки `flood.*` — в новую `help flood`.
 `set tracking.interval` и `get/set v.batteryalert` больше не выполняются с удалённого контакта (`get tracking.interval` по-прежнему выполняется). `bat` работает удалённо и стоит первой строкой `help power`. `clock sync`, `time <epoch>` и `get/set tz.offset` больше не выполняются с удалённого контакта и убраны из удалённой `help sys`; `get bootloader.ver` тоже больше не работает удалённо, а `get dc.restarts` переехал из `help sys` в конец `help stat`. `autoshutdown.alert on|off`, `set wifi.enabled` и `get/set` для `display.rotate`, `input.rotate` и `v.contact` также больше не выполняются с удалённого контакта (`autoshutdown.alert` без аргументов и `get wifi.enabled` по-прежнему выполняются).
 
 ## Геозона: `geo.center`
@@ -985,7 +1013,7 @@ USB-`help` на компаньоне перечисляет сначала ко�
 `region [def|get|put|remove|list|load|save]`, `powersaving [on|off]`, `bridge [on|off|ping|unpair|bonds]`). Группы CLI приложения перечисляют команды перед
 их настройками, а настройки — по алфавиту, `wifi` идёт в порядке `get`, `set`, затем
 `get/set`, а группа быстрых ответов теперь `help quick-reply`, сразу после
-`mesh`; сами команды `reply get|set` не изменились. Каждая справка показывает `buzz`,
+`ui`; сами команды `reply get|set` не изменились. Каждая справка показывает `buzz`,
 `leds` и команды Fall, только если на плате есть зуммер, heartbeat-LED или
 акселерометр.
 

@@ -292,7 +292,10 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	CHECK(std::strstr(groups_help, "stat") < std::strstr(groups_help, "log"));
 	CHECK(std::strstr(groups_help, "log") < std::strstr(groups_help, "sys"));
     CHECK(std::strstr(repeater_remote_cli_help("help id"), "get prv.key") == nullptr);
+	CHECK(std::strstr(groups_help, "| mesh | flood | ui | find | gps | power |") != nullptr);
+	CHECK(std::strstr(repeater_remote_cli_help("help sys"), "\nget role\n") != nullptr);
 	const char *id_help = repeater_remote_cli_help("help id");
+	CHECK(std::strstr(id_help, "get role") == nullptr);
 	CHECK(std::strstr(id_help, "password") == nullptr);
 	CHECK(std::strstr(id_help, "get public.key") < std::strstr(id_help, "set prv.key"));
 	const char *access_help = repeater_remote_cli_help("help access");
@@ -305,7 +308,7 @@ TEST(repeater_remote_help, "UNIT-CLI-001", "Repeater remote help is categorized 
 	                  "get/set tz.offset\nhelp light") == 0);
 	CHECK(std::strcmp(repeater_remote_cli_help("help light"), "get/set bl.timeout") == 0);
 	const char *gps_help = repeater_remote_cli_help("help gps");
-	CHECK(std::strstr(gps_help, "gps [on|off|once|sync|fix|fix_stats|period|firstfix|setloc|advert]\n") ==
+	CHECK(std::strstr(gps_help, "gps [on|off|once|sync|fix|period|firstfix|setloc|advert]\n") ==
 	      gps_help);
 	CHECK(std::strstr(gps_help, "\nget gps\n") == nullptr);
 	CHECK(std::strcmp(repeater_remote_cli_help("help log"), "log start\nlog stop") == 0);
@@ -400,7 +403,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	                  "set cad.reset\nset probe.interval") == 0);
 	CHECK(std::strstr(companion_remote_cli_help("help stat"), "stats-core\nget dc.restarts") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help sys"), "dc.restarts") == nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help sys"), "tz\nmeshtimesync [on|off]\nreboot") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help sys"), "uptime\nmeshtimesync [on|off]\nget role\nreboot") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help advert"), "meshtimesync") == nullptr);
 	CHECK(companion_remote_cli_command_allowed("meshtimesync"));
 	CHECK(companion_remote_cli_command_allowed("happy"));
@@ -415,18 +418,18 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(std::strstr(companion_remote_cli_help("help"), "id | rf | rf.adv | cad") != nullptr);
 	CHECK(std::strlen(companion_remote_cli_help("help flood")) < 158);
 	CHECK(std::strstr(companion_remote_cli_help("help advert"), "flood") == nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help"), "advert | flood | gps") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help"), "advert | flood | ui | gps") != nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help light"), "bl [on|off]\n") == companion_remote_cli_help("help light"));
 	CHECK(std::strstr(companion_app_cli_help("help light"), "get/set bl.timeout") != nullptr);
-	CHECK(std::strstr(companion_remote_cli_help("help"), "| ui | light | clock | power") != nullptr);
+	CHECK(std::strstr(companion_remote_cli_help("help"), "| alerts | light | clock | extra | power") != nullptr);
 	CHECK(std::strcmp(companion_remote_cli_help("help clock"), "sunset [on|off]") == 0);
-	CHECK(std::strstr(companion_app_cli_help("help"), "| ui | light | clock | power") != nullptr);
-	CHECK(std::strstr(companion_app_cli_help("help clock"), "clock sync\nsunset [on|off]\ntime <epoch>\ntz\n") ==
+	CHECK(std::strstr(companion_app_cli_help("help"), "| alerts | light | clock | extra | power") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help clock"), "clock sync\nsunset [on|off]\ntime <epoch>\n") ==
 	      companion_app_cli_help("help clock"));
 	CHECK(std::strstr(companion_app_cli_help("help sys"), "tz") == nullptr);
 	CHECK(!companion_remote_cli_command_allowed("bl on extra"));
 	CHECK(!companion_remote_cli_command_allowed("bl offline"));
-	CHECK(std::strstr(companion_app_cli_help("help"), "| mesh | quick-reply | gps") != nullptr);
+	CHECK(std::strstr(companion_app_cli_help("help"), "| mesh | ui | quick-reply | gps") != nullptr);
 	CHECK(std::strstr(companion_app_cli_help("help quick-reply"), "reply get <n>") != nullptr);
 	CHECK(companion_app_cli_help("help reply") == nullptr);
 	CHECK(companion_remote_cli_help("help quick-reply") == nullptr);
@@ -440,7 +443,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 	CHECK(std::strstr(companion_app_cli_help("help alerts"), "autoshutdown.alert [on|off]") != nullptr);
 	CHECK(std::strstr(companion_app_cli_help("help power"), "autoshutdown.alert") == nullptr);
 	CHECK(std::strcmp(companion_remote_cli_help("help sys"),
-	                  "ver\nboard\nuptime\ntz\nmeshtimesync [on|off]\nreboot\nshutdown y") == 0);
+	                  "ver\nboard\nuptime\nmeshtimesync [on|off]\nget role\nreboot\nshutdown") == 0);
 	CHECK(std::strstr(companion_remote_cli_help("help extra"), "offgrid") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help wifi"), "wifi.ssid") == nullptr);
 	CHECK(std::strstr(companion_remote_cli_help("help stat"), "clear stats") == nullptr);
@@ -455,14 +458,14 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		"set pin 123456", "get pin", "set freq 869.525", "set radio 869.525,125,9,5",
 		"set tx 22", "set adc.multiplier 1.0", "autoshutdown on", "autoshutdown off",
 		"set autoshutdown.threshold 3000",
-		"shutdown", "poweroff", "offgrid on", "offgrid off", "wp clear", "wp 1", "nav start", "nav stop",
+		"poweroff", "offgrid on", "offgrid off", "wp clear", "wp 1", "nav start", "nav stop",
 		"wp save", "wp save 2", "wp save 2 Base", "wp name 2 TEST", "wp name TEST",
-		"nav telemetry", "nav telemetry on", "nav telemetry off",
+		"nav.telemetry", "nav.telemetry on", "nav.telemetry off",
 		"get nav.telemetry.interval", "set nav.telemetry.interval 10",
 		"get nav.interval", "set nav.interval 2",
 		"autoshutdown.alert on", "autoshutdown.alert off", "display.rotate", "display.rotate on",
 		"input.rotate", "input.rotate on", "get v.contact", "set v.contact on",
-		"set wifi.enabled 0", "get bootloader.ver", "clock sync", "time 1700000000", "get tz.offset", "set tz.offset 5",
+		"set wifi.enabled 0", "get bootloader.ver", "clock sync", "time 1700000000", "tz", "get tz.offset", "set tz.offset 5",
 		"get v.batteryalert", "set v.batteryalert 3400",
 		"get geo.radius", "set geo.radius 3000",
 		"get wifi.ssid", "clear stats", "start ota", "start dfu", "get buzzer",
@@ -485,7 +488,7 @@ TEST(companion_cli_help, "UNIT-CLI-002", "Companion app and remote help are cate
 		"set af 3", "get adc.multiplier", "autoshutdown", "get autoshutdown.threshold", "reboot",
 		"buzz", "buzz vibrate", "buzz sound", "leds", "bl", "bl on", "bl off", "gps", "tracking", "nav", "wp list",
 		"geo", "geo on", "geo off", "geo log", "geo save", "set geo.center", "bat", "get geo.center",
-		"tracking join", "tracking join y", "tracking join ZJ1abc", "shutdown y",
+		"tracking join", "tracking join y", "tracking join ZJ1abc", "shutdown", "shutdown y",
 		"set geo.center 43.241117,76.927301",
 	};
 	for (const char *command : remote_allowed) {

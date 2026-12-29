@@ -2152,7 +2152,7 @@ Timeouts and deadlines that are watchdogs in everything but name:
 
 `NodePrefs::tz_offset` is the author's float hours in quarter-hour steps. The
 UI-only minute cache is derived from it; both UI designs retain ShadoW's GMT
-label and companion `tz` command. Companion prefs read the deployed 1.18.0
+label. Companion prefs read the deployed 1.18.0
 `zc.tz_min` key once and write only `comp.tz_offset` thereafter. An explicit
 zero is preserved. Legacy binary timezone offsets and file sizes stay frozen.
 The shared CLI updates the display cache before requesting an E-Paper redraw;

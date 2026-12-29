@@ -29,7 +29,7 @@ GNSS (`CONFIG_GNSS=n`), даже если плата объявляет приё
 
 ```text
 nav [start|stop]
-nav telemetry [on|off]
+nav.telemetry [on|off]
 wp [list|n|clear]
 wp save [n [name]]
 wp name [n] <name]
@@ -41,7 +41,7 @@ get/set nav.telemetry.interval
   (USB/BLE). Имена точек — до 10 символов (пробелы считаются), точка 1 всегда
   `GPS HOME`. Выбор точки (`wp n`) и `nav start` отвечают с координатами точки:
   `OK - wp 2 FREE  43.24112,76.92730`, `OK - Navigation to 1-GPS HOME  43.24112,76.92730`.
-- `nav telemetry` (по умолчанию off) шлёт в группу tracking (`tracking_group`)
+- `nav.telemetry` (по умолчанию off) шлёт в группу tracking (`tracking_group`)
   отчёт `📍 1-GPS HOME` + `📏 2.34 км  СВ  ↗️` со ссылкой на текущую позицию по
   первому фиксу и далее раз в `nav.telemetry.interval` (по умолчанию 10 мин,
   минимум 5) и сообщение `🏁 Прибыл!` с точкой, временем в
@@ -153,7 +153,7 @@ reply set <n> <text>
 
 Только сборки с дисплеем (`CONFIG_ZEPHCORE_UI_DISPLAY`): без экрана нет
 ни ленты, ни слотов, ни команд `reply`. В BLE/app CLI они в группе
-`quick-reply` (`help quick-reply`), сразу после `mesh`.
+`quick-reply` (`help quick-reply`), сразу после `ui`.
 
 - Семь готовых фраз для отправки с экрана ленты сообщений; слоты `1..7`
   (`qr0..qr6` в prefs.json), лимит — 30 символов, пробелы считаются.
@@ -184,7 +184,6 @@ get/set ble.name
 help
 ├─ id
 │  ├─ get public.key
-│  ├─ get role
 │  ├─ get/set name
 │  ├─ get/set owner.info
 │  └─ set prv.key
@@ -246,21 +245,6 @@ help
 │  ├─ get/set flood.max
 │  ├─ get/set flood.max.advert
 │  └─ get/set flood.max.unscoped
-├─ find
-│  ├─ discover.neighbors
-│  ├─ neighbors
-│  └─ neighbor.remove <pubkey>
-├─ gps
-│  ├─ gps [on|off|once|sync|fix|fix_stats|period|firstfix|setloc|advert] (при GNSS)
-│  ├─ gps advert (без GNSS)
-│  ├─ get/set gps duty (при GNSS)
-│  ├─ get/set gps standby (при GNSS)
-│  ├─ get/set lat
-│  ├─ get/set lon
-│  └─ help gps.diag (при GNSS)
-├─ gps.diag (при GNSS; в списке групп нет, ссылка — последняя строка gps)
-│  ├─ gps diag [on|off]
-│  └─ get gps diag
 ├─ ui (при светодиодах или дисплее)
 │  ├─ display.rotate [on|off] (при поддержке поворота панели)
 │  ├─ input.rotate [on|off] (при дисплее)
@@ -273,6 +257,21 @@ help
 ├─ light (при подсветке; в списке групп нет, ссылка — последняя строка ui)
 │  ├─ get/set bl.brightness (1-100 %, при PWM-подсветке)
 │  └─ get/set bl.timeout (сек, e-paper frontlight; 0 = off)
+├─ find
+│  ├─ discover.neighbors
+│  ├─ neighbors
+│  └─ neighbor.remove <pubkey>
+├─ gps
+│  ├─ gps [on|off|once|sync|fix|period|firstfix|setloc|advert] (при GNSS)
+│  ├─ gps advert (без GNSS)
+│  ├─ get/set gps duty (при GNSS)
+│  ├─ get/set gps standby (при GNSS)
+│  ├─ get/set lat
+│  ├─ get/set lon
+│  └─ help gps.diag (при GNSS)
+├─ gps.diag (при GNSS; в списке групп нет, ссылка — последняя строка gps)
+│  ├─ gps diag [on|off]
+│  └─ get gps diag
 ├─ power
 │  ├─ power
 │  ├─ powersaving [on|off] (при ESP32 light sleep)
@@ -329,6 +328,7 @@ help
    ├─ clock
    ├─ clock sync
    ├─ time <epoch>
+   ├─ get role
    ├─ get dc.restarts (кроме SX127x)
    ├─ get bootloader.ver
    ├─ start dfu (при поддержке)
@@ -367,7 +367,7 @@ help
 `set repeat` на платах с off-grid режимом тоже выполняется удалённо и сразу переводит узел на off-grid частоту. `bl [on|off]` работает удалённо, но в `help ui` не перечислен.
 
 Максимальный размер группы: 158 байт с NUL. `rf` LR2021 — 135/158, `rf.adv` — 97/158,
-`mesh` — 136/158, `cad` — 147/158 (SX127x — 20/158), `stat` — 126/158, список групп — 158/158 (подсказка в конце — `help <grp>`), `flood` — 100/158, `gps` — 142/158, `gps.diag` — 31/158, `ui` — 148/158, `bat` — 129/158, `alerts` — 138/158, `access` — 143/158, `bridge` BLE — 88/158, ESP-NOW — 53/158, `bridge.cfg` — 88/158.
+`mesh` — 136/158, `cad` — 147/158 (SX127x — 20/158), `stat` — 126/158, список групп — 158/158 (подсказка в конце — `help <grp>`), `flood` — 100/158, `gps` — 132/158, `gps.diag` — 31/158, `ui` — 148/158, `bat` — 129/158, `alerts` — 138/158, `access` — 143/158, `bridge` BLE — 88/158, ESP-NOW — 53/158, `bridge.cfg` — 88/158.
 
 ### Вид `help mesh` и `help flood` на устройстве
 

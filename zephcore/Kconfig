@@ -573,12 +573,6 @@ config ZEPHCORE_CLI_DFU
 	help
 	  The board adapter implements a software jump to the DFU bootloader.
 
-config ZEPHCORE_CLI_PWRMGT
-	bool
-	default y if SOC_SERIES_NRF52
-	help
-	  The board adapter implements power-source and boot-voltage queries.
-
 config ZEPHCORE_BLE_DFU
 	bool "Buttonless BLE DFU (legacy Nordic/Adafruit OTA jump)"
 	depends on SOC_SERIES_NRF52
@@ -866,6 +860,12 @@ config ZEPHCORE_SX126X_HELTEC_REG_PATCH
 endmenu # Radio Configuration
 
 menu "Board Configuration"
+
+config ZEPHCORE_CLI_PWRMGT
+	bool
+	default y if SOC_SERIES_NRF52
+	help
+	  The board adapter implements power-source and boot-voltage queries.
 
 config ZEPHCORE_BOARD_NAME
 	string "Board name for identification"

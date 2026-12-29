@@ -107,7 +107,7 @@ ZephCore — прошивка для LoRa mesh-узлов, совместима�
   `id`, `rf`, `cad`, `mesh`, `find`, `gps`, `wifi`, `extra`, `ui`, `power`, `stat`, `log`, `sys`.
 - Ответы удалённого `help <group>` ограничены размером BLE/LoRa frame; секреты, BLE PIN,
   RF-настройки, erase, OTA/DFU и выключение остаются локальными.
-- Добавлены короткие команды `gps`, `buzz`, `leds`, `tz`, команды Fall, Tracking, SOS,
+- Добавлены короткие команды `gps`, `buzz`, `leds`, команды Fall, Tracking, SOS,
   WiFi, питания, индикации и диагностики. Полное дерево: [COMMANDS.MD](docs/COMMANDS.MD).
 - vContact используется только для уведомлений. На входящую команду он отвечает:
   `Please use the Command Line in Settings. This chat is for notifications only.`
