@@ -162,7 +162,7 @@
 	/* Battery ADC channel reference for ZephyrBoard */
 	zephyr,user {
 		io-channels = <&adc 0>;
-		vbat-mv-multiplier = <7236>;  /* 2:1 divider, 3.6V ref; +0.5% for nRF SAADC gain error */
+		vbat-mv-multiplier = <6000>;  /* 2:1 divider, 3.0 V full scale, as MeshCore */
 	};
 
 	/* Buzzer on PWM0 channel 0 (P0.25) */
@@ -251,7 +251,7 @@
 	/* Battery voltage on P0.02 (AIN0) - 2x voltage divider */
 	channel@0 {
 		reg = <0>;
-		zephyr,gain = "ADC_GAIN_1_6";
+		zephyr,gain = "ADC_GAIN_1_5";
 		zephyr,reference = "ADC_REF_INTERNAL";
 		zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 10)>;
 		zephyr,input-positive = <NRF_SAADC_AIN0>;
